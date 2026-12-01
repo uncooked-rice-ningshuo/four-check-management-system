@@ -1,5 +1,7 @@
 # 项目当前状态与后续任务
 
+> **2026-12-02 处分跨档展示**　已确认[文书取值规则与三组验收样例](plans/2026-11-22-word-template-editor.md)。[PR #17](https://github.com/uncooked-rice-ningshuo/four-check-management-system/pull/17) 已合并（`1b86af3d`）。一次性 PostgreSQL 从累计结果进入实际处分生成 SQL，初始 3 次均未触发；累计变为 11、9、7 后分别生成 3、2、1 条处分。逐条核对数据库保留实际累计，解包 6 份 DOCX，正文分别为 7/10/11、7/9、7。此次仅覆盖处分生成至 Word，未覆盖浏览器定稿、归档 Excel 或部署环境。
+
 > **WebVPN 白屏（本地构建修复）** 学校镜像可用 `--build-arg WEB_BUILD_MODE=webvpn` 选择经典脚本入口。默认镜像继续使用模块入口。部署后须通过学校网关验收登录、登录后导航及深层页面刷新。见 [WebVPN 构建说明](../README.md#webvpn-构建)。
 
 > **处分依据切换（本地实现，待部署）** 新“依据条款”填写章条款定位，“文书依据”填写依据文件文号。发布时每个档位两项均必填，旧字段退役，迁移 084 执行后旧规则和绑定失效。业务库尚未执行切换。见[实施与验收方案](plans/2026-11-26-discipline-authority-fields.md)。

@@ -63,7 +63,7 @@ func TestDisciplineDocumentBasisRequiredWithoutPlaceholders(t *testing.T) {
 	if err := preview.Fill(DocumentRequest{}, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if len(preview.Missing) != 1 || preview.Missing[0] != "discipline.clauseReference" {
+	if len(preview.Missing) != 2 || preview.Missing[0] != "discipline.clauseReference" || preview.Missing[1] != "discipline.issueNumber" {
 		t.Fatalf("missing fields: %v", preview.Missing)
 	}
 	legacy := []byte(`{"schemaVersion":2,"content":[{"type":"paragraph","content":[{"type":"templateField","attrs":{"key":"discipline.clause"}}]}]}`)

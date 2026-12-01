@@ -203,3 +203,31 @@ func (h *handler) exportDisciplineArchive(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Data(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result)
 }
+
+func (h *handler) issueDisciplineNumbers(c *gin.Context) {
+	actor, ok := h.reportActor(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	var input struct {
+		All     bool     `json:"all"`
+		CaseIDs []string `json:"caseIds"`
+	}
+	if !bind(c, &input) {
+		return
+	}
+	svc, ok := h.reporting.(interface {
+		IssueDisciplineNumbers(context.Context, string, bool, []string, audit.Metadata) (int, error)
+	})
+	if !ok {
+		writeError(c, 503, "SERVICE_UNAVAILABLE", "发号服务尚未就绪")
+		return
+	}
+	count, err := svc.IssueDisciplineNumbers(c, actor.ID, input.All, input.CaseIDs, requestMetadata(c, "处分归档发号"))
+	if err != nil {
+		h.writeReportError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"issued": count})
+}

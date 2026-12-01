@@ -98,6 +98,6 @@ test('超管核对归档作废依据并导出', async ({ page }) => {
   await page.screenshot({ path: test.info().outputPath('archive-detail.png') })
   await page.keyboard.press('Escape')
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: '导出当前结果' }).click()
+  await page.getByRole('button', { name: '导出归档清单' }).click()
   expect((await download).suggestedFilename()).toBe('处分归档.xlsx')
 })

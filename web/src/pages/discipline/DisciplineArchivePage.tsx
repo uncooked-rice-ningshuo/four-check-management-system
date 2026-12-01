@@ -1,13 +1,14 @@
+import { BatchDocumentDrawer } from './BatchDocumentDrawer'
 import { ArchiveDocumentDrawer } from './ArchiveDocumentDrawer'
 import { useLocation } from 'react-router-dom'
 import { ExpandableDrawer } from '../../shared/components/ExpandableDrawer'
 import { useState } from 'react'
-import { Alert, Button, Descriptions, Table, Typography, Tag, Space, Empty } from 'antd'
+import { Alert, Button, Descriptions, Table, Typography, Tag, Space, Empty, Modal, Radio } from 'antd'
 import { ProTable } from '@ant-design/pro-components'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAttendancePermissions } from '../../features/attendance/hooks/useAttendancePermissions'
 import { hasNavigableInspectionAction } from '../../features/attendance/hooks/hasNavigableInspectionAction'
-import { exportArchivedDecisions, searchArchivedDecisions, type ArchivedDecision, type DisciplineArchiveFilter } from '../../shared/api/disciplineArchiveApi'
+import { issueDisciplineNumbers, exportArchivedDecisions, searchArchivedDecisions, type ArchivedDecision, type DisciplineArchiveFilter } from '../../shared/api/disciplineArchiveApi'
 
 const decisionSources: Record<string, string> = {
   TEACHER: '人工确认', AUTHORIZED_USER: '人工确认', SUPER_ADMIN: '超管确认',
@@ -20,6 +21,18 @@ export function DisciplineArchivePage() {
   const [filter, setFilter] = useState<DisciplineArchiveFilter>({ page: 1, pageSize: 20 })
   const [selected, select] = useState<string | undefined>(linkedCase)
   const permissions = useAttendancePermissions()
+  const [batchOpen,setBatchOpen] = useState(false)
+  const cache = useQueryClient()
+  const [chosen, setChosen] = useState<string[]>([])
+  const [issueOpen, setIssueOpen] = useState(false)
+  const [issueAll, setIssueAll] = useState(true)
+  const canIssue = hasNavigableInspectionAction(permissions.data?.permissions, 'DISCIPLINE_NUMBER_ISSUE')
+  const issue = useMutation({ mutationFn: issueDisciplineNumbers, onSuccess: async () => {
+    setIssueOpen(false)
+    setChosen([])
+    await cache.invalidateQueries({queryKey: ['discipline-archive']})
+    await cache.invalidateQueries({queryKey: ['discipline-archive-detail']})
+  } })
   const canGenerate=hasNavigableInspectionAction(permissions.data?.permissions,'DISCIPLINE_DOCUMENT_EXPORT')
   const [documentId,setDocumentId]=useState<string>()
   const canExport = hasNavigableInspectionAction(permissions.data?.permissions, 'DISCIPLINE_ARCHIVE_EXPORT')
@@ -40,7 +53,17 @@ export function DisciplineArchivePage() {
   })
   return <section className="attendance-page" aria-labelledby="discipline-archive-title">
     <div className="attendance-page-heading"><Typography.Title id="discipline-archive-title" level={2}>处分归档</Typography.Title></div>
+    {batchOpen && <BatchDocumentDrawer filter={filter} chosen={chosen} onClose={()=>setBatchOpen(false)} />}
     {documentId && <ArchiveDocumentDrawer key={documentId} id={documentId} onClose={()=>setDocumentId(undefined)}/>}
+    <Modal title="生成发文字号" open={issueOpen} onCancel={() => setIssueOpen(false)}
+      okText="生成字号" okButtonProps={{ disabled: !issueAll && !chosen.length }} confirmLoading={issue.isPending}
+      onOk={() => issue.mutate(issueAll ? {all:true} : {caseIds:chosen})}>
+      <Radio.Group value={issueAll} onChange={event => setIssueAll(event.target.value)}>
+        <Radio value={true}>全部待编号</Radio><Radio value={false}>已勾选（{chosen.length} 条）</Radio>
+      </Radio.Group>
+    </Modal>
+    {issue.isError && <Alert type="error" title="发号失败，请核对确认学期和所选记录后重试" />}
+    {issue.isSuccess && <Alert type="success" title={`已生成 ${issue.data.issued} 个字号`} />}
     {download.isError && <Alert type="error" title="导出失败，请重试" />}
     {query.isError
       ? <Alert type="error" title="处分归档读取失败" action={<Button onClick={() => void query.refetch()}>重试</Button>} />
@@ -48,16 +71,20 @@ export function DisciplineArchivePage() {
           className="attendance-records-table" cardBordered scroll={{ x: 'max-content' }}
           headerTitle={<Space size={10}>归档记录{query.data && <Tag color="blue">共 {query.data.total} 条</Tag>}</Space>}
           locale={{emptyText:<Empty description="当前范围暂无处分归档记录" />}}
-          rowKey="id" dataSource={query.data?.items} loading={query.isFetching}
+          rowSelection={canIssue || canGenerate ? { preserveSelectedRowKeys:true, selectedRowKeys:chosen, onChange:keys=>setChosen(keys.map(String)),
+            getCheckboxProps:row=>({ disabled:row.status !== 'APPROVED' || (!canGenerate && !!row.issueNumber) }) } : undefined}
+          rowKey="id"  dataSource={query.data?.items} loading={query.isFetching}
           search={{ labelWidth: 'auto', defaultCollapsed: false }} options={false}
           onSubmit={values => setFilter({ ...values, page: 1, pageSize: filter.pageSize })}
           onReset={() => setFilter({ page: 1, pageSize: filter.pageSize })}
           pagination={{ current: filter.page, pageSize: filter.pageSize, total: query.data?.total,
             onChange: (page, pageSize) => setFilter({ ...filter, page: pageSize === filter.pageSize ? page : 1, pageSize }) }}
-          toolBarRender={() => canExport ? [<Button key="export" loading={download.isPending} onClick={() => download.mutate()}>导出当前结果</Button>] : []}
+          toolBarRender={() => [canIssue && <Button key="issue" onClick={()=>{setIssueAll(true);setIssueOpen(true)}}>批量生成发文字号</Button>, canGenerate && <Button key="batch" onClick={()=>setBatchOpen(true)}>批量生成 Word</Button>, canExport && <Button key="export" loading={download.isPending} onClick={() => download.mutate()}>导出归档清单</Button>]}
           columns={[
             { title: '学号', dataIndex: 'student', render: (_, row) => row.studentNumber },
             { title: '学期', dataIndex: 'semester', search: false },
+            { title: '累计项', search:false, render: (_,row) => row.groupName ?? row.group },
+            { title: '发文字号', search: false, render: (_,row) => row.issueNumber || (row.status === 'APPROVED' ? '待编号' : '—') },
             { title: '处分档位', dataIndex: 'tier', search: false },
             { title: '累计值', dataIndex: 'amount', search: false, render: (_, row) => row.actualAmount != null && row.actualAmount !== row.amount
               ? <Typography.Text title={`本档位最多累计 ${row.amount}，学期实际累计 ${row.actualAmount}`}>{row.amount}</Typography.Text>
@@ -66,7 +93,7 @@ export function DisciplineArchivePage() {
             { title: '确定方式', search: false, render: (_, row) => decisionSources[row.decisionSource ?? ''] ?? '—' },
             { title: '确定时间', search: false, render: (_, row) => row.decidedAt
               ? new Date(row.decidedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—' },
-            { title:'操作',valueType:'option',render:(_,row) => <Space><Button type="link" onClick={() => select(row.id)}>详情</Button>{canGenerate && row.status==="APPROVED" && <Button type="link" onClick={()=>setDocumentId(row.id)}>生成文书</Button>}</Space> },
+            { title:'操作',valueType:'option',render:(_,row) => <Space><Button type="link" onClick={() => select(row.id)}>详情</Button>{canIssue && !row.issueNumber && row.status === "APPROVED" && <Button type="link" loading={issue.isPending} onClick={()=>issue.mutate({caseIds:[row.id]})}>生成发文字号</Button>}{canGenerate && row.status==="APPROVED" && <Button type="link" onClick={()=>setDocumentId(row.id)}>生成文书</Button>}</Space> },
           ]}
         />}
     <ExpandableDrawer open={!!selected} title="处分归档详情" onClose={() => select(undefined)} loading={detail.isLoading}>

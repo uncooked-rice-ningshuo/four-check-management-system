@@ -109,3 +109,24 @@ func (s *Service) ExportDisciplineArchive(ctx context.Context, actor string, f A
 	}
 	return buffer.Bytes(), nil
 }
+
+// IssueDisciplineNumbers assigns permanent identifiers within the authorized archive.
+func (s *Service) IssueDisciplineNumbers(ctx context.Context, actor string, all bool, ids []string, meta audit.Metadata) (int, error) {
+	if all == (len(ids) > 0) {
+		return 0, ErrInvalidReportRequest
+	}
+	effective, err := s.permissions.Effective(ctx, actor)
+	if err != nil {
+		return 0, err
+	}
+	if effective.SystemRole != permission.SystemRoleSuperAdmin && (!effective.Allowed("DISCIPLINE_ARCHIVE_VIEW", permission.Scope{}) || !effective.Allowed("DISCIPLINE_NUMBER_ISSUE", permission.Scope{})) {
+		return 0, ErrForbidden
+	}
+	repo, ok := s.repository.(interface {
+		IssueDisciplineNumbers(context.Context, bool, []string, audit.Metadata) (int, error)
+	})
+	if !ok {
+		return 0, errors.New("issue number repository unavailable")
+	}
+	return repo.IssueDisciplineNumbers(ctx, all, ids, meta)
+}

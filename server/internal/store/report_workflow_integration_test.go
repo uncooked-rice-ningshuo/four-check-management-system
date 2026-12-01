@@ -773,6 +773,33 @@ INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,upper_bound,tea
 	if err = json.Unmarshal(ledgerJSON, &ledger); err != nil || ledger.Total != 1 || len(ledger.Items) != 1 || ledger.Items[0].Number != snapshotRecord.StudentNumber || len(ledger.Weeks) != 1 {
 		t.Fatal("ledger missing finalized student or week", err)
 	}
+	checkEveningProgress := func(raw json.RawMessage, amount float64, reached, confirmed string) {
+		t.Helper()
+		var page struct {
+			Columns []struct {
+				Code     string
+				GroupKey string `json:"group_key"`
+			}
+			Items []struct {
+				Values   map[string]float64
+				Progress map[string]struct{ Reached, Confirmed string }
+			}
+		}
+		if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) != 1 {
+			t.Fatalf("decode semester progress: %v", err)
+		}
+		for _, col := range page.Columns {
+			if col.GroupKey == "evening" {
+				status, ok := page.Items[0].Progress[col.Code]
+				if !ok || page.Items[0].Values[col.Code] != amount || status.Reached != reached || status.Confirmed != confirmed {
+					t.Fatalf("evening ledger: value=%g progress=%+v", page.Items[0].Values[col.Code], status)
+				}
+				return
+			}
+		}
+		t.Fatal("missing published evening rule column")
+	}
+	checkEveningProgress(ledgerJSON, 4, "警告", "警告")
 	outside, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Class: "unknown-class"}, 1, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -933,6 +960,11 @@ INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,upper_bound,tea
 	if err != nil || lower != 1 || higher != 0 {
 		t.Fatalf("downgrade low=%d high=%d err=%v", lower, higher, err)
 	}
+	downgraded, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Search: snapshotRecord.StudentNumber}, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkEveningProgress(downgraded, 2, "通报批评", "")
 	// An explicit obligation without a confirmed record batch or zero receipt blocks generation.
 	const nextWeekID = "a0000000-0000-0000-0000-000000000024"
 	if _, err := pool.Exec(ctx, `INSERT INTO semester_weeks(id,semester_id,week_no,start_date,end_date)

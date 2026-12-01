@@ -10,8 +10,10 @@ export type DisciplineArchiveFilter = {
 
 export type ArchivedDecision = {
   id: string
+  issueNumber?: string | null
   studentNumber: string
   semester: string
+  groupName?: string
   group: string
   tier: string
   status: 'APPROVED' | 'VOID'
@@ -37,4 +39,8 @@ export function searchArchivedDecisions(filter: DisciplineArchiveFilter) {
 
 export function exportArchivedDecisions(filter: DisciplineArchiveFilter) {
   return apiRequest<Blob>('/discipline/archive/export', { method:'POST', body:JSON.stringify(filter) }, 'blob')
+}
+
+export function issueDisciplineNumbers(input: { all: true } | { caseIds: string[] }) {
+  return apiRequest<{ issued: number }>('/discipline/archive/issue-numbers', { method: 'POST', body: JSON.stringify(input) })
 }

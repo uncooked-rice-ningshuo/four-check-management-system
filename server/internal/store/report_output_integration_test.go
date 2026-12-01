@@ -1,19 +1,26 @@
 package store
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
 	"four-check-management-system/server/internal/audit"
+	"four-check-management-system/server/internal/permission"
+	"four-check-management-system/server/internal/reporting"
 	"four-check-management-system/server/internal/reportoutput"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/xuri/excelize/v2"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -154,7 +161,11 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO academic_years(id,name,start_date,end_date) VALUES($1,'虚构测试学年','2025-09-01','2026-08-31')`, yearID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO semesters(id,academic_year_id,code,name,start_date,end_date) VALUES($1,$2,'TEST','虚构第二学期','2026-02-01','2026-07-01')`, semesterID, yearID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO semesters(id,academic_year_id,code,name,start_date,end_date) VALUES($1,$2,'SECOND','虚构第二学期','2026-02-01','2026-07-01')`, semesterID, yearID); err != nil {
+		t.Fatal(err)
+	}
+	firstSemesterID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO semesters(id,academic_year_id,code,name,start_date,end_date) VALUES($1,$2,'FIRST','虚构第一学期','2025-09-01','2026-01-31')`, firstSemesterID, yearID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO semester_weeks(id,semester_id,week_no,start_date,end_date) VALUES($1,$2,8,'2026-03-22','2026-03-28')`, weekID, semesterID); err != nil {
@@ -175,8 +186,29 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		for _, status := range []string{"APPROVED", "PENDING"} {
 			id := uuid.NewString()
 			if _, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at,due_at)
-                SELECT $1,$2,$3,'evening','FIRST',$4,version_id,3,'{"student":{"name":"虚构学生"},"tier":{"authority_number":"快照文号","clause_reference":"快照条款"}}',$5,CASE WHEN $5='APPROVED' THEN 'RULE' END,CASE WHEN $5='APPROVED' THEN now() END,CASE WHEN $5='PENDING' THEN now()+interval '48 hours' END FROM discipline_rule_current`, id, semesterID, status, versionID, status); err != nil {
+                SELECT $1,$2,$3,'evening','FIRST',$4,version_id,3,'{"student":{"name":"虚构学生"},"tier":{"authority_number":"快照文号","clause_reference":"快照条款"}}',$5,CASE WHEN $5='APPROVED' THEN 'RULE' END,CASE WHEN $5='APPROVED' THEN timestamptz '2026-03-23 00:00+08' END,CASE WHEN $5='PENDING' THEN now()+interval '48 hours' END FROM discipline_rule_current`, id, semesterID, status, versionID, status); err != nil {
 				t.Fatal(err)
+			}
+			if status == "APPROVED" {
+				meta := audit.Metadata{ActorID: actorID}
+				if _, _, err := store.ProcessDisciplineDocument(ctx, id, reportoutput.DocumentRequest{IssueNumber: "伪造字号"}, meta, true); !errors.Is(err, reportoutput.ErrInvalidSelection) {
+					t.Fatalf("unissued export: %v", err)
+				}
+				if count, err := store.IssueDisciplineNumbers(ctx, false, []string{id}, meta); err != nil || count != 1 {
+					t.Fatalf("issue: %d %v", count, err)
+				}
+				if count, err := store.IssueDisciplineNumbers(ctx, true, nil, meta); err != nil || count != 0 {
+					t.Fatalf("retry: %d %v", count, err)
+				}
+				req := reportoutput.DisciplineBatchRequest{CaseIDs: []string{id}, Variant: "letterhead"}
+				items, zipData, err := store.ProcessDisciplineBatch(ctx, req, meta, true)
+				if err != nil || len(items) != 1 {
+					t.Fatalf("batch output: %v %v", items, err)
+				}
+				z, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+				if err != nil || len(z.File) != 1 || z.File[0].Name != "红头版/院学发〔2025-2026-2〕1号.docx" {
+					t.Fatalf("batch archive: %v %v", z, err)
+				}
 			}
 			preview, data, err := store.ProcessDisciplineDocument(ctx, id, reportoutput.DocumentRequest{}, audit.Metadata{ActorID: actorID}, true)
 			if status == "PENDING" {
@@ -233,4 +265,142 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE actor_id=$1 AND action='REPORT_OUTPUT_PREVIEWED' AND after_json::text NOT LIKE '%虚构说明%'`, actorID).Scan(&auditCount); err != nil || auditCount != 10 {
 		t.Fatalf("preview audits=%d err=%v", auditCount, err)
 	}
+	t.Run("concurrent issuance and semester scoped counters", func(t *testing.T) {
+		makeCase := func(sem, decided string) string {
+			id := uuid.NewString()
+			_, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at) SELECT $1,$2,$3,'evening','FIRST',$4,version_id,3,'{}','APPROVED','RULE',$5 FROM discipline_rule_current`, id, sem, "虚构"+id, versionID, decided)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		ids := []string{makeCase(semesterID, "2026-03-23 10:00+08"), makeCase(semesterID, "2026-03-23 11:00+08")}
+		// The first allocation reaches the audit table before the second trips this fixture constraint.
+		if _, err := pool.Exec(ctx, "ALTER TABLE discipline_issue_numbers ADD CONSTRAINT fixture_fail_second CHECK (case_id <> '"+ids[1]+"'::uuid)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.IssueDisciplineNumbers(ctx, false, ids, audit.Metadata{ActorID: actorID}); err == nil {
+			t.Fatal("expected second allocation failure")
+		}
+		var remaining, audits, last int
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM discipline_issue_numbers WHERE case_id::text=ANY($1::text[])),(SELECT count(*) FROM audit_logs WHERE action='DISCIPLINE_NUMBER_ISSUED' AND resource_id=ANY($1::text[])),last_number FROM discipline_issue_counters WHERE semester_id=$2`, ids, semesterID).Scan(&remaining, &audits, &last); err != nil || remaining != 0 || audits != 0 || last != 1 {
+			t.Fatalf("rollback rows=%d audits=%d last=%d err=%v", remaining, audits, last, err)
+		}
+		if _, err := pool.Exec(ctx, "ALTER TABLE discipline_issue_numbers DROP CONSTRAINT fixture_fail_second"); err != nil {
+			t.Fatal(err)
+		}
+		var gate sync.WaitGroup
+		gate.Add(1)
+		results := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() {
+				gate.Wait()
+				n, e := store.IssueDisciplineNumbers(ctx, false, ids, audit.Metadata{ActorID: actorID})
+				if e == nil && n != 0 && n != len(ids) {
+					e = fmt.Errorf("partial issuance %d", n)
+				}
+				results <- e
+			}()
+		}
+		gate.Done()
+		for i := 0; i < 2; i++ {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		var issued int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM discipline_issue_numbers WHERE case_id=ANY($1::uuid[])`, ids).Scan(&issued); err != nil || issued != 2 {
+			t.Fatalf("issued=%d err=%v", issued, err)
+		}
+		first := makeCase(firstSemesterID, "2025-12-15 10:00+08")
+		if n, e := store.IssueDisciplineNumbers(ctx, false, []string{first}, audit.Metadata{ActorID: actorID}); e != nil || n != 1 {
+			t.Fatalf("first semester issue %d %v", n, e)
+		}
+		var firstNumber, secondNumber string
+		if e := pool.QueryRow(ctx, `SELECT issue_number FROM discipline_issue_numbers WHERE case_id=$1`, first).Scan(&firstNumber); e != nil {
+			t.Fatal(e)
+		}
+		if e := pool.QueryRow(ctx, `SELECT issue_number FROM discipline_issue_numbers WHERE case_id=$1`, ids[0]).Scan(&secondNumber); e != nil {
+			t.Fatal(e)
+		}
+		if firstNumber != "院学发〔2025-2026-1〕1号" || secondNumber != "院学发〔2025-2026-2〕2号" {
+			t.Fatalf("semester numbers %q %q", firstNumber, secondNumber)
+		}
+		// The configured first group sorts last by key, is checked last and was confirmed later.
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_groups(version_id,group_key,name,sort_order)
+		SELECT version_id,'z-first','优先累计项',0 FROM discipline_rule_current`); err != nil {
+			t.Fatal(err)
+		}
+		checkedFirst := makeCase(semesterID, "2026-03-24 09:00+08")
+		checkedLast := makeCase(semesterID, "2026-03-24 10:00+08")
+		if _, err := pool.Exec(ctx, `UPDATE discipline_cases SET group_key='z-first' WHERE id=$1`, checkedLast); err != nil {
+			t.Fatal(err)
+		}
+		count, err := store.IssueDisciplineNumbers(ctx, false, []string{checkedFirst, checkedLast}, audit.Metadata{ActorID: actorID})
+		if err != nil || count != 2 {
+			t.Fatalf("group order batch count=%d err=%v", count, err)
+		}
+		var earlierGroup, laterGroup int
+		if err := pool.QueryRow(ctx, `SELECT a.serial_number,b.serial_number FROM discipline_issue_numbers a,discipline_issue_numbers b WHERE a.case_id=$1 AND b.case_id=$2`, checkedLast, checkedFirst).Scan(&earlierGroup, &laterGroup); err != nil || earlierGroup != 4 || laterGroup != 5 {
+			t.Fatalf("configured group order: got %d,%d; err=%v", earlierGroup, laterGroup, err)
+		}
+
+		// A numbered archive entry still displays the amount for its tier and retains the actual total.
+		for _, tc := range []struct{ actual, upper, display int }{{11, 8, 7}, {11, 11, 10}, {11, 0, 11}, {9, 8, 7}, {9, 11, 9}, {7, 8, 7}} {
+			id := uuid.NewString()
+			_, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+                SELECT $1,$2,$3,'evening','FIRST',$4,version_id,$5,jsonb_build_object('student',jsonb_build_object('name','虚构学生'),'tier',jsonb_build_object('upper_bound',nullif($6::int,0),'authority_number','快照文号','clause_reference','快照条款')),'APPROVED','RULE',timestamptz '2026-03-24 10:00+08' FROM discipline_rule_current`, id, semesterID, "验收"+id, versionID, tc.actual, tc.upper)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := store.IssueDisciplineNumbers(ctx, false, []string{id}, audit.Metadata{ActorID: actorID}); err != nil || n != 1 {
+				t.Fatalf("number archive fixture: %d %v", n, err)
+			}
+			preview, doc, err := store.ProcessDisciplineDocument(ctx, id, reportoutput.DocumentRequest{}, audit.Metadata{ActorID: actorID}, true)
+			if err != nil || preview.Fields["discipline.amount"] != fmt.Sprint(tc.display) {
+				t.Fatalf("document amount for %+v: %v %v", tc, preview.Fields["discipline.amount"], err)
+			}
+			if err := reportoutput.ValidateGeneratedFile("WORD", doc); err != nil {
+				t.Fatal(err)
+			}
+			exporter := reporting.NewService(store, reportWorkflowPermissionStub{permissions: []permission.EffectivePermission{
+				{Action: "DISCIPLINE_ARCHIVE_VIEW", Effect: permission.EffectAllow}, {Action: "DISCIPLINE_ARCHIVE_EXPORT", Effect: permission.EffectAllow},
+			}})
+			data, err := exporter.ExportDisciplineArchive(ctx, actorID, reporting.ArchiveFilter{Student: "验收" + id}, audit.Metadata{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			book, err := excelize.OpenReader(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := book.GetRows("Sheet1")
+			if closeErr := book.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil || len(rows) != 2 || len(rows[1]) < 4 || rows[0][3] != "累计值" || rows[1][0] != "验收"+id || rows[1][3] != fmt.Sprint(tc.display) {
+				t.Fatalf("Excel for %+v: %v %v", tc, rows, err)
+			}
+			for _, filter := range []reporting.ArchiveFilter{{Student: "验收" + id, Page: 1, PageSize: 20}, {CaseID: id, Page: 1, PageSize: 1}} {
+				raw, err := store.DisciplineArchive(ctx, filter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result struct {
+					Items []struct {
+						Amount, ActualAmount   int
+						GroupName, IssueNumber string
+					}
+				}
+				if err := json.Unmarshal(raw, &result); err != nil || len(result.Items) != 1 {
+					t.Fatalf("archive count=%d err=%v", len(result.Items), err)
+				}
+				item := result.Items[0]
+				if item.Amount != tc.display || item.ActualAmount != tc.actual || item.GroupName == "" || item.IssueNumber == "" {
+					t.Fatalf("tier fixture %+v: got %+v", tc, item)
+				}
+			}
+		}
+
+	})
 }

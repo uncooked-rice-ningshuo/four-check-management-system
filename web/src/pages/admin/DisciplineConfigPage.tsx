@@ -2,7 +2,7 @@ import { Alert, Button, Card, Empty, Form, Input, InputNumber, Modal, Select, Sp
 import { BookOutlined, ClearOutlined, ClockCircleOutlined, DragOutlined, ProfileOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { ApiError } from '../../shared/api/httpClient'
 import { getRegistrationOptions, getDisciplineLevels } from '../../shared/api/adminApi'
 import { createUuid } from '../../shared/utils/idempotencyKey'
@@ -35,6 +35,7 @@ export function DisciplineConfigPage({ mode = 'edit', canEdit, canPublish }: { m
   const [sampleValues, setSampleValues] = useState<Record<string, number>>({})
   const [validationIssues, setValidationIssues] = useState<DisciplineValidationIssue[]>([])
   const [validating, setValidating] = useState(false)
+  const pressedGroup = useRef<string | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string>()
   const [undoGroups, setUndoGroups] = useState<GroupUndoSnapshot[]>([])
   const [formulaNeedsReview, setFormulaNeedsReview] = useState<Set<string>>(new Set())
@@ -537,10 +538,25 @@ export function DisciplineConfigPage({ mode = 'edit', canEdit, canPublish }: { m
     const added = [...after.keys()].filter((key) => !before.has(key)).length
     const removed = [...before.keys()].filter((key) => !after.has(key)).length
     const changed = [...after.keys()].filter((key) => before.has(key) && JSON.stringify(after.get(key)) !== JSON.stringify(before.get(key))).length
-    return `新增 ${added} 组 · 移除 ${removed} 组 · 调整 ${changed} 组`
+    const reordered = [...before.keys()].filter(key => after.has(key)).some((key, index) => key !== [...after.keys()].filter(id => before.has(id))[index])
+    return `新增 ${added} 组 · 移除 ${removed} 组 · 调整 ${changed} 组${reordered ? ' · 累计项顺序已调整' : ''}`
   }
 
+  const moveGroup = (key: string, target: number) => {
+    const source = groups.findIndex(group => group.key === key)
+    if (!editable || source < 0 || target < 0 || target >= groups.length || source === target) return
+    const next = [...groups]
+    const [group] = next.splice(source, 1)
+    next.splice(target, 0, group)
+    rememberGroupChange()
+    setGroups(next, ['groups'])
+  }
   const groupColumns = [
+    { title: '排序', width: 90, render: (_: unknown, group: DisciplineGroup, index: number) =>
+      <Space size={0}><DragOutlined aria-hidden="true" />
+        <Button size="small" type="text" aria-label={`上移${group.name}`} disabled={!editable || index === 0} onClick={() => moveGroup(group.key, index - 1)}>↑</Button>
+        <Button size="small" type="text" aria-label={`下移${group.name}`} disabled={!editable || index === groups.length - 1} onClick={() => moveGroup(group.key, index + 1)}>↓</Button></Space> },
+
     { title: '累计项名称', dataIndex: 'name', width: 220, render: (name: string, group: DisciplineGroup) => {
       const path = `groups[${groups.findIndex((item) => item.key === group.key)}].name`
       return <Form.Item className="discipline-group-name-item" {...fieldError(path)}><Input id={fieldControlId(path)} aria-label={`${name || '待命名'}累计项名称`} value={name} placeholder="输入累计项名称" onFocus={() => setSelectedGroupKey(group.key)} onChange={(event) => setGroupField(group, 'name', event.target.value)} disabled={!editable} /></Form.Item>
@@ -657,10 +673,19 @@ export function DisciplineConfigPage({ mode = 'edit', canEdit, canPublish }: { m
               <div className="discipline-group-table-region" role="region" aria-label="累计项归组列表，可横向滚动" tabIndex={0}>
               <Table rowKey="key" dataSource={groups} pagination={false} columns={groupColumns} onRow={(group) => ({
                 className: `discipline-drop-target${dragOverKey === group.key ? ' is-drop-target' : ''}`,
+                draggable: editable,
+                onPointerDown: () => { pressedGroup.current = group.key },
+                onDragEnd: () => { pressedGroup.current = null },
+                onDragStart: event => {
+                  // Nested inspection chips carry their own payload when moved between groups.
+                  if (editable && !(event.target instanceof Element && event.target.closest('.discipline-member-chip'))) {
+                    event.dataTransfer.setData('application/x-discipline-group', pressedGroup.current ?? group.key)
+                  }
+                },
                 onDragEnter: () => setDragOverKey(group.key),
                 onDragOver: (event) => { if (editable) event.preventDefault() },
                 onDragLeave: () => setDragOverKey(undefined),
-                onDrop: (event) => { event.preventDefault(); setDragOverKey(undefined); const id = event.dataTransfer.getData('text/plain'); if (editable && id) moveType(id, group.key) },
+                onDrop: (event) => { event.preventDefault(); setDragOverKey(undefined); const source = event.dataTransfer.getData('application/x-discipline-group'); if (source) moveGroup(source, groups.findIndex(item => item.key === group.key)); else { const id = event.dataTransfer.getData('text/plain'); if (editable && id) moveType(id, group.key) } },
               })} locale={{ emptyText: '拖入检查项到“新建累计项”区域，或使用列表上方的选择操作。' }} />
               </div>
             </Card>

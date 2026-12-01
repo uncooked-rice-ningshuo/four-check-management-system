@@ -47,6 +47,10 @@ SELECT jsonb_build_object(
  'columns',coalesce((SELECT jsonb_agg(to_jsonb(cols) ORDER BY section,sort_order,code) FROM cols),'[]'),
  'items',coalesce((SELECT jsonb_agg(jsonb_build_object('number',s.number,'name',s.name,'className',s.class,'grade',s.grade,
  'sources','[]'::jsonb,'values',sv.values,
+ 'progress',coalesce((SELECT jsonb_object_agg(a.code,jsonb_build_object(
+ 'reached',(SELECT k.name FROM discipline_rule_tiers k WHERE k.group_id=a.code::uuid AND k.lower_bound<=a.amount ORDER BY k.lower_bound DESC LIMIT 1),
+ 'confirmed',(SELECT d.evidence->'tier'->>'name' FROM discipline_cases d WHERE d.semester_id=nullif($1,'')::uuid AND d.student_number=s.number AND d.group_key=g.group_key AND d.status='APPROVED' ORDER BY (d.evidence->'tier'->>'lower_bound')::numeric DESC NULLS LAST,d.decided_at DESC,d.id LIMIT 1)))
+ FROM grouped a JOIN discipline_rule_groups g ON g.id=a.code::uuid WHERE a.number=s.number),'{}'),
  'cases',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',dc.id,'groupKey',dc.group_key,'groupName',dg.name,'tier',dc.evidence->'tier'->>'name',
  'amount',dc.accumulated_amount,'status',dc.status,'week',sw.week_no,'version',rv.version_no,'dueAt',dc.due_at)
  ORDER BY dc.created_at DESC, (dc.evidence->'tier'->>'lower_bound')::numeric DESC,dc.id),'[]')

@@ -41,6 +41,12 @@ const renderPage = (element: React.ReactNode) => {
   return { ...render(<ConfigProvider theme={{ token: { motion: false } }}><AntDesignApp><QueryClientProvider client={client}><MemoryRouter>{element}</MemoryRouter></QueryClientProvider></AntDesignApp></ConfigProvider>), client }
 }
 
+async function openAccountEditor(name: string) {
+  const accountRow = (await screen.findByText(name, { selector: 'td, td *' })).closest('tr')
+  if (!accountRow) throw new Error('账号列表缺少数据行')
+  fireEvent.click(within(accountRow).getByRole('button', { name: /编\s*辑/ }))
+}
+
 describe('阶段一管理页面', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -265,7 +271,7 @@ describe('阶段一管理页面', () => {
   it('编辑中组织目录刷新失败保留输入，恢复前不提交', async () => {
     vi.mocked(getUsers).mockResolvedValue([{ version: 1, accountId: 'user-1', loginName: '24010001', studentNo: '24010001', name: '张三', status: 'ACTIVE', systemRole: 'MEMBER', isSuperAdmin: false, mustChangePassword: false, departmentIds: [''].filter(Boolean), departmentId: '', organizationRoleId: '' }])
     const { client } = renderPage(<UserManagementPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+    await openAccountEditor('张三')
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('姓名'), { target: { value: '未保存姓名' } })
     vi.mocked(getCatalogs).mockRejectedValue(new Error('request failed'))
@@ -288,7 +294,7 @@ describe('阶段一管理页面', () => {
     vi.mocked(getUsers).mockResolvedValue([{ version: 1, accountId: 'user-1', loginName: '24010001', studentNo: '24010001', name: '张三', status: 'ACTIVE', systemRole: 'MEMBER', isSuperAdmin: false, mustChangePassword: false, departmentIds: [''].filter(Boolean), departmentId: '', organizationRoleId: '' }])
     vi.mocked(updateUser).mockRejectedValueOnce(new Error('账号状态已变化，请刷新后重试')).mockResolvedValue({ id: 'user-1' } as never)
     renderPage(<UserManagementPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+    await openAccountEditor('张三')
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('姓名'), { target: { value: '保留的新姓名' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确 定' }))
@@ -306,7 +312,7 @@ describe('阶段一管理页面', () => {
     vi.mocked(getUsers).mockResolvedValue([{ version: 3, accountId: 'user-1', loginName: '24010001', studentNo: '24010001', name: '张三', status: 'ACTIVE', systemRole: 'MEMBER', isSuperAdmin: false, mustChangePassword: false, departmentIds: [''].filter(Boolean), departmentId: '', organizationRoleId: '' }])
     vi.mocked(updateUser).mockRejectedValue(new ApiError(409, 'VERSION_CONFLICT', '账号状态已变化，请刷新后重试'))
     renderPage(<UserManagementPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+    await openAccountEditor('张三')
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('姓名'), { target: { value: '保留的新姓名' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确 定' }))
@@ -324,7 +330,7 @@ describe('阶段一管理页面', () => {
     const { client } = renderPage(<UserManagementPage />)
     client.setQueryData(['effective-permissions', 'user-1'], { permissions: [], defaultPermissions: [] })
 
-    fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+    await openAccountEditor('张三')
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByDisplayValue('24010001')).toBeInTheDocument()
     expect(within(dialog).getByDisplayValue('张三')).toBeInTheDocument()
@@ -551,10 +557,10 @@ describe('阶段一管理页面', () => {
     renderPage(<MasterDataPage />)
 
     fireEvent.click(await screen.findByRole('menuitem', { name: '宿舍楼' }))
-    expect(await screen.findByRole('cell', { name: '4 区 1 栋' })).toBeVisible()
+    expect(await screen.findByText('4 区 1 栋', { selector: 'td, td *' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('menuitem', { name: '宿舍' }))
-    expect(await screen.findByRole('cell', { name: '4 区 1 栋 401' })).toBeVisible()
+    expect(await screen.findByText('4 区 1 栋 401', { selector: 'td, td *' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '新增宿舍' }))
     const dialog = await screen.findByRole('dialog', { name: '新增宿舍' })
     expect(within(dialog).getByText('例如：401、402')).toBeInTheDocument()
@@ -573,11 +579,11 @@ describe('阶段一管理页面', () => {
     renderPage(<MasterDataPage />)
 
     fireEvent.click(await screen.findByRole('menuitem', { name: '教学楼' }))
-    expect(await screen.findByRole('cell', { name: '博学楼' })).toBeVisible()
+    expect(await screen.findByText('博学楼', { selector: 'td, td *' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('menuitem', { name: '教室' }))
-    expect(await screen.findByRole('cell', { name: '博学楼 101' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '新增教室' }))
+    expect(await screen.findByText('博学楼 101', { selector: 'td, td *' })).toBeVisible()
+    fireEvent.click(screen.getByText('新增教室', { selector: 'button span' }))
     const dialog = await screen.findByRole('dialog', { name: '新增教室' })
     expect(within(dialog).getByLabelText('教学楼')).toHaveAttribute('role', 'combobox')
     expect(within(dialog).getByLabelText('教室号')).toBeInTheDocument()
@@ -911,15 +917,15 @@ describe('阶段一管理页面', () => {
         fireEvent.click(within(table).getByRole('switch'))
         fireEvent.click(within(table).getByRole('button', {name:'部门功能'}))
         const scope = await screen.findByRole('dialog', {name:'处分管理 · 部门功能'})
-        fireEvent.click(within(scope).getByRole('switch', {name:'学习部 处分管理 查看处分归档'}))
+        fireEvent.click(within(scope).getByLabelText('学习部 处分管理 查看处分归档', {selector:'[role="switch"]'}))
         fireEvent.click(within(scope).getByRole('button', {name:'Close'}))
         fireEvent.click(roles)
         const matrix = await screen.findByRole('dialog', {name:'处分管理 · 角色权限'})
-        expect(within(matrix).getByRole('switch', {name:'委员默认导出处分归档'})).toBeDisabled()
-        fireEvent.click(within(matrix).getByRole('switch', {name:'委员默认查看处分归档'}))
+        expect(within(matrix).getByLabelText('委员默认导出处分归档', {selector:'[role="switch"]'})).toBeDisabled()
+        fireEvent.click(within(matrix).getByLabelText('委员默认查看处分归档', {selector:'[role="switch"]'}))
         fireEvent.click(within(matrix).getByRole('button', {name:'Close'}))
-        fireEvent.click(screen.getByRole('button', {name:/保存修改/}))
-        fireEvent.click(await screen.findByRole('button', { name: '保存全部修改' }))
+        fireEvent.click(screen.getByText(/^保存修改/, {selector:'button span'}))
+        fireEvent.click(await screen.findByText('保存全部修改', {selector:'button span'}))
         await waitFor(() => expect(vi.mocked(saveDepartmentDefaults).mock.calls[0]?.[0]).toEqual(expect.objectContaining({
           disciplineEnabled: true, disciplineScope: ['DISCIPLINE_ARCHIVE_VIEW'],
           rolePolicies: expect.arrayContaining([expect.objectContaining({ roleCode:'MEMBER', disciplineActions:['DISCIPLINE_ARCHIVE_VIEW'] })]),

@@ -7,7 +7,7 @@ const filterBody = (filter: LedgerFilter) => ({ method: 'POST', body: JSON.strin
 
 type LedgerCase = { groupName?: string; groupKey?: string; id: string; tier: string; amount: number; status: string; week: number; version: number; dueAt: string | null }
 
-export type LedgerStudent = { cases?: LedgerCase[]; number: string; name: string; className: string; grade: string; sources: { id: string; date: string; week: number; version: number; code: string; amount: number | null }[]; values: Record<string, number | null> }
+export type LedgerStudent = { progress?: Record<string, { reached: string | null; confirmed: string | null }>; cases?: LedgerCase[]; number: string; name: string; className: string; grade: string; sources: { id: string; date: string; week: number; version: number; code: string; amount: number | null }[]; values: Record<string, number | null> }
 
 function parseSource(source: unknown) {
       if (!object(source) || typeof source.id !== 'string' || typeof source.date !== 'string' || typeof source.week !== 'number' || typeof source.version !== 'number'
@@ -55,7 +55,16 @@ export async function readSemesterLedger(semesterId: string, filter: LedgerFilte
     const sources = r.sources.map(parseSource)
     if (r.cases !== undefined && !Array.isArray(r.cases)) throw badResponse()
     const cases = r.cases?.map(parseCase)
-    return { cases, sources, number: r.number, name: r.name, className: r.className, grade: r.grade, values }
+    let progress: LedgerStudent['progress']
+    if (r.progress !== undefined) {
+      if (!object(r.progress)) throw badResponse()
+      progress = {}
+      for (const [code, entry] of Object.entries(r.progress)) {
+        if (!object(entry) || (entry.reached !== null && typeof entry.reached !== 'string') || (entry.confirmed !== null && typeof entry.confirmed !== 'string')) throw badResponse()
+        progress[code] = { reached: entry.reached, confirmed: entry.confirmed }
+      }
+    }
+    return { progress, cases, sources, number: r.number, name: r.name, className: r.className, grade: r.grade, values }
   })
   return { organizations, semesters, columns, items, ruleVersion: data.ruleVersion, weeks: data.weeks, unassigned: data.unassigned, total: data.total }
 }

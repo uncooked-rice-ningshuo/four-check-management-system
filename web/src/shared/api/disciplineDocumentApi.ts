@@ -12,3 +12,14 @@ export const disciplineDocumentApi={
   preview:(id:string,input:DocumentRequest)=>apiRequest<ArchiveDocumentPreview>('/discipline/archive/'+encodeURIComponent(id)+'/document/preview',{method:'POST',body:JSON.stringify(input)}),
   download:(id:string,input:DocumentRequest)=>apiRequest<Blob>('/discipline/archive/'+encodeURIComponent(id)+'/document',{method:'POST',body:JSON.stringify(input)},'blob'),
 }
+
+export type BatchDocumentRequest = Omit<DocumentRequest, 'issueNumber' | 'templateId'> & { caseIds: string[] }
+export type BatchDocumentItem = {caseId: string; missing: string[]}
+
+export function previewBatchDocuments(input: BatchDocumentRequest) {
+  return apiRequest<{items: BatchDocumentItem[]}>('/discipline/archive/documents/preview', {method:'POST', body:JSON.stringify(input)})
+}
+
+export function downloadBatchDocuments(input: BatchDocumentRequest) {
+  return apiRequest<Blob>('/discipline/archive/documents/download', {method:'POST', body:JSON.stringify(input)}, 'blob')
+}

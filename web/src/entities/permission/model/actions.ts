@@ -9,6 +9,7 @@ export const disciplineActions = [
   ['DISCIPLINE_CASE_CONFIRM', '处理待处分'],
   ['DISCIPLINE_ARCHIVE_VIEW', '查看处分归档'],
   ['DISCIPLINE_ARCHIVE_EXPORT', '导出处分归档'],
+  ['DISCIPLINE_NUMBER_ISSUE', '生成处分发文字号'],
   ['DISCIPLINE_DOCUMENT_EXPORT', '导出处分文书'],
 ] as const
 

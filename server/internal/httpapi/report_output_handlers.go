@@ -269,3 +269,28 @@ func (h *handler) processDisciplineDocument(c *gin.Context, export bool) {
 	c.Header("Content-Disposition", "attachment; filename=discipline.docx")
 	c.Data(200, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data)
 }
+
+func (h *handler) disciplineBatch(export bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if h.reportOutput == nil {
+			writeError(c, 503, "SERVICE_UNAVAILABLE", "文书服务尚未就绪")
+			return
+		}
+		var input reportoutput.DisciplineBatchRequest
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		if !bind(c, &input) {
+			return
+		}
+		items, data, err := h.reportOutput.DisciplineBatch(c, input, requestMetadata(c, ""), export)
+		if err != nil {
+			h.writeOutputError(c, err)
+			return
+		}
+		if !export {
+			c.JSON(200, gin.H{"items": items})
+			return
+		}
+		c.Header("Content-Disposition", "attachment; filename=discipline-documents.zip")
+		c.Data(200, "application/zip", data)
+	}
+}

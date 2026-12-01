@@ -58,7 +58,6 @@ var DisciplineFields = []string{"studentName", "studentNumber", "class", "group"
 
 func (p *DocumentPreview) Fill(input DocumentRequest, now time.Time) error {
 	p.Fields["common.generatedDate"] = now.In(time.FixedZone("UTC+8", 28800)).Format("2006年1月2日")
-	// TODO(document-number): approved numbering and duplicate registration rules are pending.
 	p.Fields["discipline.issueNumber"] = strings.TrimSpace(input.IssueNumber)
 	for key, value := range map[string]string{"decisionDate": input.DecisionDate, "issuedDate": input.IssueDate} {
 		if value == "" {
@@ -84,7 +83,7 @@ func (p *DocumentPreview) Fill(input DocumentRequest, now time.Time) error {
 	}
 	p.Missing = []string{}
 	seen := map[string]bool{}
-	for _, key := range []string{"discipline.authorityNumber", "discipline.clauseReference"} {
+	for _, key := range []string{"discipline.authorityNumber", "discipline.clauseReference", "discipline.issueNumber"} {
 		if strings.TrimSpace(p.Fields[key]) == "" {
 			p.Missing = append(p.Missing, key)
 			seen[key] = true
@@ -292,4 +291,18 @@ func CheckTemplateAdaptation(source, target json.RawMessage) error {
 		return ErrTemplateUnchanged
 	}
 	return nil
+}
+
+// HasDisciplineLetterhead reports whether the template defines a removable letterhead.
+func HasDisciplineLetterhead(raw json.RawMessage) bool {
+	doc, err := decodeTemplate(raw, true)
+	if err != nil {
+		return false
+	}
+	for _, p := range doc.Content {
+		if p.Attrs.Letterhead {
+			return true
+		}
+	}
+	return false
 }

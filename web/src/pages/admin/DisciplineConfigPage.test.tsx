@@ -187,6 +187,29 @@ describe('DisciplineConfigPage', () => {
     expect(confirmationSwitch).toHaveAttribute('aria-checked', 'false')
   })
 
+  it('累计项整行可拖动、键盘上移并撤销', async () => {
+    const draft = makeVersion('draft-1',1)
+    draft.groups.push({...draft.groups[0], key:'late', name:'晚归', terms:[]})
+    vi.mocked(getDisciplineRuleVersions).mockResolvedValue({items:[draft]})
+    renderPage()
+    const up = await screen.findByLabelText('上移晚归')
+    fireEvent.click(up)
+    const table = screen.getByRole('table')
+    expect(within(table).getAllByRole('textbox')[0]).toHaveValue('晚归')
+    const target = screen.getByLabelText('到课累计累计项名称').closest('tr')!
+    const source = up.closest('tr')
+    expect(source).toHaveAttribute('draggable', 'true')
+    if (!source) throw new Error('找不到累计项行')
+    const formats = new Map<string, string>()
+    const dataTransfer = { setData: (type: string, value: string) => formats.set(type, value), getData: (type: string) => formats.get(type) ?? '' }
+    fireEvent.dragStart(source, { dataTransfer })
+    expect(formats.get('application/x-discipline-group')).toBe('late')
+    fireEvent.drop(target, { dataTransfer })
+    expect(within(table).getAllByRole('textbox')[0]).toHaveValue('到课累计')
+    fireEvent.click(screen.getByText('撤销上一步'))
+    expect(within(table).getAllByRole('textbox')[0]).toHaveValue('晚归')
+  })
+
   it('首版累计项可按需创建、归并检查项、移出成员并删除空组', async () => {
     const emptyDraft = { ...makeVersion('draft-1', 1), groups: [] }
     vi.mocked(createDisciplineRuleDraft).mockResolvedValue(emptyDraft)
@@ -216,7 +239,7 @@ describe('DisciplineConfigPage', () => {
     const groupName = await screen.findByRole('textbox', { name: '到课累计项名称' })
     expect(groupName).toHaveValue('到课')
     const groupRow = groupName.closest('tr') as HTMLElement
-    fireEvent.drop(groupRow, { dataTransfer: { getData: () => 'type-b' } })
+    fireEvent.drop(groupRow, { dataTransfer: { getData: (format: string) => format === 'text/plain' ? 'type-b' : '' } })
     expect(await within(groupRow).findByText('晚归')).toBeInTheDocument()
     const assignedSource = screen.getByText('晚归', { selector: '.discipline-source-chip strong' }).closest('.discipline-source-chip') as HTMLElement
     expect(assignedSource).toHaveAttribute('draggable', 'false')
@@ -281,12 +304,12 @@ describe('DisciplineConfigPage', () => {
     expect(screen.getByRole('switch', { name: '通报批评需要人工确认' })).toHaveAttribute('aria-checked', 'false')
     expect(document.getElementById('discipline-groups-0--tiers-0--lower')).toHaveAttribute('step', '1')
     expect(document.getElementById('discipline-groups-0--tiers-0--lower')).toHaveValue('1')
-    expect(screen.getByRole('region', { name: '处分档位表，可横向滚动' })).toBeInTheDocument()
-    const removeButtons = screen.getAllByRole('button', { name: '移除' })
+    const tierTable = within(screen.getByRole('region', { name: '处分档位表，可横向滚动' }))
+    const removeButtons = tierTable.getAllByRole('button', { name: '移除' })
     expect(removeButtons).toHaveLength(5)
     fireEvent.click(removeButtons[4])
     expect(screen.queryByRole('button', { name: '留校察看' })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: '移除' })).toHaveLength(4)
+    expect(tierTable.getAllByRole('button', { name: '移除' })).toHaveLength(4)
   })
 
   it('换算系数使用整数输入', async () => {
@@ -363,18 +386,19 @@ describe('DisciplineConfigPage', () => {
     renderPage()
     await openStep('配置处分档位')
     await waitFor(() => expect(getDisciplineLevels).toHaveBeenCalled())
-    fireEvent.click(await screen.findByRole('button', { name: '添加档位' }))
-    const addedTierRow = screen.getByRole('row', { name: /附加观察档/ })
+    fireEvent.click(await screen.findByText('添加档位', { selector: 'button span' }))
+    const addedTierRow = screen.getByText('附加观察档', { selector: 'button span' }).closest('tr')
+    if (!addedTierRow) throw new Error('新增档位应显示在表格行内')
     expect(within(addedTierRow).getByRole('button', { name: '附加观察档' })).toBeInTheDocument()
     expect(screen.queryByText('CUSTOM_LEVEL')).not.toBeInTheDocument()
     expect(document.getElementById('discipline-groups-0--tiers-0--lower')).toHaveValue('0')
     expect(document.getElementById('discipline-groups-0--tiers-0--upper')).toHaveValue('1')
     fireEvent.click(within(addedTierRow).getByRole('button', { name: '附加观察档' }))
-    const nameInput = screen.getByRole('textbox', { name: '附加观察档处分名称' })
+    const nameInput = within(addedTierRow).getByLabelText('附加观察档处分名称')
     fireEvent.change(nameInput, { target: { value: '学院特别处分' } })
     expect(nameInput).toHaveValue('学院特别处分')
-    fireEvent.click(screen.getAllByRole('button', { name: /保\s*存/ })[0])
-    expect(await screen.findByRole('button', { name: '学院特别处分' })).toBeInTheDocument()
+    fireEvent.click(within(addedTierRow).getByRole('button', { name: /^保\s*存$/ }))
+    expect(await within(addedTierRow).findByRole('button', { name: '学院特别处分' })).toBeInTheDocument()
   })
 
   it('处分档位系统字典未初始化时明确提示迁移，不伪装为空白下拉', async () => {

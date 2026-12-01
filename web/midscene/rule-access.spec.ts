@@ -35,6 +35,20 @@ for (const action of ['NONE', 'VIEW', 'EDIT', 'PUBLISH']) {
         await edit.click()
         await expect(page.getByRole('button', { name: '保存草稿' })).toBeVisible()
         const groupName = page.getByRole('textbox', { name: /累计项名称/ })
+        if (role === 'MEMBER') {
+          const rows = page.locator('.discipline-group-list tbody tr[data-row-key]')
+          const originalKey = await rows.first().getAttribute('data-row-key')
+          await rows.first().locator('.discipline-member-chip').first().dragTo(page.locator('.discipline-new-group-target'))
+          await expect(rows).toHaveCount(2)
+          const secondKey = await rows.nth(1).getAttribute('data-row-key')
+          // Start on a row cell margin, outside the drag icon and editable controls.
+          await rows.nth(1).locator('td').first().dragTo(rows.first().locator('td').first(), { sourcePosition: { x: 6, y: 6 }, targetPosition: { x: 6, y: 6 } })
+          await expect(rows.first()).toHaveAttribute('data-row-key', secondKey ?? '')
+          await page.getByRole('button', { name: '撤销上一步' }).click()
+          await expect(rows.first()).toHaveAttribute('data-row-key', originalKey ?? '')
+          await page.getByRole('button', { name: '撤销上一步' }).click()
+          await expect(rows).toHaveCount(1)
+        }
         const changedName = '测试累计项-' + role
         await groupName.fill(changedName)
         await page.getByRole('button', { name: '保存草稿' }).click()

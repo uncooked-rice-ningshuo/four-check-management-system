@@ -37,7 +37,7 @@ export function ArchiveDocumentDrawer({id,onClose}:{id:string;onClose:()=>void})
       <Form.Item label="模板版本"><Select aria-label="模板版本" value={form.templateId ?? result?.templateId} options={result?.editions.map(e=>({value:e.id,label:'第 '+e.revision+' 版'}))} onChange={templateId=>setForm({...form,templateId})}/></Form.Item>
       <Form.Item label="文书确认日期"><DatePicker aria-label="文书确认日期" allowClear={false} value={dayjs(form.decisionDate)} onChange={date=>date && setForm({...form,decisionDate:date.format('YYYY-MM-DD')})}/></Form.Item>
       <Form.Item label="印发日期"><DatePicker aria-label="印发日期" allowClear={false} value={dayjs(form.issueDate)} onChange={date=>date && setForm({...form,issueDate:date.format('YYYY-MM-DD')})}/></Form.Item>
-      <Form.Item label="发文字号"><Input aria-label="发文字号" maxLength={120} value={form.issueNumber} onChange={event=>setForm({...form,issueNumber:event.target.value})}/></Form.Item>
+      <Form.Item label="发文字号"><Input aria-label="发文字号" readOnly value={result?.fields['discipline.issueNumber'] || '待编号'}/></Form.Item>
       <Button disabled={!dirty} onClick={()=>{download.reset();setRequested(form)}}>更新预览</Button>
     </Form>
     {marked && !dirty && <Form aria-label="导出版式" layout="inline">

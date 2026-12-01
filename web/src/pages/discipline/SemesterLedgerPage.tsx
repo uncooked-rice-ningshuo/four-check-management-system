@@ -94,17 +94,23 @@ export function SemesterLedgerPage() {
   const columns: ProColumns<LedgerStudent>[] = [
     ...searchColumns,
     { title: '基本信息', key: 'identity', search: false, children: identityColumns.map(c => ({ ...c, search: false })) },
-    { title: '最新处分事项', key: 'latestCase', search: false, width: 235, disable: true, render: (_, row) =>
-      row.cases?.length ? row.cases.map(item => {
-        const group = data?.columns.find(column => column.groupKey && column.groupKey === item.groupKey)
-        return <div key={item.id}><Button type="link" size="small" onClick={() => { setPanel('cases'); setSourceCode(group?.code ?? ''); setDetail(row) }}>
-          {group?.name ?? item.groupName ?? '累计项'} · {item.tier} · {caseStates[item.status]}
-        </Button></div>
-      }) : row.cases ? '暂无处分' : '处分数据未提供' },
-    ...['原始日常检查', '组合累计项'].flatMap((title, section) => {
-      const children = metrics(section)
-      return children.length ? [{ title, key: 'metrics-' + section, search: false as const, children: children.map(c => ({ ...c, search: false as const })) }] : []
-    }),
+    { title: '原始日常检查', key: 'metrics-0', search: false, children: metrics(0).map(column => ({ ...column, search: false })) },
+    ...(data?.columns ?? []).filter(column => column.section === 1).map(column => ({
+      title: column.name, key: column.code, search: false as const,
+      children: [
+        { title: '累计值（' + column.unit + '）', key: column.code + '-amount', search: false as const, render: (_: unknown, row: LedgerStudent) =>
+          <Button size="small" type="link" onClick={() => { setPanel('sources'); setSourceCode(column.code); setDetail(row) }}>{row.values[column.code] ?? '待核对'}</Button> },
+        ...(['reached', 'confirmed'] as const).map(field => ({
+          title: field === 'reached' ? '已达档位' : '已确认最高档位', key: column.code + field, search: false as const,
+          render: (_: unknown, row: LedgerStudent) => {
+            const progress = row.progress?.[column.code]
+            if (!progress) return '处分数据未提供'
+            const label = field === 'confirmed' ? '未确认' : row.values[column.code] == null ? '待核对' : '未达档'
+            return <Button type="link" size="small" onClick={() => { setPanel('cases'); setSourceCode(column.code); setDetail(row) }}>{progress[field] ?? label}</Button>
+          },
+        })),
+      ],
+    })),
     { title: '操作', key: 'actions', search: false, width: 160, fixed: 'right', disable: true, render: (_, row) =>
       <><Button type="link" size="small" onClick={() => { setPanel('sources'); setSourceCode(''); setDetail(row) }}>检查记录</Button>
       <Button type="link" size="small" onClick={() => { setPanel('cases'); setSourceCode(''); setDetail(row) }}>处分事项</Button></> },

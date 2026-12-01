@@ -91,9 +91,21 @@ func (p *Postgres) ProcessDisciplineDocument(ctx context.Context, id string, inp
 		return result, nil, err
 	}
 	defer tx.Rollback(ctx)
+	result, data, err := processDocumentTx(ctx, tx, id, input, meta, export)
+	if err != nil {
+		return result, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return result, nil, err
+	}
+	return result, data, nil
+}
+
+func processDocumentTx(ctx context.Context, tx pgx.Tx, id string, input reportoutput.DocumentRequest, meta audit.Metadata, export bool) (reportoutput.DocumentPreview, []byte, error) {
+	var result reportoutput.DocumentPreview
 	var ruleID, groupKey, tierCode string
-	err = tx.QueryRow(ctx, `SELECT b.template_id::text,d.rule_version_id::text,d.group_key,d.tier_code,jsonb_strip_nulls(jsonb_build_object(
- 'discipline.studentName',d.evidence->'student'->>'name','discipline.studentNumber',d.student_number,'discipline.class',d.evidence->'student'->>'class',
+	err := tx.QueryRow(ctx, `SELECT b.template_id::text,d.rule_version_id::text,d.group_key,d.tier_code,jsonb_strip_nulls(jsonb_build_object(
+ 'discipline.issueNumber',(SELECT issue_number FROM discipline_issue_numbers WHERE case_id=d.id),'discipline.studentName',d.evidence->'student'->>'name','discipline.studentNumber',d.student_number,'discipline.class',d.evidence->'student'->>'class',
  'discipline.sex',d.evidence->'student'->>'sex','discipline.enrollmentYear',d.evidence->'student'->>'grade','discipline.major',d.evidence->'student'->>'major','discipline.classNumber',d.evidence->'student'->>'classNumber',
  'discipline.schoolYear',y.name,'discipline.semester',CASE s.code WHEN 'FIRST' THEN '第一学期' WHEN 'SECOND' THEN '第二学期' ELSE s.name END,'discipline.violationCount',(SELECT nullif(count(DISTINCT r->>'record'),0)::text FROM jsonb_array_elements(d.evidence->'sources') r),
  'discipline.violationName',d.evidence->>'violationName','discipline.authorityNumber',d.evidence->'tier'->>'authority_number','discipline.clauseReference',d.evidence->'tier'->>'clause_reference',
@@ -143,12 +155,13 @@ func (p *Postgres) ProcessDisciplineDocument(ctx context.Context, id string, inp
 	if len(result.Document) == 0 {
 		return result, nil, reportoutput.ErrNotFound
 	}
+	input.IssueNumber = result.Fields["discipline.issueNumber"]
 	now := time.Now()
 	if err = result.Fill(input, now); err != nil {
 		return result, nil, err
 	}
 	if !export {
-		return result, nil, tx.Commit(ctx)
+		return result, nil, nil
 	}
 	if len(result.Missing) > 0 {
 		return result, nil, reportoutput.ErrInvalidSelection
@@ -162,5 +175,5 @@ func (p *Postgres) ProcessDisciplineDocument(ctx context.Context, id string, inp
 	if err != nil {
 		return result, nil, err
 	}
-	return result, data, tx.Commit(ctx)
+	return result, data, nil
 }

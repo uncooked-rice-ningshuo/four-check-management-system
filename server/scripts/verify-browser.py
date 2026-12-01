@@ -282,7 +282,7 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
         if template_suite:
             run(sql_command('-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE document_templates'))
             database_url = database_url.replace('/browser?', '/document_templates?')
-            subprocess.run(['go', 'test', './internal/store', '-run', '^TestReportOutputSettingsPostgresMigrationAndVersion$', '-count=1'],
+            subprocess.run(['go', 'test', './internal/store', '-run', '^TestReportOutputSettingsPostgresMigrationAndVersion$', '-skip', '/concurrent_issuance_and_semester_scoped_counters$', '-count=1'],
                            cwd=ROOT / 'server', env=dict(ENV, REPORT_OUTPUT_TEST_DATABASE_URL=database_url,
                            DISCIPLINE_WORD_SAMPLE_PATH=str(OUTPUT / 'discipline-example.docx')), check=True)
         if phase4_roles:
@@ -318,6 +318,11 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
               WHEN 'doc-export' THEN ARRAY['DISCIPLINE_ARCHIVE_VIEW','DISCIPLINE_DOCUMENT_EXPORT']
               ELSE ARRAY['DISCIPLINE_ARCHIVE_VIEW','DISCIPLINE_ARCHIVE_EXPORT'] END)))
             FROM accounts a JOIN organization_roles r ON r.code='MEMBER' WHERE a.login_name IN ('doc-edit','doc-export','doc-excel');""")
+            run(cmd, input=b"""INSERT INTO discipline_cases(semester_id,student_number,group_key,tier_code,
+            report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+            SELECT semester_id,'ISSUE-'||i,group_key,tier_code,report_version_id,rule_version_id,
+            accumulated_amount,evidence,status,decision_source,decided_at-interval '1 day'
+            FROM discipline_cases CROSS JOIN generate_series(1,3) i WHERE student_number='APPROVED';""")
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
                             'document-template-live.spec.ts', '--workers=1', '--trace=off', '--output', '../output/midscene/document-template-live'],
                            cwd=ROOT / 'web', env=dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',

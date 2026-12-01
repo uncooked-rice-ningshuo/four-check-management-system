@@ -7,6 +7,7 @@ import { WeeklyReportWorkflowPanel } from './WeeklyReportWorkflowPanel'
 const mocks = vi.hoisted(() => ({ workflow: vi.fn(), records: vi.fn(), correct: vi.fn() }))
 vi.mock('../model/queries', () => ({
   useReportWorkflow: mocks.workflow,
+  useCorrectionPreview: () => ({ isSuccess: true, data: null }),
   useReportVersionRecords: mocks.records,
   useGenerateReportDraft: () => ({ mutate: vi.fn(), isPending: false }),
   useReportTransition: () => ({ mutate: vi.fn(), isPending: false }),
@@ -165,7 +166,10 @@ describe('通报记录修正', () => {
     fireEvent.click(await screen.findByRole('button', { name: '修正' }))
     fireEvent.change(screen.getByRole('textbox', { name: '宿舍' }), { target: { value: '2舍 301' } })
     fireEvent.change(screen.getByRole('textbox', { name: '处理说明' }), { target: { value: '现场复核后修正记录' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改并生成新版本' }))
+    fireEvent.click(screen.getByText('加入待保存修改', { selector: 'button span' }).closest('button') as HTMLButtonElement)
+    expect(mocks.correct).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByText('查看待保存修改（1）')[0])
+    fireEvent.click(screen.getByText('生成修订草稿', { selector: 'button span' }))
 
     await waitFor(() => expect(mocks.records).toHaveBeenLastCalledWith(expect.objectContaining({ versionNo: 2, page: 1 }), true, expect.any(Function)))
     const latestQuery = mocks.records.mock.lastCall?.[0]
@@ -351,14 +355,17 @@ describe('通报记录修正', () => {
     fireEvent.click(screen.getByText('合格', { selector: '.ant-select-item-option-content' }))
     fireEvent.change(screen.getByRole('textbox', { name: '情况说明' }), { target: { value: '已根据现场照片复核' } })
     fireEvent.change(screen.getByRole('textbox', { name: '处理说明' }), { target: { value: '根据现场照片核对后修正检查信息' } })
-    expect(screen.getByRole('button', { name: '保存修改并生成新版本' })).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: '保存修改并生成新版本' }))
+    expect(screen.getByText('加入待保存修改', { selector: 'button span' }).closest('button') as HTMLButtonElement).toBeEnabled()
+    fireEvent.click(screen.getByText('加入待保存修改', { selector: 'button span' }).closest('button') as HTMLButtonElement)
+    expect(mocks.correct).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByText('查看待保存修改（1）')[0])
+    fireEvent.click(screen.getByText('生成修订草稿', { selector: 'button span' }))
 
     await waitFor(() => expect(mocks.correct).toHaveBeenCalledWith(expect.objectContaining({
-      reportId: 'report-1', body: expect.objectContaining({ changes: expect.arrayContaining([
+      reportId: 'report-1', body: expect.objectContaining({ records: [expect.objectContaining({ changes: expect.arrayContaining([
         { field: 'details.result', afterValue: 'QUALIFIED' },
         { field: 'details.description', afterValue: '已根据现场照片复核' },
-      ]) }),
+      ]) })] }),
     }), expect.any(Object)))
   })
 

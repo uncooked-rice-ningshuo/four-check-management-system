@@ -349,11 +349,47 @@ WHERE report_version_id=(SELECT id FROM weekly_report_versions WHERE report_id=$
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM weekly_report_corrections WHERE report_id=$1", draft.ID).Scan(&correctionCount); err != nil || correctionCount != 0 {
 		t.Fatalf("failed audit left a correction row: count=%d err=%v", correctionCount, err)
 	}
-	remarkCorrection, err := service.AddReportCorrection(ctx, actorID, draft.ID, reporting.AddReportCorrectionInput{
-		RowVersion: draft.RowVersion, RecordID: recordID, Changes: []reporting.ReportCorrectionChange{{
-			Field: "details.remark", AfterValue: []byte(`"Corrected report remark"`),
-		}}, Reason: "修正通报备注错字",
-	}, audit.Metadata{})
+	batch := reporting.AddReportCorrectionInput{RowVersion: draft.RowVersion, RequestID: "d0000000-0000-0000-0000-000000000123", Records: []reporting.CorrectionRecordInput{
+		{RecordID: recordID, Changes: []reporting.ReportCorrectionChange{{Field: "details.remark", AfterValue: []byte(`"Corrected report remark"`)}}, Reason: "修正通报备注错字"},
+		{RecordID: eveningID, Changes: []reporting.ReportCorrectionChange{{Field: "details.remark", AfterValue: []byte(`"Evening remark"`)}}, Reason: "修正晚自习备注"},
+	}}
+	previewInput := batch
+	previewInput.PreviewOnly = true
+	projected, err := service.AddReportCorrection(ctx, actorID, draft.ID, previewInput, audit.Metadata{})
+	if err != nil || projected.Indicators == nil || projected.CorrectionID != "" {
+		t.Fatalf("batch preview: %+v %v", projected, err)
+	}
+	attendanceOnly := reporting.NewService(database, reportWorkflowPermissionStub{permissions: []permission.EffectivePermission{
+		{Action: permission.ActionReportCorrect, Effect: permission.EffectAllow, Scope: permission.Scope{InspectionTypeID: attendanceID}},
+	}})
+	if _, err := attendanceOnly.AddReportCorrection(ctx, actorID, draft.ID, batch, audit.Metadata{}); !errors.Is(err, reporting.ErrForbidden) {
+		t.Fatalf("out-of-scope second record: %v", err)
+	}
+	invalidBatch := batch
+	invalidBatch.Records = append([]reporting.CorrectionRecordInput(nil), batch.Records...)
+	invalidBatch.Records[1].RecordID = "d0000000-0000-0000-0000-000000000999"
+	if _, err := service.AddReportCorrection(ctx, actorID, draft.ID, invalidBatch, audit.Metadata{}); !errors.Is(err, reporting.ErrReportCorrectionNotFound) {
+		t.Fatalf("invalid second record: %v", err)
+	}
+	if _, err := service.AddReportCorrection(ctx, actorID, draft.ID, batch, audit.Metadata{IP: "not-an-ip"}); err == nil {
+		t.Fatal("batch survived failed audit")
+	}
+	remarkCorrection, err := service.AddReportCorrection(ctx, actorID, draft.ID, batch, audit.Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := service.AddReportCorrection(ctx, actorID, draft.ID, batch, audit.Metadata{})
+	if err != nil || replay.CorrectionID != remarkCorrection.CorrectionID || replay.Report.VersionNo != 3 {
+		t.Fatalf("batch replay: %+v %v", replay, err)
+	}
+	if _, err := attendanceOnly.AddReportCorrection(ctx, actorID, draft.ID, batch, audit.Metadata{}); !errors.Is(err, reporting.ErrForbidden) {
+		t.Fatalf("replayed batch outside current scope: %v", err)
+	}
+	changedPayload := batch
+	changedPayload.Records = batch.Records[:1]
+	if _, err := service.AddReportCorrection(ctx, actorID, draft.ID, changedPayload, audit.Metadata{}); !errors.Is(err, reporting.ErrReportVersionConflict) {
+		t.Fatalf("changed replay payload: %v", err)
+	}
 	if err != nil || remarkCorrection.Report.VersionNo != 3 || remarkCorrection.Report.RowVersion != 3 {
 		t.Fatalf("append report-only correction = %+v, %v", remarkCorrection, err)
 	}
@@ -448,7 +484,7 @@ WHERE report_version_id=(SELECT id FROM weekly_report_versions WHERE report_id=$
 		t.Fatalf("department source revision was mutated by report correction: source=%q report=%q err=%v", sourceName, correctedName, err)
 	}
 	correctionHistory, err := service.Workflow(ctx, actorID, semesterID, weekID)
-	if err != nil || len(correctionHistory.Corrections) != 3 {
+	if err != nil || len(correctionHistory.Corrections) != 4 {
 		t.Fatalf("read field-level correction history = %+v, %v", correctionHistory.Corrections, err)
 	}
 	var nameAuditFound bool

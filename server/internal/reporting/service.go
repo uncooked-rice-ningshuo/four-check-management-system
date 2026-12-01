@@ -849,28 +849,32 @@ func (s *Service) AddReportCorrection(ctx context.Context, accountID, reportID s
 	if err != nil || input.RowVersion < 1 {
 		return ReportCorrectionResult{}, ErrInvalidReportCorrection
 	}
-	if _, err := canonicalUUID(input.RecordID); err != nil {
+	if input.PreviewOnly && input.Records == nil {
 		return ReportCorrectionResult{}, ErrInvalidReportCorrection
 	}
-	input.RecordID = strings.TrimSpace(input.RecordID)
-	input.Reason = strings.TrimSpace(input.Reason)
-	if len([]rune(input.Reason)) < 5 || len([]rune(input.Reason)) > 500 || len(input.Changes) == 0 || len(input.Changes) > 24 {
-		return ReportCorrectionResult{}, ErrInvalidReportCorrection
-	}
-	seenFields := make(map[string]struct{}, len(input.Changes))
-	for index := range input.Changes {
-		input.Changes[index].Field = strings.TrimSpace(input.Changes[index].Field)
-		change := input.Changes[index]
-		if len(change.AfterValue) == 0 || len(change.AfterValue) > 4096 {
+	if input.Records != nil {
+		if len(input.Records) == 0 || len(input.Records) > 200 || input.RecordID != "" || input.Reason != "" || len(input.Changes) > 0 {
 			return ReportCorrectionResult{}, ErrInvalidReportCorrection
 		}
-		if _, duplicate := seenFields[change.Field]; duplicate {
+		requestID, err := canonicalUUID(input.RequestID)
+		if err != nil {
 			return ReportCorrectionResult{}, ErrInvalidReportCorrection
 		}
-		seenFields[change.Field] = struct{}{}
-		if _, err := validateCorrectionValue(change.Field, change.AfterValue); err != nil {
+		input.RequestID = requestID
+		seen := make(map[string]bool, len(input.Records))
+		for i := range input.Records {
+			r := &input.Records[i]
+			if err := normalizeCorrectionRecord(r); err != nil || seen[r.RecordID] {
+				return ReportCorrectionResult{}, ErrInvalidReportCorrection
+			}
+			seen[r.RecordID] = true
+		}
+	} else {
+		r := CorrectionRecordInput{RecordID: input.RecordID, Changes: input.Changes, Reason: input.Reason}
+		if err := normalizeCorrectionRecord(&r); err != nil || input.RequestID != "" {
 			return ReportCorrectionResult{}, ErrInvalidReportCorrection
 		}
+		input.RecordID, input.Reason, input.Changes = r.RecordID, r.Reason, r.Changes
 	}
 	repository, ok := s.repository.(reportWorkflowRepository)
 	if !ok {
@@ -884,6 +888,9 @@ func (s *Service) AddReportCorrection(ctx context.Context, accountID, reportID s
 	if !hasUsableReportGrant(correctionPermissions) {
 		return ReportCorrectionResult{}, ErrForbidden
 	}
+	if input.PreviewOnly {
+		input.ViewRules = actionPermissions(effective.Permissions, permission.ActionReportView)
+	}
 	input.AllowFinalizedRevision = canReviseFinalizedReport(effective)
 	metadata.ActorID = accountID
 	metadata.Reason = input.Reason
@@ -892,6 +899,34 @@ func (s *Service) AddReportCorrection(ctx context.Context, accountID, reportID s
 		return ReportCorrectionResult{}, err
 	}
 	return result, nil
+}
+
+func normalizeCorrectionRecord(input *CorrectionRecordInput) error {
+	id, err := canonicalUUID(input.RecordID)
+	if err != nil {
+		return ErrInvalidReportCorrection
+	}
+	input.RecordID = id
+	input.Reason = strings.TrimSpace(input.Reason)
+	if len([]rune(input.Reason)) < 5 || len([]rune(input.Reason)) > 500 || len(input.Changes) == 0 || len(input.Changes) > 24 {
+		return ErrInvalidReportCorrection
+	}
+	seenFields := make(map[string]struct{}, len(input.Changes))
+	for index := range input.Changes {
+		input.Changes[index].Field = strings.TrimSpace(input.Changes[index].Field)
+		change := input.Changes[index]
+		if len(change.AfterValue) == 0 || len(change.AfterValue) > 4096 {
+			return ErrInvalidReportCorrection
+		}
+		if _, duplicate := seenFields[change.Field]; duplicate {
+			return ErrInvalidReportCorrection
+		}
+		seenFields[change.Field] = struct{}{}
+		if _, err := validateCorrectionValue(change.Field, change.AfterValue); err != nil {
+			return ErrInvalidReportCorrection
+		}
+	}
+	return nil
 }
 
 // AddReportAdjustment appends a new immutable version that includes or

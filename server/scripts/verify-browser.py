@@ -784,9 +784,12 @@ SET enabled=true,can_enter=true,can_view=true,can_review=true;
             report['status'] = 'passed'
             raise SystemExit(0)
 
-        if os.environ.get('BROWSER_SUITE') in ('weekly-report-summary', 'weekly-report-correction', 'weekly-report-permissions'):
+        if os.environ.get('BROWSER_SUITE') in ('weekly-report-summary', 'weekly-report-correction', 'weekly-report-permissions', 'weekly-report-batch-correction'):
             actor = run(sql_command('-tAc', "SELECT id FROM accounts WHERE login_name='browser-admin'"), text=True).stdout.strip()
             actor = str(uuid.UUID(actor))
+            # Add enough confirmed records for the batch regression to cross a real page boundary.
+            extra_record_ids = [str(uuid.uuid4()) for _ in range(21)] if os.environ.get('BROWSER_SUITE') == 'weekly-report-batch-correction' else []
+            extra_revision_ids = ''.join(f",'{record_id}'::uuid" for record_id in extra_record_ids)
             run(sql_command('-v', 'ON_ERROR_STOP=1'), input=f"""
 INSERT INTO department_submissions
  (id,semester_id,week_id,department_id,inspection_type_id,status,revision_no,created_by,submitted_by,reviewed_by,request_fingerprint,submitted_at,reviewed_at)
@@ -796,7 +799,7 @@ VALUES
 INSERT INTO department_submission_revisions(id,submission_id,revision_no,submitted_by,record_ids,records_snapshot)
 VALUES
  ('c0000000-0000-0000-0000-000000000002','c0000000-0000-0000-0000-000000000001',1,'{actor}',ARRAY['c0000000-0000-0000-0000-000000000003'::uuid],'[{{"id":"c0000000-0000-0000-0000-000000000003"}}]'::jsonb),
- ('c0000000-0000-0000-0000-000000000008','c0000000-0000-0000-0000-000000000001',2,'{actor}',ARRAY['c0000000-0000-0000-0000-000000000003'::uuid,'c0000000-0000-0000-0000-000000000009'::uuid],'[{{"id":"c0000000-0000-0000-0000-000000000003"}},{{"id":"c0000000-0000-0000-0000-000000000009"}}]'::jsonb),
+ ('c0000000-0000-0000-0000-000000000008','c0000000-0000-0000-0000-000000000001',2,'{actor}',ARRAY['c0000000-0000-0000-0000-000000000003'::uuid,'c0000000-0000-0000-0000-000000000009'::uuid{extra_revision_ids}],'[{{"id":"c0000000-0000-0000-0000-000000000003"}},{{"id":"c0000000-0000-0000-0000-000000000009"}}]'::jsonb),
  ('c0000000-0000-0000-0000-000000000005','c0000000-0000-0000-0000-000000000004',1,'{actor}',ARRAY['c0000000-0000-0000-0000-000000000006'::uuid,'c0000000-0000-0000-0000-000000000007'::uuid],'[{{"id":"c0000000-0000-0000-0000-000000000006"}},{{"id":"c0000000-0000-0000-0000-000000000007"}}]'::jsonb);
 INSERT INTO inspection_records
  (id,inspection_type_id,semester_id,week_id,department_id,student_id,student_no_snapshot,student_name_snapshot,
@@ -820,6 +823,19 @@ VALUES
  ('c0000000-0000-0000-0000-000000000009','{ids['course']}',1,'2','{ids['room']}',1),
  ('c0000000-0000-0000-0000-000000000006','{ids['course']}',1,'3','{ids['room']}',1),
  ('c0000000-0000-0000-0000-000000000007','{ids['course']}',1,'4','{ids['room']}',1);
+""".encode())
+            if extra_record_ids:
+                ids_sql = ','.join(f"'{value}'::uuid" for value in extra_record_ids)
+                run(sql_command('-v', 'ON_ERROR_STOP=1'), input=f"""
+INSERT INTO inspection_records(id,inspection_type_id,semester_id,week_id,department_id,student_id,student_no_snapshot,student_name_snapshot,
+ class_id,class_name_snapshot,grade_snapshot,occurred_at,source,status,submission_id,dedup_key,created_by)
+SELECT extra.id,r.inspection_type_id,r.semester_id,r.week_id,r.department_id,r.student_id,r.student_no_snapshot,r.student_name_snapshot,
+ r.class_id,r.class_name_snapshot,r.grade_snapshot,r.occurred_at + extra.ordinality * interval '1 minute',r.source,r.status,r.submission_id,
+ replace(extra.id::text,'-','') || repeat('0',32),r.created_by
+FROM inspection_records r CROSS JOIN unnest(ARRAY[{ids_sql}]) WITH ORDINALITY extra(id,ordinality)
+WHERE r.id='c0000000-0000-0000-0000-000000000003';
+INSERT INTO attendance_details(record_id,course_id,absence_hours,period_text,classroom_id,penalty_multiplier)
+SELECT id,'{ids['course']}',1,'1','{ids['room']}',1 FROM unnest(ARRAY[{ids_sql}]) AS id;
 """.encode())
             report_record_id = 'c0000000-0000-0000-0000-000000000010'
             run(sql_command('-v', 'ON_ERROR_STOP=1'), input=f"""
@@ -877,6 +893,10 @@ VALUES
             run(sql_command('-v', 'ON_ERROR_STOP=1'), input=b"UPDATE semester_weeks SET week_no=1 WHERE id='b0000000-0000-0000-0000-000000000003';")
             if os.environ.get('BROWSER_SUITE') == 'weekly-report-permissions':
                 browser_suite('weekly-report-permissions')
+                report['status'] = 'passed'
+                raise SystemExit(0)
+            if os.environ.get('BROWSER_SUITE') == 'weekly-report-batch-correction':
+                browser_suite('weekly-report-batch-correction')
                 report['status'] = 'passed'
                 raise SystemExit(0)
             browser_suite('weekly-report-summary')

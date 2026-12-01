@@ -193,7 +193,10 @@ func (h *handler) transitionReport(c *gin.Context, action string) {
 	c.JSON(http.StatusOK, result)
 }
 
-func (h *handler) addReportCorrection(c *gin.Context) {
+func (h *handler) addReportCorrection(c *gin.Context)      { h.processReportCorrection(c, false) }
+func (h *handler) previewReportCorrections(c *gin.Context) { h.processReportCorrection(c, true) }
+
+func (h *handler) processReportCorrection(c *gin.Context, preview bool) {
 	account, ok := h.reportActor(c)
 	if !ok {
 		return
@@ -203,9 +206,14 @@ func (h *handler) addReportCorrection(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "INVALID_REPORT_CORRECTION", "通报修正参数无效")
 		return
 	}
+	input.PreviewOnly = preview
 	result, err := h.reporting.AddReportCorrection(c, account.ID, c.Param("id"), input, requestMetadata(c, input.Reason))
 	if err != nil {
 		h.writeReportError(c, err)
+		return
+	}
+	if preview {
+		c.JSON(http.StatusOK, gin.H{"indicators": result.Indicators})
 		return
 	}
 	c.JSON(http.StatusCreated, result)

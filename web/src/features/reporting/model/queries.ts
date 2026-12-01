@@ -67,6 +67,21 @@ export function useReportVersionRecords(query: ReportVersionRecordsQuery, enable
   })
 }
 
+/** Preview the exact batch against the frozen version without creating a revision. */
+export function useCorrectionPreview(reportId: string, input: Extract<AddReportCorrectionInput, { requestId: string }> | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ['reports', 'correction-preview', reportId, input?.requestId],
+    staleTime: Infinity,
+    gcTime: 0,
+    enabled: Boolean(input) && enabled,
+    queryFn: () => {
+      if (!input) throw new Error('请选择待保存记录')
+      return reportingApi.previewCorrections(reportId, input)
+    },
+    retry: false,
+  })
+}
+
 export function useAddReportCorrection(query: ReportObligationPeriodQuery) {
   const queryClient = useQueryClient()
   return useMutation({

@@ -1,4 +1,4 @@
-import type { AddReportAdjustmentInput, AddReportCorrectionInput, CreateReportObligationInput, GenerateReportDraftInput, ReportAdjustmentSummary, ReportAdjustmentResult, ReportArchiveEntry, ReportArchivePage, ReportArchiveQuery, ReportCorrectionLog, ReportCorrectionResult, ReportCountMetric, ReportDraft, ReportObligation, ReportObligationDepartmentScope, ReportObligationInspectionType, ReportObligationOptions, ReportReview, ReportRevisionIntent, ReportState, ReportTransitionAction, ReportTransitionInput, ReportVersion, ReportWorkflow, ReportVersionContent, ReportVersionRecordsQuery, ReportingPeriod, ReportingPeriodPage, ReportingRecord, ReportingRecordPage, ReportingRecordsQuery, ReportingSummary, ReportingSummaryRow, ReportingSummaryTotals } from '../../entities/reporting/model/reporting'
+import type { ReportIndicators, AddReportAdjustmentInput, AddReportCorrectionInput, CreateReportObligationInput, GenerateReportDraftInput, ReportAdjustmentSummary, ReportAdjustmentResult, ReportArchiveEntry, ReportArchivePage, ReportArchiveQuery, ReportCorrectionLog, ReportCorrectionResult, ReportCountMetric, ReportDraft, ReportObligation, ReportObligationDepartmentScope, ReportObligationInspectionType, ReportObligationOptions, ReportReview, ReportRevisionIntent, ReportState, ReportTransitionAction, ReportTransitionInput, ReportVersion, ReportWorkflow, ReportVersionContent, ReportVersionRecordsQuery, ReportingPeriod, ReportingPeriodPage, ReportingRecord, ReportingRecordPage, ReportingRecordsQuery, ReportingSummary, ReportingSummaryRow, ReportingSummaryTotals } from '../../entities/reporting/model/reporting'
 import { apiRequest } from './httpClient'
 import { badResponse, object } from './inspectionOptionsApi'
 
@@ -339,6 +339,13 @@ export const reportingApi = {
     })
     if (!isReportState(value)) throw badResponse()
     return value
+  },
+  async previewCorrections(reportId: string, input: AddReportCorrectionInput): Promise<ReportIndicators | null> {
+    const value = await apiRequest<unknown>(`/reports/${encodeURIComponent(reportId)}/corrections/preview`, {
+      method: 'POST', body: JSON.stringify(input),
+    })
+    if (!object(value) || (value.indicators !== null && !isReportIndicators(value.indicators))) throw badResponse()
+    return value.indicators as ReportIndicators | null
   },
   async addCorrection(reportId: string, input: AddReportCorrectionInput): Promise<ReportCorrectionResult> {
     const value = await apiRequest<unknown>(`/reports/${encodeURIComponent(reportId)}/corrections`, {

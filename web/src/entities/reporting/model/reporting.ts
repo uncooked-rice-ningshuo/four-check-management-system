@@ -244,7 +244,8 @@ export type ReportVersionRecordsQuery = {
   page: number
   pageSize: number
 }
-export type AddReportCorrectionInput = { rowVersion: number; recordId: string; changes: { field: string; afterValue: string | number | null }[]; reason: string }
+export type ReportRecordCorrection = { recordId: string; changes: { field: string; afterValue: string | number | null }[]; reason: string }
+export type AddReportCorrectionInput = { rowVersion: number } & (ReportRecordCorrection | { requestId: string; records: ReportRecordCorrection[] })
 export type ReportCorrectionResult = { correctionId: string; report: ReportState }
 export type AddReportAdjustmentInput = { rowVersion: number; recordId: string; operation: 'INCLUDE' | 'EXCLUDE'; reason: string }
 export type ReportAdjustmentResult = { adjustmentId: string; report: ReportState }

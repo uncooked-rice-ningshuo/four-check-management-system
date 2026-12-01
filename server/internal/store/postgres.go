@@ -62,6 +62,7 @@ func (p *Postgres) Ready(ctx context.Context) error {
 		AND to_regclass('public.weekly_reports') IS NOT NULL
 		AND to_regclass('public.weekly_report_versions') IS NOT NULL
 		AND to_regclass('public.weekly_report_version_records') IS NOT NULL
+		AND to_regclass('public.report_correction_requests') IS NOT NULL
 		AND to_regclass('public.weekly_report_version_zero_receipts') IS NOT NULL
 		AND to_regclass('public.weekly_report_version_adjustments') IS NOT NULL
 		AND to_regclass('public.discipline_rule_versions') IS NOT NULL

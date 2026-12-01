@@ -338,6 +338,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	v1.POST("/reports/:id/approve", h.approveReportDraft)
 	v1.POST("/reports/:id/finalize", h.finalizeReportDraft)
 	v1.POST("/reports/:id/corrections", h.addReportCorrection)
+	v1.POST("/reports/:id/corrections/preview", h.previewReportCorrections)
 	v1.POST("/reports/:id/adjustments", h.addReportAdjustment)
 	v1.GET("/reports/obligation-options", h.reportObligationOptions)
 	v1.GET("/reports/obligations", h.reportObligations)

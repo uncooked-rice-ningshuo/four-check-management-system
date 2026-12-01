@@ -2,6 +2,7 @@ package reporting
 
 import (
 	"encoding/json"
+	"four-check-management-system/server/internal/permission"
 	"strconv"
 	"time"
 )
@@ -404,17 +405,29 @@ type ReportCorrectionChange struct {
 	AfterValue json.RawMessage `json:"afterValue"`
 }
 
+// CorrectionRecordInput groups the field edits and reason for one snapshot record.
+type CorrectionRecordInput struct {
+	RecordID string                   `json:"recordId"`
+	Changes  []ReportCorrectionChange `json:"changes"`
+	Reason   string                   `json:"reason"`
+}
+
 type AddReportCorrectionInput struct {
-	RowVersion             int                      `json:"rowVersion"`
-	RecordID               string                   `json:"recordId"`
-	Changes                []ReportCorrectionChange `json:"changes"`
-	Reason                 string                   `json:"reason"`
-	AllowFinalizedRevision bool                     `json:"-"`
+	PreviewOnly            bool                             `json:"-"`
+	ViewRules              []permission.EffectivePermission `json:"-"`
+	Records                []CorrectionRecordInput          `json:"records,omitempty"`
+	RequestID              string                           `json:"requestId,omitempty"`
+	RowVersion             int                              `json:"rowVersion"`
+	RecordID               string                           `json:"recordId"`
+	Changes                []ReportCorrectionChange         `json:"changes"`
+	Reason                 string                           `json:"reason"`
+	AllowFinalizedRevision bool                             `json:"-"`
 }
 
 type ReportCorrectionResult struct {
-	CorrectionID string      `json:"correctionId"`
-	Report       ReportState `json:"report"`
+	Indicators   *ReportIndicators `json:"indicators,omitempty"`
+	CorrectionID string            `json:"correctionId"`
+	Report       ReportState       `json:"report"`
 }
 
 func ReportCorrectionFieldPath(field string) ([]string, bool) {

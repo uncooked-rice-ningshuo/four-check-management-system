@@ -1,3 +1,4 @@
+import { createIdempotencyKey } from '../../../shared/utils/idempotencyKey'
 import { ExpandableDrawer } from '../../../shared/components/ExpandableDrawer'
 import { useEffect, useState } from 'react'
 import { inspectionResultLabel, reportStatusLabel } from '../model/labels'
@@ -6,7 +7,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { ApiError } from '../../../shared/api/httpClient'
 import type { EffectivePermission } from '../../../entities/permission/model/permission'
 import type { ReportAdjustmentSummary, ReportCountRow, ReportReview, ReportTransitionAction, ReportVersion, ReportingPeriod, ReportingRecord, ReportingSummaryRow } from '../../../entities/reporting/model/reporting'
-import { useAddReportAdjustment, useAddReportCorrection, useGenerateReportDraft, useReportTransition, useReportVersionRecords, useReportWorkflow } from '../model/queries'
+import { useCorrectionPreview, useAddReportAdjustment, useAddReportCorrection, useGenerateReportDraft, useReportTransition, useReportVersionRecords, useReportWorkflow } from '../model/queries'
 import { reportRecordColumns, reportRecordTableWidth, reportRecordTypeCodeForName, reportRecordUsesPersonFilters } from './ReportRecordTable'
 import { ReportRecordSnapshotCard } from './ReportRecordSnapshotCard'
 import { ReportVersionRecordFilters, type ReportVersionRecordFiltersValue } from './ReportVersionRecordFilters'
@@ -99,13 +100,14 @@ function errorMessage(error: unknown) {
 }
 
 export function WeeklyReportWorkflowPanel({
-  period, summaryRows, permissions, onAccessDenied, stage = 'draft', onStageChange,
+  period, summaryRows, permissions, onAccessDenied, stage = 'draft', onStageChange, onPendingChange,
 }: {
   period: ReportingPeriod
   summaryRows: ReportingSummaryRow[]
   permissions: EffectivePermission[]
   onAccessDenied: () => void
   stage?: 'source' | 'draft' | 'final'
+  onPendingChange?: (pending: boolean) => void
   onStageChange?: (stage: number) => void
 }) {
   const [workflowDrawerWidth, setWorkflowDrawerWidth] = useState(1040)
@@ -118,8 +120,25 @@ export function WeeklyReportWorkflowPanel({
   const [returnOpen, setReturnOpen] = useState(false)
   const [returnComment, setReturnComment] = useState('')
   const [correctionRecord, setCorrectionRecord] = useState<ReportingRecord | null>(null)
+  const [editingBase, setEditingBase] = useState<{ reportId: string; rowVersion: number } | null>(null)
   const [correctionValues, setCorrectionValues] = useState<Record<string, string>>({})
   const [correctionReason, setCorrectionReason] = useState('')
+  const [batch, setBatch] = useState<{ reportId: string; rowVersion: number; requestId: string; items: { record: ReportingRecord; values: Record<string, string>; reason: string }[] } | null>(null)
+  const [uncertainRequest, setUncertainRequest] = useState<string | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  useEffect(() => {
+    if (!batch) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    const guardLink = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest('a[href]')
+      if (!(link instanceof HTMLAnchorElement) || link.target === '_blank' || link.href === window.location.href || event.ctrlKey || event.metaKey) return
+      if (!window.confirm('离开后将丢弃待保存修改，确定离开？')) { event.preventDefault(); event.stopPropagation() }
+    }
+    onPendingChange?.(true)
+    document.addEventListener('click', guardLink, true)
+    window.addEventListener('beforeunload', warn)
+    return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('click', guardLink, true); onPendingChange?.(false) }
+  }, [batch, onPendingChange])
   const [adjustmentRecord, setAdjustmentRecord] = useState<ReportingRecord | null>(null)
   const [adjustmentOperation, setAdjustmentOperation] = useState<'INCLUDE' | 'EXCLUDE'>('EXCLUDE')
   const [adjustmentReason, setAdjustmentReason] = useState('')
@@ -194,16 +213,29 @@ export function WeeklyReportWorkflowPanel({
     })
   }
 
+  const batchMode = report?.status === 'DRAFT' || report?.status === 'RETURNED'
+  const staleBatch = batch && (batch.reportId !== report?.id || batch.rowVersion !== report?.rowVersion)
+  const pendingLimitReached = (batch?.items.length ?? 0) >= 200
   const openCorrection = (record: ReportingRecord) => {
-    setCorrectionRecord(record)
-    setCorrectionValues(Object.fromEntries(correctionFieldsFor(record).map(field => [field.value, recordFieldValue(record, field.value)])))
-    setCorrectionReason('')
+    if (!report) return
+    setEditingBase({ reportId: report.id, rowVersion: report.rowVersion })
+    const staged = batch?.items.find(item => item.record.id === record.id)
+    setCorrectionRecord(staged?.record ?? record)
+    setCorrectionValues(staged?.values ?? Object.fromEntries(correctionFieldsFor(record).map(field => [field.value, recordFieldValue(record, field.value)])))
+    setCorrectionReason(staged?.reason ?? '')
   }
 
   const saveCorrection = () => {
-    if (!report || !correctionRecord) return
+    if (!report || !correctionRecord || editingBase?.reportId !== report.id || editingBase.rowVersion !== report.rowVersion) return
     const { changes, invalidFields } = correctionChangesFor(correctionRecord, correctionValues)
-    if (changes.length === 0 || invalidFields.length > 0 || correctionReason.trim().length < 5) return
+    if (batchMode && !staleBatch && invalidFields.length === 0 && correctionReason.trim().length >= 5) {
+      const items = (batch?.items ?? []).filter(item => item.record.id !== correctionRecord.id)
+      if (changes.length) items.push({ record: correctionRecord, values: correctionValues, reason: correctionReason.trim() })
+      setBatch(items.length ? { items, reportId: report.id, rowVersion: report.rowVersion, requestId: createIdempotencyKey() } : null)
+      setCorrectionRecord(null)
+      return
+    }
+    if (batchMode || changes.length === 0 || invalidFields.length > 0 || correctionReason.trim().length < 5) return
     addCorrection.mutate({ reportId: report.id, body: {
       rowVersion: report.rowVersion, recordId: correctionRecord.id, changes, reason: correctionReason.trim(),
     } }, { onSuccess: () => {
@@ -215,6 +247,40 @@ export function WeeklyReportWorkflowPanel({
       setRecordPage(1)
       onStageChange?.(1)
     } })
+  }
+
+  const batchBody = batch && { requestId: batch.requestId, rowVersion: batch.rowVersion,
+    records: batch.items.map(({ record, values, reason }) => ({ recordId: record.id, changes: correctionChangesFor(record, values).changes, reason })),
+  }
+  const preview = useCorrectionPreview(batch?.reportId ?? '', batchBody, reviewOpen && !staleBatch)
+  const previewForbidden = preview.error instanceof ApiError && preview.error.status === 403
+  // If the server committed before the response was lost, the visible version may already have advanced.
+  const retryOriginal = Boolean(batch && batch.reportId === report?.id && batch.requestId === uncertainRequest)
+  const canCommit = canCorrect && (retryOriginal || (batchMode && !staleBatch && (preview.isSuccess || previewForbidden)))
+  const submitBatch = () => {
+    if (!batch || !batchBody || !canCommit || addCorrection.isPending) return
+    addCorrection.mutate({ reportId: batch.reportId, body: batchBody }, {
+      onSuccess: () => {
+        setReviewOpen(false)
+        setBatch(null)
+        setUncertainRequest(null)
+        setRecordFilters({})
+        setRecordPage(1)
+      },
+      onError: error => {
+        setUncertainRequest(error instanceof ApiError && error.status > 0 && error.status < 500 ? null : batch.requestId)
+        if (error instanceof ApiError && error.status === 409) void workflowQuery.refetch()
+      },
+    })
+  }
+
+  const previewRecord = (record: ReportingRecord): ReportingRecord => {
+    const staged = !staleBatch && batch?.items.find(item => item.record.id === record.id)
+    if (!staged) return record
+    const changes = correctionChangesFor(staged.record, staged.values).changes
+    const fields = Object.fromEntries(changes.filter(change => !change.field.startsWith('details.')).map(change => [change.field, change.afterValue]))
+    const details = Object.fromEntries(changes.filter(change => change.field.startsWith('details.')).map(change => [change.field.slice(8), change.afterValue]))
+    return { ...record, ...fields, details: { ...record.details, ...details } }
   }
 
   const openAdjustment = (record: ReportingRecord, operation: 'INCLUDE' | 'EXCLUDE') => {
@@ -253,11 +319,11 @@ export function WeeklyReportWorkflowPanel({
     ...reportRecordColumns(detailRecordTypeCode),
     { title: '提交归属', key: 'sourceUnit', width: 130, render: (_value, record) => record.sourceDepartmentName || '历史归属不可用' },
     { title: '记录明细', key: 'view', width: 96, fixed: 'right', render: (_value, record) =>
-      <Button type="link" size="small" onClick={() => setRecordPreview({ key: recordCellKey, record })}>查看</Button> },
+      <Button type="link" size="small" onClick={() => setRecordPreview({ key: recordCellKey, record: batch?.items.find(item => item.record.id === record.id)?.record ?? record })}>查看</Button> },
     { title: '本版处理', key: 'actions', width: 150, fixed: 'right', render: (_value, record) => stage === 'draft' && canEditCurrentVersion && canCorrect
       ? <Space size={4}>
-        <Button type="link" onClick={() => openCorrection(record)}>修正</Button>
-        <Button type="link" danger onClick={() => openAdjustment(record, 'EXCLUDE')}>排除</Button>
+        <Button type="link" disabled={Boolean(staleBatch) || (pendingLimitReached && !batch?.items.some(item => item.record.id === record.id))} onClick={() => openCorrection(record)}>{batch?.items.some(item => item.record.id === record.id) ? '编辑待保存修改' : '修正'}</Button>
+        <Button type="link" danger disabled={Boolean(batch)} onClick={() => openAdjustment(record, 'EXCLUDE')}>排除</Button>
       </Space>
       : <Typography.Text type="secondary">只读</Typography.Text> },
   ]
@@ -321,7 +387,7 @@ export function WeeklyReportWorkflowPanel({
             { title: '对象', key: 'person', render: (_value, item) => `${item.record.studentName || '未命名'} · ${item.record.className || '未标注班级'}` },
             { title: '排除原因', dataIndex: 'reason' },
             { title: '操作', key: 'actions', align: 'right', width: 140, render: (_value, item) => canEditCurrentVersion && canCorrect
-              ? <Button type="link" onClick={() => openAdjustment(item.record, 'INCLUDE')}>恢复纳入</Button>
+              ? <Button type="link" disabled={Boolean(batch)} onClick={() => openAdjustment(item.record, 'INCLUDE')}>恢复纳入</Button>
               : <Typography.Text type="secondary">只读</Typography.Text> },
           ]} />
         </>}
@@ -352,12 +418,13 @@ export function WeeklyReportWorkflowPanel({
       size={workflowDrawerWidth} onClose={() => { setSelectedReportCell(null); setRecordPreview(null) }} destroyOnHidden>
       {selectedReportCell && <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
         {versionRecordsQuery.isError && <Alert type="error" showIcon title="记录明细加载失败" action={<Button onClick={() => void versionRecordsQuery.refetch()}>重试</Button>} />}
-        {stage === 'draft' && <Typography.Text type="secondary">明细来自当前版本保存的记录；修正、排除或恢复纳入后会生成新版本。</Typography.Text>}
+        {batch && <Button onClick={() => setReviewOpen(true)}>查看待保存修改（{batch.items.length}）</Button>}
+        {stage === 'draft' && <Typography.Text type="secondary">明细来自当前版本保存的记录；待保存修改可跨页核对，确认成版后生效。</Typography.Text>}
         {!canCorrect && stage === 'draft' && <Typography.Text type="secondary">当前账号没有通报修正权限，记录仅供查看。</Typography.Text>}
         {reportRecordUsesPersonFilters(detailRecordTypeCode) && <ReportVersionRecordFilters key={`${currentVersion?.versionNo ?? 0}:${selectedReportCell.inspectionTypeId}`}
           filterOptions={filterOptions}
           onApply={filters => { setRecordFilters(filters); setRecordPage(1) }} />}
-        <Table<ReportingRecord> className="report-record-table" rowKey="id" size="middle" columns={detailColumns} dataSource={versionRecordsQuery.data?.items ?? []}
+        <Table<ReportingRecord> className="report-record-table" rowKey="id" size="middle" columns={detailColumns} dataSource={(versionRecordsQuery.data?.items ?? []).map(previewRecord)}
           loading={versionRecordsQuery.isPending || versionRecordsQuery.isFetching}
           locale={{ emptyText: versionRecordsQuery.isError ? '记录明细加载失败' : Object.values(recordFilters).some(Boolean) ? '没有符合筛选条件的本版记录' : '该分类下没有本版记录' }}
           scroll={{ x: reportRecordTableWidth(detailColumns) }} pagination={{ current: recordPage, pageSize: recordPageSize,
@@ -378,10 +445,11 @@ export function WeeklyReportWorkflowPanel({
           {report.status === 'DRAFT' || report.status === 'RETURNED' ? '继续编制草稿' : '查看定稿确认'}
         </Button>}
         {stage === 'draft' && report && <Space wrap>
+          {batch && <Button onClick={() => setReviewOpen(true)}>查看待保存修改（{batch.items.length}）</Button>}
           {(report.status === 'DRAFT' || report.status === 'RETURNED') && canGenerate && <Popconfirm title="读取最新已确认来源并生成新版本？" description="本版手工修正和排除项不会自动沿用，旧版本仍保留。" okText="生成新版本" cancelText="取消" onConfirm={createDraft}>
-            <Button loading={generate.isPending}>读取最新数据</Button>
+            <Button disabled={Boolean(batch)} loading={generate.isPending}>读取最新数据</Button>
           </Popconfirm>}
-          {(report.status === 'DRAFT' || report.status === 'RETURNED') && canSubmit && <Button type="primary" loading={transition.isPending} onClick={() => runTransition('submit')}>草稿无误，进入定稿确认</Button>}
+          {(report.status === 'DRAFT' || report.status === 'RETURNED') && canSubmit && <Button type="primary" disabled={Boolean(batch)} loading={transition.isPending} onClick={() => runTransition('submit')}>草稿无误，进入定稿确认</Button>}
           {outputControls()}
         </Space>}
         {stage === 'final' && report && <Space wrap>
@@ -393,11 +461,44 @@ export function WeeklyReportWorkflowPanel({
         </Space>}
       </div>
     </div>
+    <ExpandableDrawer title="本次修订" size="min(760px, 100vw)" open={reviewOpen && Boolean(batch)}
+      closable={!addCorrection.isPending} keyboard={!addCorrection.isPending} destroyOnHidden
+      onClose={() => { if (!addCorrection.isPending) setReviewOpen(false) }}
+      footer={<Space wrap>
+        <Button disabled={addCorrection.isPending} onClick={() => setReviewOpen(false)}>继续编辑</Button>
+        <Button type="primary" disabled={!canCommit} loading={addCorrection.isPending} onClick={submitBatch}>生成修订草稿</Button>
+      </Space>}>
+      {staleBatch && !retryOriginal && <Alert type="warning" title="草稿版本已变化，请对照以下修改，撤销旧项后按新版重新核对。" />}
+      {addCorrection.isError && <Alert type="error" title={errorMessage(addCorrection.error)} />}
+      {retryOriginal && <Alert type="warning" title="尚未确认上次提交结果，可用原请求重试。" />}
+      {preview.isFetching && <Typography.Text role="status">正在核算修改后的周统计…</Typography.Text>}
+      {preview.isError && !previewForbidden && <Alert type="error" title={errorMessage(preview.error)} action={<Button onClick={() => void preview.refetch()}>重试预览</Button>} />}
+      {previewForbidden && <Typography.Text>当前权限范围无法预览全周统计。</Typography.Text>}
+      {currentVersion && preview.isSuccess && (preview.data
+        ? <details><summary>查看修改后的周统计</summary><ReportVersionIndicators version={{ ...currentVersion, content: { ...currentVersion.content, indicators: preview.data } }} mode="overview" /></details>
+        : <Typography.Text>该历史版本未保存统计口径。</Typography.Text>)}
+      {batch?.items.map(({ record, values, reason }) => <section key={record.id}>
+        <Typography.Text strong>{[recordPeople(record), record.className, record.details.date, record.details.time].filter(Boolean).join(' · ')}</Typography.Text>
+        <Table rowKey="field" size="small" pagination={false} tableLayout="fixed"
+          dataSource={correctionChangesFor(record, values).changes} columns={[
+            { title: '字段', dataIndex: 'field', render: field => correctionFields.find(item => item.value === field)?.label },
+            { title: '修改前', render: (_, change) => recordFieldValue(record, change.field) || '空' },
+            { title: '修改后', dataIndex: 'afterValue', render: value => value === '' ? '空' : value },
+          ]} />
+        <p>修正依据：{reason}</p>
+        <Button disabled={addCorrection.isPending} onClick={() => {
+          const items = batch.items.filter(item => item.record.id !== record.id)
+          setBatch(items.length ? { ...batch, items, requestId: createIdempotencyKey() } : null)
+          if (!items.length) setReviewOpen(false)
+        }}>撤销此条</Button>
+      </section>)}
+    </ExpandableDrawer>
     <Modal className="report-correction-modal" width={960} title={correctionRecord ? `编辑 V${currentVersion?.versionNo ?? ''} 通报记录` : '编辑通报记录'} open={Boolean(correctionRecord)}
-      okText="保存修改并生成新版本" cancelText="取消" confirmLoading={addCorrection.isPending}
-      okButtonProps={{ disabled: !correctionRecord || correctionReason.trim().length < 5 || correctionValidation.changes.length === 0 || correctionValidation.invalidFields.length > 0 }}
+      okText={batchMode ? '加入待保存修改' : '保存修改并生成新版本'} cancelText="取消" confirmLoading={addCorrection.isPending}
+      okButtonProps={{ disabled: !correctionRecord || editingBase?.reportId !== report?.id || editingBase?.rowVersion !== report?.rowVersion || correctionReason.trim().length < 5 || (!correctionValidation.changes.length && !batch?.items.some(item => item.record.id === correctionRecord.id)) || correctionValidation.invalidFields.length > 0 }}
       onCancel={() => setCorrectionRecord(null)} onOk={saveCorrection} destroyOnHidden>
       {correctionRecord && <div className="report-correction-form">
+        {editingBase?.rowVersion !== report?.rowVersion && <Alert type="warning" title="草稿版本已变化，请关闭后重新核对该条记录。" />}
         <section className="report-correction-snapshot" aria-label="当前版本记录快照">
           <ReportRecordSnapshotCard record={correctionRecord} versionNo={currentVersion?.versionNo ?? 1} />
         </section>

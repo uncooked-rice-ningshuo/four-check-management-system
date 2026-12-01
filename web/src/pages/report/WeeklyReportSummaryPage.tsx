@@ -183,6 +183,7 @@ export function WeeklyReportSummaryPage() {
 
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const [pendingCorrections, setPendingCorrections] = useState(false)
   const [selectedPeriodKey, setSelectedPeriodKey] = useState('')
   const [manualPeriodSelection, setManualPeriodSelection] = useState(false)
   const [selectedCell, setSelectedCell] = useState<ReportingSummaryRow | null>(null)
@@ -343,7 +344,7 @@ export function WeeklyReportSummaryPage() {
             value={effectivePeriodKey || undefined}
             options={periodOptions}
             loading={periodQuery.isPending || periodQuery.isFetching}
-            disabled={periodQuery.isError}
+            disabled={periodQuery.isError || pendingCorrections}
             onChange={value => { setManualPeriodSelection(true); setSelectedPeriodKey(value); setSelectedCell(null); setReportScopeChanged(false); setSearchParams({}, { replace: true }) }}
           />
           {selectedPeriod && summary && <Typography.Text type="secondary" className="weekly-report-period-range">{displayDate(summary.period.startDate)}—{displayDate(summary.period.endDate)}</Typography.Text>}
@@ -352,7 +353,7 @@ export function WeeklyReportSummaryPage() {
 
       {selectedPeriod && <div className="weekly-report-workbench-steps">
         <Steps current={activeStage} onChange={stage => {
-          if (stage <= maxStage) {
+          if (!pendingCorrections && stage <= maxStage) {
             selectStage(stage)
             setSelectedCell(null)
           }
@@ -462,6 +463,7 @@ export function WeeklyReportSummaryPage() {
       />}
       {selectedPeriod && summary && activeStage === 1 && <WeeklyReportWorkflowPanel
         stage="draft"
+        onPendingChange={setPendingCorrections}
         period={selectedPeriod}
         summaryRows={summary.rows}
         permissions={permissionQuery.data?.permissions ?? []}

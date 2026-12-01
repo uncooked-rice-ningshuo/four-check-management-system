@@ -379,7 +379,7 @@ func currentReportSourceFingerprint(ctx context.Context, tx pgx.Tx, semesterID, 
 // submissions remain immutable; the reviewed values apply to this report snapshot directly.
 func (p *Postgres) AddReportCorrection(ctx context.Context, reportID, actorID string, input reporting.AddReportCorrectionInput,
 	permissions []permission.EffectivePermission, metadata audit.Metadata) (reporting.ReportCorrectionResult, error) {
-	if len(input.Changes) == 0 {
+	if len(input.Changes) == 0 && len(input.Records) == 0 {
 		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
 	}
 	tx, err := p.Pool.Begin(ctx)
@@ -403,6 +403,38 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 	if err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
+	// The report lock serializes retries with the original commit.
+	var requestHash [sha256.Size]byte
+	if input.RequestID != "" && !input.PreviewOnly {
+		payload, err := json.Marshal(struct {
+			RowVersion int
+			Records    []reporting.CorrectionRecordInput
+		}{input.RowVersion, input.Records})
+		if err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
+		requestHash = sha256.Sum256(payload)
+		var resultJSON []byte
+		var sameRequest bool
+		err = tx.QueryRow(ctx, `SELECT result_json, request_hash=$4 FROM report_correction_requests WHERE report_id=$1 AND actor_id=$2 AND request_id=$3`, reportID, actorID, input.RequestID, requestHash[:]).Scan(&resultJSON, &sameRequest)
+		if err == nil {
+			if !sameRequest {
+				return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+			}
+			var result reporting.ReportCorrectionResult
+			if err := json.Unmarshal(resultJSON, &result); err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			if err := authorizeCorrectionReplay(ctx, tx, result.Report, academicYearID, permissions); err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			return result, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return reporting.ReportCorrectionResult{}, err
+		}
+
+	}
 	if input.RowVersion != state.RowVersion {
 		return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
 	}
@@ -422,62 +454,77 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 			return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
 		}
 	}
-	var recordJSON, submissionID, inspectionTypeID, departmentID, typeCode string
-	err = tx.QueryRow(ctx, `SELECT version_record.included_data_json::text,
+	records := input.Records
+	if records == nil {
+		records = []reporting.CorrectionRecordInput{{RecordID: input.RecordID, Changes: input.Changes, Reason: input.Reason}}
+	} else if state.Status != reporting.ReportStatusDraft && state.Status != reporting.ReportStatusReturned {
+		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportTransition
+	}
+	updatedRecords := map[string]json.RawMessage{}
+	type correctionAudit struct {
+		recordID, submissionID, reason string
+		id                             string
+		field                          string
+		beforeJSON                     []byte
+		afterJSON                      []byte
+	}
+	audits := make([]correctionAudit, 0, len(records))
+	fields := make([]string, 0, len(records))
+	for _, input := range records {
+		var recordJSON, submissionID, inspectionTypeID, departmentID, typeCode string
+		err = tx.QueryRow(ctx, `SELECT version_record.included_data_json::text,
  version_record.source_submission_id::text,inspection_record.inspection_type_id::text,COALESCE(inspection_record.department_id::text,''),inspection_type.code
 FROM weekly_report_version_records version_record
 JOIN inspection_records inspection_record ON inspection_record.id=version_record.inspection_record_id
 JOIN inspection_types inspection_type ON inspection_type.id=inspection_record.inspection_type_id
 WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_record_id=$2::uuid`, currentVersionID, input.RecordID).
-		Scan(&recordJSON, &submissionID, &inspectionTypeID, &departmentID, &typeCode)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return reporting.ReportCorrectionResult{}, reporting.ErrReportCorrectionNotFound
-	}
-	if err != nil {
-		return reporting.ReportCorrectionResult{}, err
-	}
-	if !permission.AllowsWholeScope(permissions, permission.ActionReportCorrect, permission.Scope{
-		AcademicYearID: academicYearID, SemesterID: state.SemesterID, WeekID: state.WeekID,
-		InspectionTypeID: inspectionTypeID, DepartmentID: departmentID,
-	}) {
-		return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
-	}
-	var recordData map[string]any
-	if json.Unmarshal([]byte(recordJSON), &recordData) != nil {
-		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
-	}
-	type correctionAudit struct {
-		id         string
-		field      string
-		beforeJSON []byte
-		afterJSON  []byte
-	}
-	audits := make([]correctionAudit, 0, len(input.Changes))
-	fields := make([]string, 0, len(input.Changes))
-	for _, change := range input.Changes {
-		path, ok := reporting.ReportCorrectionFieldPath(change.Field)
-		if !ok || !reporting.ReportCorrectionValueAllowed(typeCode, change.Field, change.AfterValue) {
-			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
+			Scan(&recordJSON, &submissionID, &inspectionTypeID, &departmentID, &typeCode)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return reporting.ReportCorrectionResult{}, reporting.ErrReportCorrectionNotFound
 		}
-		beforeValue, exists := reportSnapshotValue(recordData, path)
-		if !exists {
-			beforeValue = nil
-		}
-		var afterValue any
-		if json.Unmarshal(change.AfterValue, &afterValue) != nil || reflect.DeepEqual(beforeValue, afterValue) {
-			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
-		}
-		setReportSnapshotValue(recordData, path, afterValue)
-		beforeJSON, err := json.Marshal(beforeValue)
 		if err != nil {
 			return reporting.ReportCorrectionResult{}, err
 		}
-		afterJSON, err := json.Marshal(map[string]any{"field": change.Field, "value": afterValue})
+		if !permission.AllowsWholeScope(permissions, permission.ActionReportCorrect, permission.Scope{
+			AcademicYearID: academicYearID, SemesterID: state.SemesterID, WeekID: state.WeekID,
+			InspectionTypeID: inspectionTypeID, DepartmentID: departmentID,
+		}) {
+			return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
+		}
+		var recordData map[string]any
+		if json.Unmarshal([]byte(recordJSON), &recordData) != nil {
+			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
+		}
+		for _, change := range input.Changes {
+			path, ok := reporting.ReportCorrectionFieldPath(change.Field)
+			if !ok || !reporting.ReportCorrectionValueAllowed(typeCode, change.Field, change.AfterValue) {
+				return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
+			}
+			beforeValue, exists := reportSnapshotValue(recordData, path)
+			if !exists {
+				beforeValue = nil
+			}
+			var afterValue any
+			if json.Unmarshal(change.AfterValue, &afterValue) != nil || reflect.DeepEqual(beforeValue, afterValue) {
+				return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
+			}
+			setReportSnapshotValue(recordData, path, afterValue)
+			beforeJSON, err := json.Marshal(beforeValue)
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			afterJSON, err := json.Marshal(map[string]any{"field": change.Field, "value": afterValue})
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			audits = append(audits, correctionAudit{recordID: input.RecordID, submissionID: submissionID, reason: input.Reason, id: uuid.NewString(), field: change.Field, beforeJSON: beforeJSON, afterJSON: afterJSON})
+			fields = append(fields, change.Field)
+		}
+		encoded, err := json.Marshal(recordData)
 		if err != nil {
 			return reporting.ReportCorrectionResult{}, err
 		}
-		audits = append(audits, correctionAudit{id: uuid.NewString(), field: change.Field, beforeJSON: beforeJSON, afterJSON: afterJSON})
-		fields = append(fields, change.Field)
+		updatedRecords[input.RecordID] = encoded
 	}
 	var content reporting.ReportVersionContent
 	if err := json.Unmarshal([]byte(oldContentJSON), &content); err != nil {
@@ -486,10 +533,10 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 	versionID := uuid.NewString()
 	for _, item := range audits {
 		content.Corrections = append(content.Corrections, reporting.ReportCorrectionSummary{
-			ID: item.id, RecordID: input.RecordID, Field: item.field,
+			ID: item.id, RecordID: item.recordID, Field: item.field,
 		})
 	}
-	updatedRecordJSON, err := json.Marshal(recordData)
+	updatedRecordJSON, err := json.Marshal(updatedRecords)
 	if err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
@@ -498,24 +545,26 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 	if err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
-	var correctedRecord reporting.Record
-	if err := json.Unmarshal(updatedRecordJSON, &correctedRecord); err != nil {
-		return reporting.ReportCorrectionResult{}, err
-	}
-	recordFound := false
 	indicatorRecords := make([]reporting.Record, 0, len(versionRecords))
 	for _, item := range versionRecords {
-		if item.ID == input.RecordID {
-			item.Record = correctedRecord
-			recordFound = true
+		if raw, ok := updatedRecords[item.ID]; ok {
+			if err := json.Unmarshal(raw, &item.Record); err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
 		}
 		indicatorRecords = append(indicatorRecords, item.Record)
 	}
-	if !recordFound {
-		return reporting.ReportCorrectionResult{}, reporting.ErrReportCorrectionNotFound
-	}
 	if err := reporting.RecalculateReportIndicators(&content, indicatorRecords); err != nil {
 		return reporting.ReportCorrectionResult{}, err
+	}
+	if input.PreviewOnly {
+		// Only expose whole-report statistics when the actor may see every contributing source.
+		for _, row := range content.Rows {
+			if !permission.AllowsWholeScope(input.ViewRules, permission.ActionReportView, permission.Scope{AcademicYearID: academicYearID, SemesterID: state.SemesterID, WeekID: state.WeekID, DepartmentID: row.DepartmentID, InspectionTypeID: row.InspectionTypeID}) {
+				return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
+			}
+		}
+		return reporting.ReportCorrectionResult{Indicators: content.Indicators}, nil
 	}
 	contentJSON, err := json.Marshal(content)
 	if err != nil {
@@ -529,13 +578,17 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 		contentJSON, sourceFingerprint, forceReason, scopeLimited, actorID, createdAt); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO weekly_report_version_zero_receipts(report_version_id,submission_id,source_revision_no)
+ SELECT $1,submission_id,source_revision_no FROM weekly_report_version_zero_receipts WHERE report_version_id=$2`, versionID, currentVersionID); err != nil {
+		return reporting.ReportCorrectionResult{}, err
+	}
 	departmentStatus := "NOT_REQUIRED"
 	for _, item := range audits {
 		if _, err := tx.Exec(ctx, `INSERT INTO weekly_report_corrections(
  id,report_id,report_version_id,inspection_record_id,source_submission_id,before_json,after_json,reason,fact_changed,
  department_reconfirmation_status,corrected_by,corrected_at)
  VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::jsonb,$7::jsonb,$8,$9,$10,$11::uuid,$12)`,
-			item.id, reportID, versionID, input.RecordID, submissionID, item.beforeJSON, item.afterJSON, input.Reason,
+			item.id, reportID, versionID, item.recordID, item.submissionID, item.beforeJSON, item.afterJSON, item.reason,
 			true, departmentStatus, actorID, createdAt); err != nil {
 			return reporting.ReportCorrectionResult{}, err
 		}
@@ -543,9 +596,8 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 	if _, err := tx.Exec(ctx, `INSERT INTO weekly_report_version_records(
  report_version_id,inspection_record_id,source_submission_id,source_revision_no,record_version,included_data_json)
 SELECT $1::uuid,inspection_record_id,source_submission_id,source_revision_no,record_version,
- CASE WHEN inspection_record_id=$3::uuid THEN $4::jsonb
- ELSE included_data_json END
-FROM weekly_report_version_records WHERE report_version_id=$2::uuid`, versionID, currentVersionID, input.RecordID, updatedRecordJSON); err != nil {
+ COALESCE(($3::jsonb)->(inspection_record_id::text),included_data_json)
+FROM weekly_report_version_records WHERE report_version_id=$2::uuid`, versionID, currentVersionID, updatedRecordJSON); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE weekly_reports SET status='DRAFT',current_version=$2,row_version=row_version+1,
@@ -553,19 +605,64 @@ FROM weekly_report_version_records WHERE report_version_id=$2::uuid`, versionID,
  WHERE id=$1::uuid AND row_version=$5`, reportID, newVersionNo, actorID, createdAt, state.RowVersion); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
+	auditAfter := map[string]any{"status": reporting.ReportStatusDraft, "rowVersion": state.RowVersion + 1, "versionNo": newVersionNo}
+	if input.Records == nil {
+		auditAfter["recordId"] = input.RecordID
+		auditAfter["fields"] = fields
+	} else {
+		byRecord := make(map[string][]string, len(records))
+		for _, item := range audits {
+			byRecord[item.recordID] = append(byRecord[item.recordID], item.field)
+		}
+		auditAfter["recordFields"] = byRecord
+	}
 	if err := insertAuditTx(ctx, tx, metadata, audit.Entry{
 		Action: audit.ActionReportCorrectionAdded, ResourceType: "weeklyReport", ResourceID: reportID,
 		Before: map[string]any{"status": state.Status, "rowVersion": state.RowVersion, "versionNo": state.VersionNo},
-		After: map[string]any{"status": reporting.ReportStatusDraft, "rowVersion": state.RowVersion + 1,
-			"versionNo": newVersionNo, "recordId": input.RecordID, "fields": fields}, CreatedAt: createdAt,
+		After:  auditAfter, CreatedAt: createdAt,
 	}); err != nil {
 		return reporting.ReportCorrectionResult{}, err
+	}
+	state.Status, state.VersionNo, state.RowVersion, state.UpdatedAt = reporting.ReportStatusDraft, newVersionNo, state.RowVersion+1, createdAt
+	result := reporting.ReportCorrectionResult{CorrectionID: audits[0].id, Report: state}
+	if input.RequestID != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO report_correction_requests(report_id,actor_id,request_id,request_hash,result_json) VALUES($1,$2,$3,$4,$5)`, reportID, actorID, input.RequestID, requestHash[:], result); err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
-	state.Status, state.VersionNo, state.RowVersion, state.UpdatedAt = reporting.ReportStatusDraft, newVersionNo, state.RowVersion+1, createdAt
-	return reporting.ReportCorrectionResult{CorrectionID: audits[0].id, Report: state}, nil
+	return result, nil
+}
+
+// A retry can arrive after the actor's correction scope has changed.
+func authorizeCorrectionReplay(ctx context.Context, tx pgx.Tx, report reporting.ReportState, academicYearID string, rules []permission.EffectivePermission) error {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT r.inspection_type_id::text,coalesce(r.department_id::text,'')
+ FROM weekly_report_versions v JOIN weekly_report_corrections c ON c.report_version_id=v.id
+ JOIN inspection_records r ON r.id=c.inspection_record_id WHERE v.report_id=$1 AND v.version_no=$2`, report.ID, report.VersionNo)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		scope := permission.Scope{AcademicYearID: academicYearID, SemesterID: report.SemesterID, WeekID: report.WeekID}
+		if err := rows.Scan(&scope.InspectionTypeID, &scope.DepartmentID); err != nil {
+			return err
+		}
+		if !permission.AllowsWholeScope(rules, permission.ActionReportCorrect, scope) {
+			return reporting.ErrForbidden
+		}
+		found = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !found {
+		return reporting.ErrForbidden
+	}
+	return nil
 }
 
 func reportSnapshotValue(data map[string]any, path []string) (any, bool) {

@@ -8,7 +8,7 @@ import { useState } from 'react'
 export function ExpandableDrawer({ open, extra, width, size, afterOpenChange, ...props }: DrawerProps) {
   const [expanded, setExpanded] = useState(false)
   const label = expanded ? '恢复宽度' : '展开至全宽'
-  return <Drawer {...props} open={open} width={expanded ? undefined : width} size={expanded ? '100vw' : size}
+  return <Drawer {...props} open={open} size={expanded ? '100vw' : (width ?? size)}
     afterOpenChange={visible => {
       if (!visible) setExpanded(false)
       afterOpenChange?.(visible)

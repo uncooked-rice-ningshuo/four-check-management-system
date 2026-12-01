@@ -97,7 +97,7 @@ func (p *Postgres) ProcessDisciplineDocument(ctx context.Context, id string, inp
  'discipline.sex',d.evidence->'student'->>'sex','discipline.enrollmentYear',d.evidence->'student'->>'grade','discipline.major',d.evidence->'student'->>'major','discipline.classNumber',d.evidence->'student'->>'classNumber',
  'discipline.schoolYear',y.name,'discipline.semester',CASE s.code WHEN 'FIRST' THEN '第一学期' WHEN 'SECOND' THEN '第二学期' ELSE s.name END,'discipline.violationCount',(SELECT nullif(count(DISTINCT r->>'record'),0)::text FROM jsonb_array_elements(d.evidence->'sources') r),
  'discipline.violationName',d.evidence->>'violationName','discipline.authorityNumber',d.evidence->'tier'->>'authority_number','discipline.clauseReference',d.evidence->'tier'->>'clause_reference',
- 'discipline.group',g.name,'discipline.amount',d.accumulated_amount::text,'discipline.unit',g.result_unit,'discipline.tier',coalesce(d.evidence->'tier'->>'name',k.name),'discipline.decidedAt',to_char(d.decided_at AT TIME ZONE 'Asia/Shanghai','YYYY年MM月DD日')))
+ 'discipline.group',g.name,'discipline.amount',trim_scale((`+disciplineDisplayAmountSQL("d")+`))::text,'discipline.unit',g.result_unit,'discipline.tier',coalesce(d.evidence->'tier'->>'name',k.name),'discipline.decidedAt',to_char(d.decided_at AT TIME ZONE 'Asia/Shanghai','YYYY年MM月DD日')))
  FROM discipline_cases d JOIN discipline_rule_versions v ON v.id=d.rule_version_id AND NOT v.legacy_basis_retired JOIN semesters s ON s.id=d.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  JOIN discipline_rule_groups g ON (g.version_id,g.group_key)=(d.rule_version_id,d.group_key)
  JOIN discipline_rule_tiers k ON k.group_id=g.id AND k.code=d.tier_code

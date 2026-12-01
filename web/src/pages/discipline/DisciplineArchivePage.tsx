@@ -59,7 +59,9 @@ export function DisciplineArchivePage() {
             { title: '学号', dataIndex: 'student', render: (_, row) => row.studentNumber },
             { title: '学期', dataIndex: 'semester', search: false },
             { title: '处分档位', dataIndex: 'tier', search: false },
-            { title: '累计值', dataIndex: 'amount', search: false },
+            { title: '累计值', dataIndex: 'amount', search: false, render: (_, row) => row.actualAmount != null && row.actualAmount !== row.amount
+              ? <Typography.Text title={`本档位最多累计 ${row.amount}，学期实际累计 ${row.actualAmount}`}>{row.amount}</Typography.Text>
+              : row.amount },
             { title: '状态', dataIndex: 'status', valueType: 'select', valueEnum: { APPROVED: '已确定', VOID: '已作废' } },
             { title: '确定方式', search: false, render: (_, row) => decisionSources[row.decisionSource ?? ''] ?? '—' },
             { title: '确定时间', search: false, render: (_, row) => row.decidedAt
@@ -71,6 +73,8 @@ export function DisciplineArchivePage() {
       {detail.isError ? <Alert type="error" title="读取详情失败" action={<Button onClick={() => void detail.refetch()}>重试</Button>} />
         : item ? <><Descriptions column={1} items={[
           {key:'student',label:'学号',children:item.studentNumber},{key:'tier',label:'处分档位',children:item.tier},
+          {key:'amount',label:'累计值',children:item.actualAmount != null && item.actualAmount !== item.amount
+            ? `${item.amount}（按本档位上限显示，学期实际累计 ${item.actualAmount}）` : item.amount},
           ...(item.status === 'VOID' ? [{ key: 'voidReason', label: '作废原因', children: item.voidReason || '未记录' },
             { key: 'voidedAt', label: '作废时间', children: item.voidedAt ? new Date(item.voidedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '未记录' }] : []),
           {key:'basis',label:'依据条款',children:item.clauseReference || '无'},{key:'authorityNumber',label:'文书依据',children:item.authorityNumber || '无'},{key:'reason',label:'延迟原因',children:item.reason || '无'},

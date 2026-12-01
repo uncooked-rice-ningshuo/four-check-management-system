@@ -2,6 +2,8 @@ import { apiRequest } from './httpClient'
 
 export type ReviewItem = {
   canProcess?: boolean; id: string; studentNumber: string; className: string; tier: string; amount: number
+  /** 学期真实累计值；amount 为列表展示值，档位被跳过时取该档位最高次数 */
+  actualAmount?: number | null
   studentName?: string | null; gradeName?: string | null; majorName?: string | null
   groupName?: string | null; unit?: string | null
   status: 'PENDING' | 'DEFERRED'; version: number; reason: string | null; dueAt: string

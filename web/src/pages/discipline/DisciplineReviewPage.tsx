@@ -39,7 +39,12 @@ export function DisciplineReviewPage() {
         { title: '年级 / 专业', key: 'program', search: false, render: (_, r) => <>{r.gradeName || '—'}<br/>{r.majorName || '—'}</> },
         { title: '责任班级', dataIndex: 'className', search: false },
         { title: '触发累计项', dataIndex: 'groupName', search: false, render: (_, r) => r.groupName || '累计项未记录' },
-        { title: '累计值', dataIndex: 'amount', search: false, render: (_, r) => [r.amount, r.unit].filter(v => v != null && v !== '').join(' ') },
+        { title: '累计值', dataIndex: 'amount', search: false, render: (_, r) => {
+          const text = [r.amount, r.unit].filter(v => v != null && v !== '').join(' ')
+          return r.actualAmount != null && r.actualAmount !== r.amount
+            ? <Typography.Text title={`本档位最多累计 ${r.amount} ${r.unit ?? ''}，学期实际累计 ${r.actualAmount} ${r.unit ?? ''}`}>{text}</Typography.Text>
+            : text
+        } },
         { title: '处分档位', dataIndex: 'tier', search: false },
         { title: '状态', dataIndex: 'status', valueType:'select', valueEnum: { PENDING:'待处理', DEFERRED:'已延迟' } },
         { title: '自动确认截止', search:false, render:(_,r)=>r.status==='DEFERRED'?'已延迟':new Date(r.dueAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}) },
@@ -48,7 +53,7 @@ export function DisciplineReviewPage() {
       ]} />
     <Modal open={!!selection} title={selection?.decision==='DEFERRED'?'延迟处理':'确认处分'} okText="确定" cancelText="取消"
       confirmLoading={review.isPending} onCancel={()=>{if(!review.isPending)select(undefined)}} onOk={()=>form.submit()}>
-      {selection && <p>{selection.item.studentName} {selection.item.studentNumber} · {selection.item.className}<br/>{selection.item.groupName || '累计项未记录'} · 累计 {selection.item.amount} {selection.item.unit} · {selection.item.tier}</p>}
+      {selection && <p>{selection.item.studentName} {selection.item.studentNumber} · {selection.item.className}<br/>{selection.item.groupName || '累计项未记录'} · 累计 {selection.item.amount} {selection.item.unit} · {selection.item.tier}{selection.item.actualAmount != null && selection.item.actualAmount !== selection.item.amount && <Typography.Text type="secondary">（按本档位上限显示，学期实际累计 {selection.item.actualAmount} {selection.item.unit}）</Typography.Text>}</p>}
       <Form form={form} onFinish={values=>review.mutate(values.reason?.trim() ?? '')}>
         {selection?.decision==='DEFERRED' && <Form.Item name="reason" label="延迟原因" rules={[{required:true,whitespace:true,message:'请填写延迟原因'}]}><Input.TextArea maxLength={500} /></Form.Item>}
       </Form>

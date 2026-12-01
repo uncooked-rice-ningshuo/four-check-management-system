@@ -16,6 +16,8 @@ export type ArchivedDecision = {
   tier: string
   status: 'APPROVED' | 'VOID'
   amount: number
+  /** 学期真实累计值；amount 为展示值，档位被跳过时取该档位最高次数 */
+  actualAmount?: number | null
   decidedAt: string | null
   clauseReference?: string
   authorityNumber?: string

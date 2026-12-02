@@ -65,7 +65,7 @@ func (p *Postgres) ListReportArchive(ctx context.Context, query reporting.Report
 		COALESCE((SELECT SUM((cell->>'confirmedZeroReceiptCount')::integer)
 		 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(current_version.content_json->'rows')='array' THEN current_version.content_json->'rows' ELSE '[]'::jsonb END) AS cells(cell)),0),
 		COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(current_version.content_json->'rows')='array' THEN current_version.content_json->'rows' ELSE '[]'::jsonb END),0),current_version.scope_limited,
-	 wr.finalized_at,wr.published_at,wr.updated_at,
+	 wr.finalized_at,wr.updated_at,
 	 ay.id::text,ay.name,sem.id::text,sem.name,week.id::text,week.week_no,week.start_date,week.end_date
 	 ` + base + fmt.Sprintf(" ORDER BY wr.finalized_at DESC NULLS LAST,wr.updated_at DESC,week.week_no DESC,wr.id LIMIT $%d OFFSET $%d",
 		len(args)+1, len(args)+2)
@@ -78,7 +78,7 @@ func (p *Postgres) ListReportArchive(ctx context.Context, query reporting.Report
 		var item reporting.ReportArchiveEntry
 		if err := rows.Scan(&item.ID, &item.Status, &item.VersionNo, &item.VersionCount,
 			&item.ConfirmedRecordCount, &item.ConfirmedZeroReceiptCount, &item.CellCount, &item.ScopeLimited,
-			&item.FinalizedAt, &item.PublishedAt, &item.UpdatedAt,
+			&item.FinalizedAt, &item.UpdatedAt,
 			&item.Period.AcademicYearID, &item.Period.AcademicYearName,
 			&item.Period.SemesterID, &item.Period.SemesterName,
 			&item.Period.WeekID, &item.Period.WeekNo, &item.Period.StartDate, &item.Period.EndDate); err != nil {

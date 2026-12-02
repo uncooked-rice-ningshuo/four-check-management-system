@@ -8,12 +8,12 @@ const sourceStatuses: Record<string, string> = {
 
 const reportStatuses: Record<string, string> = {
   DRAFT: '草稿', PENDING_REVIEW: '待审核', RETURNED: '已退回', FINALIZING: '审核通过，待定稿确认',
-  FINALIZED: '已定稿', PUBLISHED: '已发布', ARCHIVED: '已归档',
+  FINALIZED: '已定稿',
 }
 
 const reviewActions: Record<string, string> = {
   SUBMITTED: '提交审核', APPROVED: '审核通过', RETURNED: '退回修改', FINALIZATION_STARTED: '进入定稿',
-  FINALIZED: '确认定稿', PUBLISHED: '已发布', ARCHIVED: '已归档',
+  FINALIZED: '确认定稿',
 }
 
 const correctionFieldLabels: Record<string, string> = {

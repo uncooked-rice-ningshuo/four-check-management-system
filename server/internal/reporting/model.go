@@ -556,7 +556,6 @@ type ReportArchiveEntry struct {
 	CellCount                 int          `json:"cellCount"`
 	ScopeLimited              bool         `json:"scopeLimited"`
 	FinalizedAt               *time.Time   `json:"finalizedAt,omitempty"`
-	PublishedAt               *time.Time   `json:"publishedAt,omitempty"`
 	UpdatedAt                 time.Time    `json:"updatedAt"`
 }
 

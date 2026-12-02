@@ -110,13 +110,13 @@ FROM weekly_reports wr LEFT JOIN weekly_report_versions version ON version.repor
 		return reporting.ReportDraft{}, reporting.ErrReportVersionConflict
 	}
 	if currentVersion > 0 && status != reporting.ReportStatusDraft && status != reporting.ReportStatusReturned &&
-		status != reporting.ReportStatusFinalized && status != reporting.ReportStatusPublished && status != reporting.ReportStatusArchived {
+		status != reporting.ReportStatusFinalized {
 		return reporting.ReportDraft{}, reporting.ErrInvalidReportTransition
 	}
-	if !command.AllowFinalizedRevision && (status == reporting.ReportStatusFinalized || status == reporting.ReportStatusPublished || status == reporting.ReportStatusArchived) {
+	if !command.AllowFinalizedRevision && status == reporting.ReportStatusFinalized {
 		return reporting.ReportDraft{}, reporting.ErrForbidden
 	}
-	if status == reporting.ReportStatusFinalized || status == reporting.ReportStatusPublished || status == reporting.ReportStatusArchived {
+	if status == reporting.ReportStatusFinalized {
 		started, err := hasReportRevisionIntent(ctx, tx, reportID, currentVersion)
 		if err != nil {
 			return reporting.ReportDraft{}, err
@@ -188,7 +188,7 @@ FROM weekly_reports wr LEFT JOIN weekly_report_versions version ON version.repor
 	sort.Strings(fingerprintParts)
 	fingerprint := sha256.Sum256([]byte(strings.Join(fingerprintParts, "\n")))
 	fingerprintHex := hex.EncodeToString(fingerprint[:])
-	if currentVersion > 0 && (status == reporting.ReportStatusFinalized || status == reporting.ReportStatusPublished || status == reporting.ReportStatusArchived) &&
+	if currentVersion > 0 && status == reporting.ReportStatusFinalized &&
 		currentSourceFingerprint == fingerprintHex {
 		return reporting.ReportDraft{}, reporting.ErrInvalidReportTransition
 	}
@@ -249,7 +249,7 @@ VALUES($1::uuid,$2::uuid,$3)`, command.VersionID, receipt.ID, receipt.RevisionNo
 	}
 	updated, err := tx.Exec(ctx, `UPDATE weekly_reports SET status='DRAFT',current_version=$2,
  row_version=CASE WHEN current_version=0 THEN row_version ELSE row_version+1 END,
- finalized_by=NULL,finalized_at=NULL,published_by=NULL,published_at=NULL,
+ finalized_by=NULL,finalized_at=NULL,
  updated_by=$3::uuid,updated_at=$4 WHERE id=$1::uuid`, reportID, versionNo, command.ActorID, createdAt)
 	if err != nil {
 		return reporting.ReportDraft{}, err
@@ -439,13 +439,13 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 		return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
 	}
 	if state.Status != reporting.ReportStatusDraft && state.Status != reporting.ReportStatusReturned &&
-		state.Status != reporting.ReportStatusFinalized && state.Status != reporting.ReportStatusPublished && state.Status != reporting.ReportStatusArchived {
+		state.Status != reporting.ReportStatusFinalized {
 		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportTransition
 	}
-	if !input.AllowFinalizedRevision && (state.Status == reporting.ReportStatusFinalized || state.Status == reporting.ReportStatusPublished || state.Status == reporting.ReportStatusArchived) {
+	if !input.AllowFinalizedRevision && state.Status == reporting.ReportStatusFinalized {
 		return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
 	}
-	if state.Status == reporting.ReportStatusFinalized || state.Status == reporting.ReportStatusPublished || state.Status == reporting.ReportStatusArchived {
+	if state.Status == reporting.ReportStatusFinalized {
 		started, err := hasReportRevisionIntent(ctx, tx, state.ID, state.VersionNo)
 		if err != nil {
 			return reporting.ReportCorrectionResult{}, err
@@ -601,7 +601,7 @@ FROM weekly_report_version_records WHERE report_version_id=$2::uuid`, versionID,
 		return reporting.ReportCorrectionResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE weekly_reports SET status='DRAFT',current_version=$2,row_version=row_version+1,
- finalized_by=NULL,finalized_at=NULL,published_by=NULL,published_at=NULL,updated_by=$3::uuid,updated_at=$4
+ finalized_by=NULL,finalized_at=NULL,updated_by=$3::uuid,updated_at=$4
  WHERE id=$1::uuid AND row_version=$5`, reportID, newVersionNo, actorID, createdAt, state.RowVersion); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
@@ -722,14 +722,13 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 		return reporting.ReportAdjustmentResult{}, reporting.ErrReportVersionConflict
 	}
 	if state.Status != reporting.ReportStatusDraft && state.Status != reporting.ReportStatusReturned &&
-		state.Status != reporting.ReportStatusFinalized && state.Status != reporting.ReportStatusPublished &&
-		state.Status != reporting.ReportStatusArchived {
+		state.Status != reporting.ReportStatusFinalized {
 		return reporting.ReportAdjustmentResult{}, reporting.ErrInvalidReportTransition
 	}
-	if !input.AllowFinalizedRevision && (state.Status == reporting.ReportStatusFinalized || state.Status == reporting.ReportStatusPublished || state.Status == reporting.ReportStatusArchived) {
+	if !input.AllowFinalizedRevision && state.Status == reporting.ReportStatusFinalized {
 		return reporting.ReportAdjustmentResult{}, reporting.ErrForbidden
 	}
-	if state.Status == reporting.ReportStatusFinalized || state.Status == reporting.ReportStatusPublished || state.Status == reporting.ReportStatusArchived {
+	if state.Status == reporting.ReportStatusFinalized {
 		started, err := hasReportRevisionIntent(ctx, tx, state.ID, state.VersionNo)
 		if err != nil {
 			return reporting.ReportAdjustmentResult{}, err
@@ -934,7 +933,7 @@ VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7::jsonb,$8::uuid,$9)`, adjust
 		return reporting.ReportAdjustmentResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE weekly_reports SET status='DRAFT',current_version=$2,row_version=row_version+1,
- finalized_by=NULL,finalized_at=NULL,published_by=NULL,published_at=NULL,updated_by=$3::uuid,updated_at=$4
+ finalized_by=NULL,finalized_at=NULL,updated_by=$3::uuid,updated_at=$4
  WHERE id=$1::uuid AND row_version=$5`, reportID, newVersionNo, actorID, createdAt, state.RowVersion); err != nil {
 		return reporting.ReportAdjustmentResult{}, err
 	}

@@ -41,7 +41,7 @@ func (p *Postgres) StartReportRevision(ctx context.Context, reportID, actorID st
 	if state.RowVersion != rowVersion {
 		return reporting.ReportRevisionIntent{}, reporting.ErrReportVersionConflict
 	}
-	if state.Status != reporting.ReportStatusFinalized && state.Status != reporting.ReportStatusPublished && state.Status != reporting.ReportStatusArchived {
+	if state.Status != reporting.ReportStatusFinalized {
 		return reporting.ReportRevisionIntent{}, reporting.ErrInvalidReportTransition
 	}
 	var content reporting.ReportVersionContent

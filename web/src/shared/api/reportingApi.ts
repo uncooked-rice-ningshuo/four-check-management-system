@@ -175,7 +175,7 @@ function isReportObligationDepartmentScope(value: unknown): value is ReportOblig
 
 function isReportState(value: unknown): value is ReportState {
   return object(value) && typeof value.id === 'string' && typeof value.semesterId === 'string'
-    && typeof value.weekId === 'string' && ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'FINALIZING', 'FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(String(value.status))
+    && typeof value.weekId === 'string' && ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'FINALIZING', 'FINALIZED'].includes(String(value.status))
     && Number.isInteger(value.versionNo) && Number(value.versionNo) >= 0
     && Number.isInteger(value.rowVersion) && Number(value.rowVersion) > 0
     && typeof value.updatedAt === 'string' && Number.isFinite(Date.parse(value.updatedAt))
@@ -243,7 +243,7 @@ function isReportWorkflow(value: unknown): value is ReportWorkflow {
 
 function isReportArchiveEntry(value: unknown): value is ReportArchiveEntry {
   return object(value) && typeof value.id === 'string' && isPeriod(value.period)
-    && ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'FINALIZING', 'FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(String(value.status))
+    && ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'FINALIZING', 'FINALIZED'].includes(String(value.status))
     && Number.isInteger(value.versionNo) && Number(value.versionNo) > 0
     && Number.isInteger(value.versionCount) && Number(value.versionCount) >= Number(value.versionNo)
     && Number.isInteger(value.confirmedRecordCount) && Number(value.confirmedRecordCount) >= 0
@@ -252,7 +252,6 @@ function isReportArchiveEntry(value: unknown): value is ReportArchiveEntry {
     && typeof value.scopeLimited === 'boolean'
     && typeof value.updatedAt === 'string' && Number.isFinite(Date.parse(value.updatedAt))
     && (value.finalizedAt === undefined || (typeof value.finalizedAt === 'string' && Number.isFinite(Date.parse(value.finalizedAt))))
-    && (value.publishedAt === undefined || (typeof value.publishedAt === 'string' && Number.isFinite(Date.parse(value.publishedAt))))
 }
 
 const summaryCountFields = [

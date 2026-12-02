@@ -2,14 +2,15 @@ package reporting
 
 import "errors"
 
+// ReportStatusFinalized is the terminal state. Publishing and archiving were
+// designed but never had a route, so they are not part of the state machine:
+// every listed status must be reachable from an existing action.
 const (
 	ReportStatusDraft      = "DRAFT"
 	ReportStatusPending    = "PENDING_REVIEW"
 	ReportStatusReturned   = "RETURNED"
 	ReportStatusFinalizing = "FINALIZING"
 	ReportStatusFinalized  = "FINALIZED"
-	ReportStatusPublished  = "PUBLISHED"
-	ReportStatusArchived   = "ARCHIVED"
 )
 
 const (
@@ -17,8 +18,6 @@ const (
 	ReportActionApprove   = "APPROVED"
 	ReportActionReturn    = "RETURNED"
 	ReportActionFinalized = "FINALIZED"
-	ReportActionPublished = "PUBLISHED"
-	ReportActionArchived  = "ARCHIVED"
 )
 
 var ErrInvalidReportTransition = errors.New("invalid weekly report state transition")
@@ -42,14 +41,6 @@ func NextReportStatus(current, action string) (string, error) {
 	case ReportActionFinalized:
 		if current == ReportStatusFinalizing {
 			return ReportStatusFinalized, nil
-		}
-	case ReportActionPublished:
-		if current == ReportStatusFinalized {
-			return ReportStatusPublished, nil
-		}
-	case ReportActionArchived:
-		if current == ReportStatusPublished {
-			return ReportStatusArchived, nil
 		}
 	}
 	return "", ErrInvalidReportTransition

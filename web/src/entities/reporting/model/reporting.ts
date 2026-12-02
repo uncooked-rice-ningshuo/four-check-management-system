@@ -154,7 +154,7 @@ export type ReportAdjustmentSummary = {
   adjustedAt: string
 }
 
-export type ReportStatus = 'DRAFT' | 'PENDING_REVIEW' | 'RETURNED' | 'FINALIZING' | 'FINALIZED' | 'PUBLISHED' | 'ARCHIVED'
+export type ReportStatus = 'DRAFT' | 'PENDING_REVIEW' | 'RETURNED' | 'FINALIZING' | 'FINALIZED'
 
 export type ReportState = {
   id: string
@@ -225,7 +225,6 @@ export type ReportArchiveEntry = {
   cellCount: number
   scopeLimited: boolean
   finalizedAt?: string
-  publishedAt?: string
   updatedAt: string
 }
 export type ReportArchivePage = { items: ReportArchiveEntry[]; total: number; page: number; pageSize: number }

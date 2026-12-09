@@ -54,6 +54,33 @@ FROM weekly_report_version_records WHERE report_version_id=$1::uuid ORDER BY ins
 	return result, rows.Err()
 }
 
+// refreshReportIndicatorInputs re-reads the roster when the academic year moved
+// on since the version was frozen. Corrections used to be pinned to the inputs of
+// the version they amended, so enlarging the academic-year roster never surfaced
+// the newly configured classes in a corrected attachment.
+func refreshReportIndicatorInputs(ctx context.Context, tx pgx.Tx, content *reporting.ReportVersionContent) error {
+	if content.Indicators == nil || content.Period.SemesterID == "" || content.Period.WeekID == "" {
+		return nil
+	}
+	var current int
+	err := tx.QueryRow(ctx, `SELECT year.version FROM academic_years year JOIN semesters sem ON sem.academic_year_id=year.id WHERE sem.id=$1::uuid`, content.Period.SemesterID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current == content.Indicators.Inputs.ReportGradeScopeVersion {
+		return nil
+	}
+	inputs, err := reportIndicatorInputs(ctx, tx, content.Period.SemesterID, content.Period.WeekID, true)
+	if err != nil {
+		return err
+	}
+	content.Indicators.Inputs = inputs
+	return nil
+}
+
 type reportZeroReceipt struct {
 	ID               string
 	RevisionNo       int
@@ -554,6 +581,9 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 		}
 		indicatorRecords = append(indicatorRecords, item.Record)
 	}
+	if err := refreshReportIndicatorInputs(ctx, tx, &content); err != nil {
+		return reporting.ReportCorrectionResult{}, err
+	}
 	if err := reporting.RecalculateReportIndicators(&content, indicatorRecords); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
@@ -863,6 +893,9 @@ ORDER BY version.version_no DESC LIMIT 1`, reportID, input.RecordID).Scan(
 	}
 	if input.Operation == "INCLUDE" {
 		indicatorRecords = append(indicatorRecords, record)
+	}
+	if err := refreshReportIndicatorInputs(ctx, tx, &content); err != nil {
+		return reporting.ReportAdjustmentResult{}, err
 	}
 	if err := reporting.RecalculateReportIndicators(&content, indicatorRecords); err != nil {
 		return reporting.ReportAdjustmentResult{}, err

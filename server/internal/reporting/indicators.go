@@ -279,16 +279,18 @@ func ApplyReportSourceStates(content *ReportVersionContent) {
 		if code == "" {
 			continue
 		}
-		switch {
-		case row.DataStatus == "NO_CONFIRMED_DATA":
-			states[code] = "SOURCE_INCOMPLETE"
-		case row.RecordCount > 0 && states[code] != "SOURCE_INCOMPLETE":
+		if row.RecordCount > 0 {
 			states[code] = "CONFIRMED_WITH_RECORDS"
 		}
 	}
+	// Only a cell the week actually required may degrade the type. A department
+	// that may enter a type but was not asked to submit it (no obligation, hence
+	// no IncompleteCells entry) keeps its empty cell as "no data"; treating it as
+	// unfinished used to hide every class's numbers for the whole type even
+	// though generation considered the version complete.
 	for _, cell := range content.IncompleteCells {
 		for _, row := range content.Rows {
-			if row.InspectionTypeID == cell.InspectionTypeID {
+			if row.InspectionTypeID == cell.InspectionTypeID && row.InspectionTypeCode != "" {
 				states[row.InspectionTypeCode] = "SOURCE_INCOMPLETE"
 			}
 		}

@@ -39,7 +39,7 @@ func recordColumns() []reportType {
 		{"DORMITORY_HYGIENE", "宿舍卫生检查情况", []column{date, field("寝室", func(r reporting.Record) string { return r.CurrentDormitoryName }), field("情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }), field("责任班级", func(r reporting.Record) string { return references(r.ResponsibleClasses) }), remark}},
 		{"PUBLIC_DORMITORY_HYGIENE", "宿舍公共卫生检查情况", []column{date, field("责任寝室", func(r reporting.Record) string { return references(r.ResponsibleDormitories) }), field("情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }), field("责任班级", func(r reporting.Record) string { return references(r.ResponsibleClasses) }), remark}},
 		{"LATE_RETURN", "晚归检查情况", append(append([]column{}, common...), date, field("寝室", func(r reporting.Record) string { return r.CurrentDormitoryName }), remark)},
-		{"CLASSROOM_HYGIENE", "教室卫生检查情况", []column{date, field("年级", func(r reporting.Record) string { return r.Grade }), field("班级", func(r reporting.Record) string { return r.ClassName }), field("负责学生", func(r reporting.Record) string { return references(r.ResponsibleStudents) }), field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }), field("情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }), remark}},
+		{"CLASSROOM_HYGIENE", "教室卫生检查情况", []column{date, field("年级", func(r reporting.Record) string { _, grade, _ := classroomHygieneClass(r); return grade }), field("班级", func(r reporting.Record) string { _, _, className := classroomHygieneClass(r); return className }), field("负责学生", func(r reporting.Record) string { return references(r.ResponsibleStudents) }), field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }), field("情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }), remark}},
 	}
 }
 
@@ -51,7 +51,18 @@ func wordRecordColumns(item reportType, teachers map[string]string) []column {
 	teacher := field("班主任", func(r reporting.Record) string { return teachers[classOutputKey(r.ClassID, r.Grade, r.ClassName)] })
 	switch item.code {
 	case "CLASSROOM_HYGIENE":
-		return []column{field("年级", func(r reporting.Record) string { return r.Grade }), field("日期", func(r reporting.Record) string { return r.Details.Date }), field("班级", func(r reporting.Record) string { return r.ClassName }), field("负责人员", func(r reporting.Record) string { return wordStudentReferences(r.ResponsibleStudents) }), teacher, field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }), field("检查情况", func(r reporting.Record) string { return hygieneSituation(r.Details) })}
+		return []column{
+			field("年级", func(r reporting.Record) string { _, grade, _ := classroomHygieneClass(r); return grade }),
+			field("日期", func(r reporting.Record) string { return r.Details.Date }),
+			field("班级", func(r reporting.Record) string { _, _, className := classroomHygieneClass(r); return className }),
+			field("负责人员", func(r reporting.Record) string { return wordStudentReferences(r.ResponsibleStudents) }),
+			field("班主任", func(r reporting.Record) string {
+				classID, grade, className := classroomHygieneClass(r)
+				return teachers[classOutputKey(classID, grade, className)]
+			}),
+			field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }),
+			field("检查情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }),
+		}
 	case "DORMITORY_HYGIENE":
 		return []column{field("日期", func(r reporting.Record) string { return r.Details.Date }), field("寝室号", func(r reporting.Record) string { return r.CurrentDormitoryName }), field("情况", func(r reporting.Record) string { return hygieneSituation(r.Details) }), field("责任人", func(r reporting.Record) string { return wordStudentReferences(r.ResponsibleStudents) }), field("所在班级", responsibleClassNames), teacher}
 	case "PUBLIC_DORMITORY_HYGIENE":
@@ -155,6 +166,35 @@ func responsibleClassNames(record reporting.Record) string {
 		return names
 	}
 	return record.ClassName
+}
+
+// classroomHygieneClass resolves the single responsibility class of a classroom
+// hygiene record. Hygiene rows never populate inspection_records' class columns,
+// so the frozen responsibility class snapshot is their only class source; the
+// record-level fields remain a fallback for legacy or hand-built snapshots.
+func classroomHygieneClass(record reporting.Record) (classID, grade, className string) {
+	if len(record.ResponsibleClasses) == 0 {
+		return record.ClassID, record.Grade, record.ClassName
+	}
+	reference := record.ResponsibleClasses[0]
+	label, grade := strings.TrimSpace(reference.Label), strings.TrimSpace(reference.Grade)
+	if suffix := wordClassGradeSuffix.FindString(label); suffix != "" {
+		if grade == "" {
+			grade = strings.TrimSuffix(strings.TrimPrefix(suffix, "（"), "）")
+		}
+		label = strings.TrimSpace(wordClassGradeSuffix.ReplaceAllString(label, ""))
+	}
+	classID = reference.ID
+	if label == "" {
+		label = strings.TrimSpace(record.ClassName)
+	}
+	if grade == "" {
+		grade = strings.TrimSpace(record.Grade)
+	}
+	if classID == "" {
+		classID = record.ClassID
+	}
+	return classID, grade, label
 }
 
 func recordInReportClass(record reporting.Record, class reporting.ReportClassIndicators) bool {

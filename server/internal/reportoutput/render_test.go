@@ -472,6 +472,66 @@ func TestWordClassroomHygieneShowsFrozenResultWithDescription(t *testing.T) {
 	}
 }
 
+// Hygiene rows store no inspection class columns, so the frozen responsibility
+// class must supply grade, class name and head teacher.
+func classroomHygieneTestContent() reporting.ReportVersionContent {
+	return reporting.ReportVersionContent{
+		Period: reporting.PeriodOption{SemesterName: "示例学期", WeekNo: 8},
+		Indicators: &reporting.ReportIndicators{Inputs: reporting.ReportMetricInputs{
+			WeekMultiplier: 1,
+			Classes: []reporting.ReportClassSizeSnapshot{{
+				ClassID: "11111111-1111-1111-1111-111111111111", Grade: "2024级", ClassName: "信息安全一班", HeadTeacherName: "张老师",
+			}},
+		}},
+	}
+}
+
+func classroomHygieneTestRecord() reporting.Record {
+	return reporting.Record{
+		TypeCode:             "CLASSROOM_HYGIENE",
+		Details:              reporting.RecordDetails{Date: "2026-11-29", Result: "UNQUALIFIED", Description: "地面有纸屑"},
+		CurrentClassroomName: "第一教学楼 101",
+		ResponsibleClasses:   []reporting.RecordReference{{ID: "11111111-1111-1111-1111-111111111111", Label: "信息安全一班（2024级）"}},
+		ResponsibleStudents:  []reporting.RecordReference{{Label: "伍思睿（2405030119）"}},
+	}
+}
+
+func TestWordClassroomHygieneUsesFrozenResponsibilityClass(t *testing.T) {
+	data, err := RenderWord(classroomHygieneTestContent(), []reporting.Record{classroomHygieneTestRecord()}, []string{"CLASSROOM_HYGIENE"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := wordDocumentForTest(t, data)
+	for _, want := range []string{"2024级", "信息安全一班", "张老师", "第一教学楼 101"} {
+		if !strings.Contains(document, want) {
+			t.Fatalf("classroom Word must show %q from the responsibility class snapshot", want)
+		}
+	}
+	if strings.Contains(document, "信息安全一班（2024级）") {
+		t.Fatal("classroom Word must not repeat the grade suffix inside the class cell")
+	}
+}
+
+func TestExcelClassroomHygieneUsesFrozenResponsibilityClass(t *testing.T) {
+	data, err := RenderExcel(classroomHygieneTestContent(), []reporting.Record{classroomHygieneTestRecord()}, []string{"CLASSROOM_HYGIENE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	for _, sample := range []struct{ cell, want string }{
+		{"B2", "年级"}, {"B3", "2024级"}, {"C3", "信息安全一班"}, {"D3", "伍思睿（2405030119）"}, {"E3", "第一教学楼 101"},
+	} {
+		got, err := book.GetCellValue("教室卫生检查情况", sample.cell)
+		if err != nil || got != sample.want {
+			t.Fatalf("classroom Excel %s = %q, err=%v", sample.cell, got, err)
+		}
+	}
+}
+
 func wordDocumentForTest(t *testing.T, data []byte) string {
 	t.Helper()
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

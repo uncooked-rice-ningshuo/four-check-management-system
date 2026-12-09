@@ -1,6 +1,7 @@
 import type { IntroductionDocument, ReportOutputType } from '../../../shared/api/reportOutputApi'
 import { footerTemplate } from '../model/reportFooter'
 import { chineseReportNumber, reportWordTitle } from '../model/reportNumber'
+import { FooterLines } from './FooterLines'
 
 const fontStacks: Record<string, string> = { 仿宋: "FangSong, '仿宋', serif", 宋体: "SimSun, '宋体', serif", 黑体: "SimHei, '黑体', sans-serif", 楷体: "KaiTi, '楷体', serif", 微软雅黑: "'Microsoft YaHei', '微软雅黑', sans-serif", 华文新魏: "STXinwei, '华文新魏', serif" }
 
@@ -23,7 +24,7 @@ function documentText(document: IntroductionDocument) {
 function PageFooter({ document, page, totalPages, period }: { document: IntroductionDocument; page: number; totalPages: number; period: PreviewPeriod }) {
   const renderText = (value: string) => resolvePreviewText(value, period).replaceAll('{pageChinese}', chineseReportNumber(page)).replaceAll('{totalPagesChinese}', chineseReportNumber(totalPages)).replaceAll('{page}', String(page)).replaceAll('{totalPages}', String(totalPages))
   if (document.footerLayout === 'custom') return <div className="report-document-page-footer custom" style={{ textAlign: document.footerAlign ?? 'center' }}>
-    {footerTemplate(document).split('\n').map((line, index) => line.includes('\t') ? <div className="report-document-footer-sides" key={index}>{(line.split('\t').length === 2 ? [line.split('\t')[0], '', line.split('\t')[1]] : line.split('\t')).map((part, partIndex) => <span key={partIndex}>{renderText(part)}</span>)}</div> : <div key={index}>{renderText(line) || '\u00a0'}</div>)}
+    <FooterLines text={footerTemplate(document).split('\n').map(renderText).join('\n')}/>
   </div>
   const layout = document.footerLayout || 'stacked'
   return <div className={`report-document-page-footer layout-${layout}`}>

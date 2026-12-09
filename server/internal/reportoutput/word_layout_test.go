@@ -15,7 +15,7 @@ import (
 
 func TestLongRemarkLayoutReservesSpaceAndRepeatsHeaders(t *testing.T) {
 	columns := []column{{title: "年级"}, {title: "班级"}, {title: "姓名"}, {title: "学号"}, {title: "日期"}, {title: "寝室"}, {title: "时间"}, {title: "备注"}}
-	widths := wordColumnWidths(columns)
+	widths := wordColumnWidths(columns, false)
 	total := 0
 	for _, width := range widths {
 		total += width
@@ -89,7 +89,7 @@ func TestWordAttachmentTitleAndTableFormattingMatchReference(t *testing.T) {
 	}
 	columns := []column{{title: "年级"}, {title: "缺课同学"}, {title: "课程"}, {title: "缺课总课时"}}
 	var document strings.Builder
-	renderWordTablePages(&document, wordAttachmentTitle("ATTENDANCE_RATE", 8), "ATTENDANCE_RATE", columns, [][]string{{"2026级", "", "", ""}}, false, 15000)
+	renderWordTablePages(&document, wordAttachmentTitle("ATTENDANCE_RATE", 8), "ATTENDANCE_RATE", columns, [][]string{{"2026级", "", "", ""}}, false, wordLayout{width: 15000, usable: 10106})
 	xml := document.String()
 	if strings.Count(xml, `>无</w:t>`) != 2 || !strings.Contains(xml, `<w:vAlign w:val="center"/>`) || !strings.Contains(xml, `<w:trHeight w:val="600" w:hRule="atLeast"/>`) || !strings.Contains(xml, `<w:tblHeader/>`) {
 		t.Fatalf("Word table did not match reference empty values, alignment, row height or repeated header: %s", xml)
@@ -103,7 +103,7 @@ func TestTallWordRowSharesPageWhenFollowingRowsFit(t *testing.T) {
 	widths := []int{1000, 1000}
 	big := []string{"2026级", strings.Repeat("甲", 30)}
 	lines := [][]string{{"2026级", "短"}, big, {"2026级", "短二"}, {"2026级", "短三"}}
-	pages := paginateWordRows(lines, widths)
+	pages := paginateWordRows(lines, widths, nil, wordLayout{usable: 7400})
 	if len(pages) != 1 || len(pages[0].lines) != 4 {
 		t.Fatalf("tall row unnecessarily created a new page: %v", pages)
 	}
@@ -112,27 +112,113 @@ func TestTallWordRowSharesPageWhenFollowingRowsFit(t *testing.T) {
 func TestTallWordRowMovesOnlyWhenRemainingSpaceIsInsufficient(t *testing.T) {
 	widths := []int{1000, 1000}
 	lines := [][]string{{"年级", "一"}, {"年级", "二"}, {"年级", "三"}, {"年级", "四"}, {"年级", "五"}, {"年级", strings.Repeat("甲", 30)}, {"年级", "六"}}
-	pages := paginateWordRows(lines, widths)
+	pages := paginateWordRows(lines, widths, nil, wordLayout{usable: 7400})
 	if len(pages) != 2 || len(pages[0].lines) != 5 || len(pages[1].lines) != 2 {
 		t.Fatalf("tall row should move with its following short row: %v", pages)
 	}
 }
 
 func TestWordRowsOnSamePageShareHeightBelowCap(t *testing.T) {
-	pages := paginateWordRowHeights([]int{20, 30, 40, 30, 20, 25, 20}, 100, 30)
-	want := [][]int{{30, 30, 40}, {30, 30, 30}, {20}}
+	natural := []int{200, 300, 400, 300, 200, 250, 200}
+	if got := equalizedWordRowHeights(natural, 300, 300); !reflect.DeepEqual(got, []int{300, 300, 400, 300, 300, 300, 300}) {
+		t.Fatalf("equalized heights=%v", got)
+	}
+	pages := paginateWordRowHeights(natural, 1000, 1000, 300, 300)
+	want := [][]int{{300, 300}, {400, 300}, {250, 250, 250}}
 	if !reflect.DeepEqual(pages, want) {
 		t.Fatalf("page row heights=%v, want %v", pages, want)
+	}
+}
+
+// A clean class must not stretch to the height of a class that reported an
+// absence, otherwise the page is filled with empty air.
+func TestQuietClassRowStaysCompactBesideViolationRow(t *testing.T) {
+	columns := []column{{title: "年级"}, {title: "班级"}, {title: "应到/实到"}, {title: "缺课同学"}, {title: "课程"}, {title: "班主任"}, {title: "缺课总课时"}, {title: "到课率"}}
+	lines := [][]string{
+		{"2023级", "计算机一班", "30/30", "", "", "张三", "0", "100.00%"},
+		{"2023级", "计算机二班", "28/30", "李四", "高等数学", "王五", "2", "93.33%"},
+	}
+	widths := wordColumnWidths(columns, false)
+	heights := wordNaturalRowHeights(lines, widths, columns)
+	if heights[0] != wordCompactRowHeight {
+		t.Fatalf("clean class height=%d, want %d", heights[0], wordCompactRowHeight)
+	}
+	if heights[1] <= wordCompactRowHeight {
+		t.Fatalf("violation row kept a compact height: %d", heights[1])
+	}
+	var document strings.Builder
+	renderWordTablePages(&document, "到课率检查情况", "ATTENDANCE_RATE", columns, lines, false, wordLayout{width: 15000, usable: 10106})
+	xml := document.String()
+	if strings.Count(xml, fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="atLeast"/>`, wordCompactRowHeight)) != 1 {
+		t.Fatalf("clean row is not compact: %s", xml)
+	}
+	if strings.Count(xml, fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="atLeast"/>`, wordRegularRowHeight)) != 2 {
+		t.Fatalf("header and violation row should keep the regular height: %s", xml)
+	}
+}
+
+// Compact class tables print 15pt bold headers; five and six Han characters
+// must not wrap. The width comes from the short grade and teacher columns.
+func TestCompactSummaryHeadersStayOnOneLine(t *testing.T) {
+	columns := []column{{title: "年级"}, {title: "班级"}, {title: "应到/实到"}, {title: "缺课同学"}, {title: "课程"}, {title: "班主任"}, {title: "缺课总课时"}, {title: "到课率"}}
+	widths := wordColumnWidths(columns, true)
+	// 15pt Han glyphs are 300 twips each, and a cell reserves 216 twips of padding.
+	const fiveHanHeader = 5*300 + 216
+	if widths[6] < fiveHanHeader {
+		t.Fatalf("缺课总课时 column is %d twips, want at least %d: %v", widths[6], fiveHanHeader, widths)
+	}
+	if widths[0] >= widths[6] || widths[5] >= widths[6] {
+		t.Fatalf("年级/班主任 should be narrower than 缺课总课时: %v", widths)
+	}
+	early := []column{{title: "年级"}, {title: "班级"}, {title: "缺到人员"}, {title: "班主任"}, {title: "缺勤总次数"}, {title: "出勤率"}}
+	earlyWidths := wordColumnWidths(early, true)
+	if earlyWidths[4] < 6*300+216 {
+		t.Fatalf("缺勤总次数 column is %d twips, want at least %d: %v", earlyWidths[4], 6*300+216, earlyWidths)
+	}
+}
+
+// Word autofits percentage-width footer cells to their text, so the three
+// zones must use fixed twips matching the section's text width.
+func TestFooterTabTableSpansTheFullWidth(t *testing.T) {
+	document := IntroductionDocument{FooterLayout: "custom", FooterText: "学院办公室\t第 {page} 页 共 {totalPages} 页\t"}
+	footer := wordFooterDocumentXML(document, "示例学期", 9, 15038)
+	if !strings.Contains(footer, `<w:tblW w:w="15038" w:type="dxa"/>`) {
+		t.Fatalf("footer table does not use the section width: %s", footer)
+	}
+	if !strings.Contains(footer, `<w:tcW w:w="5012" w:type="dxa"/>`) || !strings.Contains(footer, `<w:tblLayout w:type="fixed"/>`) {
+		t.Fatalf("footer cells do not use equal fixed thirds: %s", footer)
+	}
+}
+
+// The page budget must follow the real section geometry; a fixed budget used to
+// leave roughly a third of every landscape page blank.
+func TestLandscapePageFillsItsUsableHeight(t *testing.T) {
+	layout := wordPageLayout("landscape", PageMargins{Top: 900, Bottom: 900, Left: 900, Right: 900})
+	if layout.usable != 10106 || layout.rowBudget(true) < 8000 || layout.rowBudget(false) <= layout.rowBudget(true) {
+		t.Fatalf("landscape budgets=%d/%d (usable=%d)", layout.rowBudget(true), layout.rowBudget(false), layout.usable)
+	}
+	if portrait := wordPageLayout("portrait", PageMargins{Top: 1080, Bottom: 1080, Left: 1080, Right: 1080}); portrait.rowBudget(true) <= layout.rowBudget(true) {
+		t.Fatalf("portrait budget %d should exceed landscape %d", portrait.rowBudget(true), layout.rowBudget(true))
+	}
+	columns := []column{{title: "年级"}, {title: "班级"}, {title: "缺课同学"}, {title: "缺课总课时"}}
+	widths := wordColumnWidths(columns, false)
+	lines := make([][]string, 18)
+	for index := range lines {
+		lines[index] = []string{"2023级", "计算机一班", "", "0"}
+	}
+	pages := paginateWordRows(lines, widths, columns, layout)
+	if len(pages) != 1 || len(pages[0].lines) != 18 {
+		t.Fatalf("18 clean rows should share one landscape page, got %d pages", len(pages))
 	}
 }
 
 func TestWordTableWritesUniformRegularRowHeights(t *testing.T) {
 	columns := []column{{title: "年级"}, {title: "备注"}}
 	lines := [][]string{{"2026级", "短"}, {"2026级", strings.Repeat("甲", 40)}, {"2026级", strings.Repeat("乙", 80)}}
-	widths := wordColumnWidths(columns)
+	widths := wordColumnWidths(columns, false)
 	expectedHeight := estimatedRowHeight(lines[2], widths)
 	var document strings.Builder
-	renderWordTablePages(&document, "测试表格", "LATE_RETURN", columns, lines, false, 15000)
+	renderWordTablePages(&document, "测试表格", "LATE_RETURN", columns, lines, false, wordLayout{width: 15000, usable: 10106})
 	want := fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="atLeast"/>`, expectedHeight)
 	if strings.Count(document.String(), want) != len(lines) {
 		t.Fatalf("regular row heights are not uniform: %s", document.String())
@@ -141,14 +227,14 @@ func TestWordTableWritesUniformRegularRowHeights(t *testing.T) {
 
 func TestChinesePageFieldsRemainDynamic(t *testing.T) {
 	document := IntroductionDocument{FooterLayout: "custom", FooterText: "第{pageChinese}页，共{totalPagesChinese}页 · 第{weekNoChinese}周"}
-	footer := wordFooterDocumentXML(document, "示例学期", 8)
+	footer := wordFooterDocumentXML(document, "示例学期", 8, 15038)
 	if !strings.Contains(footer, `w:instr="PAGE \* CHINESENUM1"`) || !strings.Contains(footer, `w:instr="NUMPAGES \* CHINESENUM1"`) || !strings.Contains(footer, "第八周") {
 		t.Fatalf("Chinese fields not rendered: %s", footer)
 	}
 	if wordPageNumberFormat(document) != `<w:pgNumType w:fmt="chineseCounting"/>` {
 		t.Fatal("section numbering format missing")
 	}
-	mixed := wordFooterDocumentXML(IntroductionDocument{FooterLayout: "custom", FooterText: "{pageChinese} / {totalPages}"}, "示例学期", 8)
+	mixed := wordFooterDocumentXML(IntroductionDocument{FooterLayout: "custom", FooterText: "{pageChinese} / {totalPages}"}, "示例学期", 8, 15038)
 	if !strings.Contains(mixed, `w:instr="NUMPAGES \* Arabic"`) || !strings.Contains(mixed, `w:instr="PAGE \* CHINESENUM1"`) {
 		t.Fatal("mixed page number formats lost")
 	}

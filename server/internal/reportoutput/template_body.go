@@ -20,7 +20,13 @@ func templateSection(orientation string, doc IntroductionDocument) string {
 	if doc.Margins != nil || doc.MarginTwips != 0 {
 		offsets = fmt.Sprintf(` w:header="%d" w:footer="%d"`, margin.Top/2, margin.Bottom/2)
 	}
-	return `<w:sectPr><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="rId3"/><w:type w:val="nextPage"/>` + size + fmt.Sprintf(`<w:pgMar w:top="%d" w:bottom="%d" w:left="%d" w:right="%d"%s/>`, margin.Top, margin.Bottom, margin.Left, margin.Right, offsets) + wordPageNumberFormat(doc) + `</w:sectPr>`
+	// The footer table is sized in twips, so portrait and landscape sections
+	// need their own copy to keep the centred cell on the page centre.
+	footer := "rId3"
+	if orientation == "landscape" {
+		footer = "rId5"
+	}
+	return `<w:sectPr><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="` + footer + `"/><w:type w:val="nextPage"/>` + size + fmt.Sprintf(`<w:pgMar w:top="%d" w:bottom="%d" w:left="%d" w:right="%d"%s/>`, margin.Top, margin.Bottom, margin.Left, margin.Right, offsets) + wordPageNumberFormat(doc) + `</w:sectPr>`
 }
 
 func renderTemplateBody(out *strings.Builder, doc IntroductionDocument, content reporting.ReportVersionContent, records []reporting.Record, types []reportType) error {
@@ -44,11 +50,12 @@ func renderTemplateBody(out *strings.Builder, doc IntroductionDocument, content 
 			if !ok {
 				return ErrInvalidSelection
 			}
-			width := doc.textWidth(orientation)
+			// The table must paginate against the section it actually lands in.
+			layout := wordPageLayout(orientation, doc.pageMargins())
 			if item.code == "DORMITORY_HYGIENE" {
-				dormitoryWordTables(out, content, records, item, teachers, width)
+				dormitoryWordTables(out, content, records, item, teachers, layout)
 			} else {
-				writeReportTable(out, content, records, item, teachers, "", width)
+				writeReportTable(out, content, records, item, teachers, "", layout)
 			}
 		case "paragraph", "imprintTable", "wordTable":
 			for i, run := range node.Content {

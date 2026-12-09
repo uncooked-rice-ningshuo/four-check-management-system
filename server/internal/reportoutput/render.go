@@ -263,11 +263,20 @@ func classRecordNames(records []reporting.Record, code string, class reporting.R
 
 func attendanceWordLines(content reporting.ReportVersionContent, records []reporting.Record, teachers map[string]string) [][]string {
 	classes := reportWordClasses(content, records, "ATTENDANCE_RATE")
+	labels := wordShortClassLabels(classes)
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "ATTENDANCE_RATE")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
 		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
-		values := []string{class.Grade, wordClassLabel(class, classes), "", classRecordNames(records, "ATTENDANCE_RATE", class), classRecordCourses(records, "ATTENDANCE_RATE", class), teachers[key], classRecordAbsenceHours(records, "ATTENDANCE_RATE", class), ""}
+		names := classRecordNames(records, "ATTENDANCE_RATE", class)
+		hours := classRecordAbsenceHours(records, "ATTENDANCE_RATE", class)
+		if names == "" && hours == "" {
+			// A class without records reads as a zero week: the absence cell is
+			// filled with 无 by the table writer, so only the hour total needs an
+			// explicit zero.
+			hours = "0"
+		}
+		values := []string{class.Grade, labels[key], "", names, classRecordCourses(records, "ATTENDANCE_RATE", class), teachers[key], hours, ""}
 		if metricsAvailable && class.AttendanceRate != nil {
 			metric := class.AttendanceRate
 			values[2] = fmt.Sprintf("%d/%d", metric.ExpectedStudentCount, metric.AttendedStudentCount)
@@ -298,8 +307,10 @@ func recordRosterPosition(record reporting.Record, order map[string]int) int {
 
 func reportWordClasses(content reporting.ReportVersionContent, records []reporting.Record, code string) []reporting.ReportClassIndicators {
 	classes := make(map[string]reporting.ReportClassIndicators)
-	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, code)
-	if metricsAvailable {
+	// The frozen roster is authoritative for the attachment: a class without
+	// confirmed records still gets a row so an empty week reads as "no
+	// violation" instead of silently dropping the class from the table.
+	if content.Indicators != nil {
 		for _, class := range content.Indicators.Classes {
 			classes[classOutputKey(class.ClassID, class.Grade, class.ClassName)] = class
 		}
@@ -337,6 +348,61 @@ func reportWordClasses(content reporting.ReportVersionContent, records []reporti
 	return result
 }
 
+// wordClassNamePattern splits 计算机科学与技术一班 into its major and its number.
+var wordClassNamePattern = regexp.MustCompile(`^(.+?)([一二三四五六七八九十]+|[0-9]+)班$`)
+
+func wordClassAbbreviation(prefix, number string, width int) string {
+	runes := []rune(prefix)
+	if len(runes) > width {
+		runes = runes[:width]
+	}
+	return string(runes) + number
+}
+
+// wordShortClassLabels abbreviates the classes of the four class-summary
+// attachments: 计算机科学与技术一班 reads 计一. A name keeps its full form when it
+// cannot be parsed, or when two classes of the same grade would still read the
+// same after widening the prefix to two characters.
+func wordShortClassLabels(classes []reporting.ReportClassIndicators) map[string]string {
+	labels := make(map[string]string, len(classes))
+	type candidate struct {
+		key, grade, prefix, number, full string
+	}
+	pending := make([]candidate, 0, len(classes))
+	for _, class := range classes {
+		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
+		full := wordClassLabel(class, classes)
+		match := wordClassNamePattern.FindStringSubmatch(class.ClassName)
+		if match == nil {
+			labels[key] = full
+			continue
+		}
+		pending = append(pending, candidate{key: key, grade: class.Grade, prefix: match[1], number: match[2], full: full})
+	}
+	for width := 1; width <= 2 && len(pending) > 0; width++ {
+		short := make(map[string]string, len(pending))
+		counts := make(map[string]int, len(pending))
+		for _, item := range pending {
+			value := wordClassAbbreviation(item.prefix, item.number, width)
+			short[item.key] = value
+			counts[item.grade+"\x00"+value]++
+		}
+		remaining := pending[:0]
+		for _, item := range pending {
+			if counts[item.grade+"\x00"+short[item.key]] == 1 {
+				labels[item.key] = short[item.key]
+				continue
+			}
+			remaining = append(remaining, item)
+		}
+		pending = remaining
+	}
+	for _, item := range pending {
+		labels[item.key] = item.full
+	}
+	return labels
+}
+
 func wordClassLabel(class reporting.ReportClassIndicators, classes []reporting.ReportClassIndicators) string {
 	for _, other := range classes {
 		if other.ClassID != class.ClassID && other.Grade == class.Grade && other.ClassName == class.ClassName {
@@ -367,10 +433,16 @@ func classRecordCount(records []reporting.Record, code string, class reporting.R
 
 func morningWordLines(content reporting.ReportVersionContent, records []reporting.Record, teachers map[string]string) [][]string {
 	classes := reportWordClasses(content, records, "MORNING_ATTENDANCE")
+	labels := wordShortClassLabels(classes)
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "MORNING_ATTENDANCE")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
-		values := []string{class.Grade, wordClassLabel(class, classes), "", classRecordNames(records, "MORNING_ATTENDANCE", class), teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], "", ""}
+		names := classRecordNames(records, "MORNING_ATTENDANCE", class)
+		absence := ""
+		if names == "" {
+			absence = "0"
+		}
+		values := []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], "", names, teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], absence, ""}
 		if metricsAvailable && class.MorningAttendance != nil {
 			metric := class.MorningAttendance
 			values[2] = fmt.Sprintf("%d/%d", metric.ExpectedPersonTimes, metric.AttendedPersonTimes)
@@ -388,6 +460,7 @@ func morningWordLines(content reporting.ReportVersionContent, records []reportin
 
 func unattendedWordLines(content reporting.ReportVersionContent, records []reporting.Record, teachers map[string]string) [][]string {
 	classes := reportWordClasses(content, records, "UNATTENDED_CLASSROOM")
+	labels := wordShortClassLabels(classes)
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "UNATTENDED_CLASSROOM")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
@@ -395,13 +468,15 @@ func unattendedWordLines(content reporting.ReportVersionContent, records []repor
 		if metricsAvailable && class.UnattendedClassroom != nil {
 			count = class.UnattendedClassroom.RawRecordCount
 		}
-		lines = append(lines, []string{class.Grade, wordClassLabel(class, classes), classRecordNames(records, "UNATTENDED_CLASSROOM", class), classRecordCourses(records, "UNATTENDED_CLASSROOM", class), teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], fmt.Sprint(count)})
+		names, countText := classRecordNames(records, "UNATTENDED_CLASSROOM", class), fmt.Sprint(count)
+		lines = append(lines, []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], names, classRecordCourses(records, "UNATTENDED_CLASSROOM", class), teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], countText})
 	}
 	return lines
 }
 
 func eveningWordLines(content reporting.ReportVersionContent, records []reporting.Record, teachers map[string]string) [][]string {
 	classes := reportWordClasses(content, records, "EVENING_SELF_STUDY")
+	labels := wordShortClassLabels(classes)
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "EVENING_SELF_STUDY")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
@@ -409,7 +484,8 @@ func eveningWordLines(content reporting.ReportVersionContent, records []reportin
 		if metricsAvailable && class.EveningSelfStudy != nil {
 			count = class.EveningSelfStudy.RawRecordCount
 		}
-		lines = append(lines, []string{class.Grade, wordClassLabel(class, classes), classRecordNames(records, "EVENING_SELF_STUDY", class), teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], fmt.Sprint(count)})
+		names, countText := classRecordNames(records, "EVENING_SELF_STUDY", class), fmt.Sprint(count)
+		lines = append(lines, []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], names, teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], countText})
 	}
 	return lines
 }
@@ -514,10 +590,23 @@ func excelTypeColumns(code string) []string {
 	return nil
 }
 
-// The frozen version distinguishes an unsubmitted source from a confirmed empty one.
+// The frozen version distinguishes an unsubmitted required source from a
+// confirmed empty one. Only cells the week actually required are listed in
+// IncompleteCells: a department that may enter the type but carried no
+// obligation keeps an empty cell without turning the whole attachment into
+// "source unfinished", which used to blank every class's numbers.
 func outputSourceUnsubmitted(content reporting.ReportVersionContent, code string) bool {
+	if len(content.IncompleteCells) == 0 {
+		return false
+	}
+	typeCodes := make(map[string]string, len(content.Rows))
 	for _, row := range content.Rows {
-		if row.InspectionTypeCode == code && row.DataStatus == "NO_CONFIRMED_DATA" {
+		if row.InspectionTypeID != "" && row.InspectionTypeCode != "" {
+			typeCodes[row.InspectionTypeID] = row.InspectionTypeCode
+		}
+	}
+	for _, cell := range content.IncompleteCells {
+		if typeCodes[cell.InspectionTypeID] == code {
 			return true
 		}
 	}
@@ -526,7 +615,8 @@ func outputSourceUnsubmitted(content reporting.ReportVersionContent, code string
 
 func emptyOutputText(content reporting.ReportVersionContent, code string) string {
 	if outputSourceUnsubmitted(content, code) {
-		return "来源未完成，暂无已确认数据"
+		// No data at all: say so plainly instead of naming an internal state.
+		return "暂无已确认数据"
 	}
 	return "本周无已确认违纪记录"
 }
@@ -754,8 +844,12 @@ func wordRecordLines(records []reporting.Record, columns []column) [][]string {
 	return lines
 }
 
-func renderWordTablePages(document *strings.Builder, title, code string, columns []column, lines [][]string, grouped bool, tableWidth int) {
-	widths := wordColumnWidths(columns)
+func renderWordTablePages(document *strings.Builder, title, code string, columns []column, lines [][]string, grouped bool, layout wordLayout) {
+	widths := wordColumnWidths(columns, grouped && wordClassCellsShort(lines, columns))
+	tableWidth := layout.width
+	if tableWidth <= 0 {
+		tableWidth = 15000
+	}
 	if tableWidth != 15000 {
 		remaining := tableWidth
 		for i, w := range widths {
@@ -764,7 +858,7 @@ func renderWordTablePages(document *strings.Builder, title, code string, columns
 		}
 		widths[len(widths)-1] += remaining
 	}
-	pages := paginateWordRows(lines, widths)
+	pages := paginateWordRows(lines, widths, columns, layout)
 	for pageIndex, page := range pages {
 		if pageIndex > 0 {
 			document.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
@@ -785,7 +879,7 @@ func renderWordTablePages(document *strings.Builder, title, code string, columns
 		document.WriteString(row(headings, widths, "", true, hygiene, 600))
 		for index, line := range page.lines {
 			values := append([]string(nil), line...)
-			if len(values) > 0 && !strings.HasPrefix(values[0], "本周无") && !strings.HasPrefix(values[0], "来源未完成") {
+			if len(values) > 0 && !strings.HasPrefix(values[0], "本周无") && !strings.HasPrefix(values[0], "暂无已确认数据") {
 				for columnIndex, definition := range columns {
 					if values[columnIndex] == "" && (definition.title == "缺课同学" || definition.title == "课程" || definition.title == "缺到人员" || definition.title == "违纪学生" || definition.title == "缺勤学生") {
 						values[columnIndex] = "无"
@@ -805,10 +899,9 @@ func renderWordTablePages(document *strings.Builder, title, code string, columns
 	}
 }
 
-func dormitoryWordTables(document *strings.Builder, content reporting.ReportVersionContent, records []reporting.Record, item reportType, teachers map[string]string, templateWidth int) {
-	width := templateWidth
-	if width == 0 {
-		width = 15000
+func dormitoryWordTables(document *strings.Builder, content reporting.ReportVersionContent, records []reporting.Record, item reportType, teachers map[string]string, layout wordLayout) {
+	if layout.width <= 0 {
+		layout.width = 15000
 	}
 	field := func(title string, value func(reporting.Record) string) column { return column{title, value} }
 	excellentColumns := []column{
@@ -838,7 +931,7 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 			continue
 		}
 		title := group.title
-		if templateWidth == 0 {
+		if layout.titled {
 			document.WriteString(attachmentTitle(title, item.code))
 		} else {
 			title = ""
@@ -856,7 +949,7 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 				lines = append(lines, line)
 			}
 		}
-		renderWordTablePages(document, title, item.code, group.columns, lines, false, width)
+		renderWordTablePages(document, title, item.code, group.columns, lines, false, layout)
 		written = true
 	}
 	var other []reporting.Record
@@ -868,23 +961,23 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 	if len(other) > 0 {
 		columns := wordRecordColumns(item, teachers)
 		title := "其他宿舍检查记录"
-		if templateWidth == 0 {
+		if layout.titled {
 			document.WriteString(attachmentTitle(title, item.code))
 		} else {
 			title = ""
 		}
-		renderWordTablePages(document, title, item.code, columns, wordRecordLines(other, columns), false, width)
+		renderWordTablePages(document, title, item.code, columns, wordRecordLines(other, columns), false, layout)
 		written = true
 	}
 	if !written {
 		columns := wordRecordColumns(item, teachers)
 		empty := make([]string, len(columns))
 		empty[0] = emptyWordOutputText(content, item.code)
-		renderWordTablePages(document, item.title, item.code, columns, [][]string{empty}, false, width)
+		renderWordTablePages(document, item.title, item.code, columns, [][]string{empty}, false, layout)
 	}
 }
 
-func writeReportTable(document *strings.Builder, content reporting.ReportVersionContent, records []reporting.Record, item reportType, teachers map[string]string, wordTitle string, width int) {
+func writeReportTable(document *strings.Builder, content reporting.ReportVersionContent, records []reporting.Record, item reportType, teachers map[string]string, wordTitle string, layout wordLayout) {
 	columns := wordRecordColumns(item, teachers)
 	var lines [][]string
 	grouped := false
@@ -912,7 +1005,7 @@ func writeReportTable(document *strings.Builder, content reporting.ReportVersion
 		empty[0] = emptyWordOutputText(content, item.code)
 		lines = append(lines, empty)
 	}
-	renderWordTablePages(document, wordTitle, item.code, columns, lines, grouped, width)
+	renderWordTablePages(document, wordTitle, item.code, columns, lines, grouped, layout)
 }
 
 // RenderWord builds a standard DOCX with a portrait introduction and landscape inspection pages.
@@ -975,6 +1068,9 @@ func RenderWordDocument(content reporting.ReportVersionContent, records []report
 			document.WriteString(`<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="rId3"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1080" w:right="1080"/>` + wordPageNumberFormat(cover) + `</w:sectPr></w:pPr></w:p>`)
 		}
 		teachers := headTeacherNames(content)
+		// The attachments live in the landscape section declared below.
+		layout := wordPageLayout("landscape", PageMargins{Top: 900, Bottom: 900, Left: 900, Right: 900})
+		layout.width, layout.titled = 15000, true
 		for typeIndex, item := range types {
 			if typeIndex > 0 {
 				document.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
@@ -982,12 +1078,12 @@ func RenderWordDocument(content reporting.ReportVersionContent, records []report
 			wordTitle := wordAttachmentTitle(item.code, content.Period.WeekNo)
 			document.WriteString(attachmentTitle(wordTitle, item.code))
 			if item.code == "DORMITORY_HYGIENE" {
-				dormitoryWordTables(&document, content, records, item, teachers, 0)
+				dormitoryWordTables(&document, content, records, item, teachers, layout)
 				continue
 			}
-			writeReportTable(&document, content, records, item, teachers, wordTitle, 15000)
+			writeReportTable(&document, content, records, item, teachers, wordTitle, layout)
 		}
-		document.WriteString(`<w:sectPr><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="rId3"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="900" w:bottom="900" w:left="900" w:right="900"/>` + wordPageNumberFormat(cover) + `</w:sectPr>`)
+		document.WriteString(`<w:sectPr><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="900" w:bottom="900" w:left="900" w:right="900"/>` + wordPageNumberFormat(cover) + `</w:sectPr>`)
 	}
 	document.WriteString(`</w:body></w:document>`)
 	return packageWordDocument(document.String(), cover, content.Period.SemesterName, content.Period.WeekNo)
@@ -999,13 +1095,14 @@ func packageWordDocument(xml string, cover IntroductionDocument, semester string
 	var buffer bytes.Buffer
 	archive := zip.NewWriter(&buffer)
 	files := []struct{ name, value string }{
-		{"[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>`},
+		{"[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>`},
 		{"_rels/.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
-		{"word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>`},
+		{"word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/></Relationships>`},
 		{"word/styles.xml", wordStylesXML},
 		{"word/settings.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`},
 		{"word/header1.xml", wordHeaderXML(cover.HeaderText)},
-		{"word/footer1.xml", wordFooterDocumentXML(cover, semester, week)},
+		{"word/footer1.xml", wordFooterDocumentXML(cover, semester, week, cover.textWidth("portrait"))},
+		{"word/footer2.xml", wordFooterDocumentXML(cover, semester, week, cover.textWidth("landscape"))},
 		{"word/document.xml", xml},
 	}
 	for _, file := range files {

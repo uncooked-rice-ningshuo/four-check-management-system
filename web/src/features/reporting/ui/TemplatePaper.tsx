@@ -11,6 +11,7 @@ import type { Editor } from '@tiptap/core'
 import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { WordTemplateDocument } from '../../../shared/api/reportOutputApi'
 import { ReportFooterEditor } from './ReportFooterEditor'
+import { FooterLines } from './FooterLines'
 import { chineseReportNumber } from '../model/reportNumber'
 import { footerAlignment, footerTemplate } from '../model/reportFooter'
 
@@ -182,8 +183,8 @@ export function TemplatePaper({editor,value,onChange,zoom,discipline,readOnly=fa
         </>:<>
           <div className="report-intro-page-header">{value.headerText}</div>
           <div className="report-intro-page-footer" aria-label="页尾与页码" style={{whiteSpace:'pre-wrap',textAlign:footerAlignment(value)}}>
-            {footerTemplate(value).replaceAll('{page}',String(i+1)).replaceAll('{totalPages}',String(sheets.length))
-              .replaceAll('{pageChinese}',chineseReportNumber(i+1)).replaceAll('{totalPagesChinese}',chineseReportNumber(sheets.length))}
+            <FooterLines text={footerTemplate(value).replaceAll('{page}',String(i+1)).replaceAll('{totalPages}',String(sheets.length))
+              .replaceAll('{pageChinese}',chineseReportNumber(i+1)).replaceAll('{totalPagesChinese}',chineseReportNumber(sheets.length))}/>
           </div>
         </>}
       </div>)}

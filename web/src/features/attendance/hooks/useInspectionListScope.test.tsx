@@ -52,3 +52,29 @@ it('uses a representable operation default once and honors clearing it', () => {
   act(() => result.current.update({ semesterId: 'semester-current', weekId: 'week-current' }))
   expect(result.current.resolve(weeks, { grade: '2026' }).filters.grade).toBeUndefined()
 })
+
+it('falls back to the latest available week without flagging invalidSelection when the implicit current week is absent', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter>{children}</MemoryRouter>
+  const { result } = renderHook(() => useInspectionListScope(semesters), { wrapper })
+  const availableWeeks = [
+    { id: 'week-2', label: '第2周（2026-09-14—2026-09-20）' },
+    { id: 'week-13', label: '第13周（2026-11-30—2026-12-06）' },
+    { id: 'week-9', label: '第9周（2026-11-02—2026-11-08）' },
+  ]
+  const resolved = result.current.resolve(availableWeeks)
+  expect(resolved.invalidSelection).toBe(false)
+  expect(resolved.ready).toBe(true)
+  expect(resolved.weekId).toBe('week-13')
+})
+
+it('does not raise invalidSelection when implicit current week has no available options, and reset clears stale URL errors', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter initialEntries={['/?semesterId=semester-current&weekId=missing-week']}>{children}</MemoryRouter>
+  const { result } = renderHook(() => useInspectionListScope(semesters), { wrapper })
+  const availableWeeks = [{ id: 'week-13', label: '第13周（2026-11-30—2026-12-06）' }]
+  expect(result.current.resolve(availableWeeks).invalidSelection).toBe(true)
+  act(() => result.current.update({ page: 1, pageSize: 20 }))
+  expect(result.current.resolve(availableWeeks).invalidSelection).toBe(false)
+  expect(result.current.resolve(availableWeeks).weekId).toBe('week-13')
+  expect(result.current.resolve([]).invalidSelection).toBe(false)
+  expect(result.current.resolve([]).weekId).toBeUndefined()
+})

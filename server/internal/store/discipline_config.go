@@ -142,7 +142,7 @@ func (p *Postgres) readDisciplineGroups(ctx context.Context, versionID string) (
 		return nil, err
 	}
 	for i, id := range ids {
-		tr, err := p.Pool.Query(ctx, `SELECT inspection_type_id::text,inspection_type_name,source_unit,operator,conversion_factor FROM discipline_rule_group_terms WHERE group_id=$1 ORDER BY sort_order,id`, id)
+		tr, err := p.Pool.Query(ctx, `SELECT t.inspection_type_id::text,COALESCE(NULLIF(it.name,''),t.inspection_type_name),t.source_unit,t.operator,t.conversion_factor FROM discipline_rule_group_terms t LEFT JOIN inspection_types it ON it.id=t.inspection_type_id WHERE t.group_id=$1 ORDER BY t.sort_order,t.id`, id)
 		if err != nil {
 			return nil, err
 		}

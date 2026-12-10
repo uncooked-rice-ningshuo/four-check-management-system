@@ -56,31 +56,31 @@ describe('超级管理员页面', () => {
   })
 
   it('在日常检查路由中仍使用同一侧边栏展示超级管理员的全部可用入口', () => {
-    render(<MemoryRouter initialEntries={['/inspections/attendance']}><Routes><Route path="/inspections" element={<AppLayout />}><Route path="attendance" element={<div>到课率内容</div>} /></Route></Routes></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/inspections/attendance']}><Routes><Route path="/inspections" element={<AppLayout />}><Route path="attendance" element={<div>旷课内容</div>} /></Route></Routes></MemoryRouter>)
 
     expect(screen.getByRole('link', { name: '工作台' })).toBeInTheDocument()
     fireEvent.click(screen.getByText('基础功能'))
     fireEvent.click(screen.getByText('系统配置'))
     expect(screen.getByText('注册申请')).toBeInTheDocument()
     expect(screen.getByText('基础数据')).toBeInTheDocument()
-    expect(screen.getByText('到课率检查')).toBeInTheDocument()
+    expect(screen.getByText('旷课检查')).toBeInTheDocument()
     expect(screen.queryByText('超级管理员工作台')).not.toBeInTheDocument()
   })
 
-  it('不向缺少检查查看权限的系统管理员展示到课率入口', () => {
+  it('不向缺少检查查看权限的系统管理员展示旷课入口', () => {
     currentUser = { ...currentUser, systemRole: 'ADMIN', isSuperAdmin: false }
     render(<MemoryRouter initialEntries={['/admin']}><Routes><Route path="/admin" element={<AppLayout />}><Route index element={<div>概览内容</div>} /></Route></Routes></MemoryRouter>)
 
-    expect(screen.queryByText('到课率检查')).not.toBeInTheDocument()
+    expect(screen.queryByText('旷课检查')).not.toBeInTheDocument()
   })
 
-  it('向拥有检查查看权限的系统管理员展示到课率入口', () => {
+  it('向拥有检查查看权限的系统管理员展示旷课入口', () => {
     currentUser = { ...currentUser, systemRole: 'ADMIN', isSuperAdmin: false }
     permissionsQuery.mockReturnValue({ data: { permissions: [{ action: 'INSPECTION_VIEW', effect: 'ALLOW', scope: { departmentId: 'department-study' }, sources: [] }] }, isLoading: false })
     render(<MemoryRouter initialEntries={['/admin']}><Routes><Route path="/admin" element={<AppLayout />}><Route index element={<div>概览内容</div>} /></Route></Routes></MemoryRouter>)
 
     fireEvent.click(screen.getByText('日常检查'))
-    expect(screen.getByText('到课率检查')).toBeInTheDocument()
+    expect(screen.getByText('旷课检查')).toBeInTheDocument()
   })
 
   it('可以收起和展开侧边菜单栏', () => {

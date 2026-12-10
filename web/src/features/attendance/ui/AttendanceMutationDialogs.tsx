@@ -25,8 +25,8 @@ export function AttendanceMutationDialogs({ editId, deleting, memberDepartmentId
     } finally { busy.current = false }
   }
   return <>
-    {editId && <CourseRecordPanel id={editId} mode="edit" typeCode="ATTENDANCE_RATE" title="到课率" memberDepartmentId={memberDepartmentId} isSuperAdmin={isSuperAdmin} onClose={onClose} />}
-    {deleting.length > 0 && <Modal open title={`确认删除 ${deleting.length} 条到课率草稿？`} okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }} confirmLoading={remove.isPending} closable={!remove.isPending} maskClosable={!remove.isPending} cancelButtonProps={{ disabled: remove.isPending }} onCancel={() => { if (!busy.current) onClose() }} onOk={() => void confirm()}>
+    {editId && <CourseRecordPanel id={editId} mode="edit" typeCode="ATTENDANCE_RATE" title="旷课" memberDepartmentId={memberDepartmentId} isSuperAdmin={isSuperAdmin} onClose={onClose} />}
+    {deleting.length > 0 && <Modal open title={`确认删除 ${deleting.length} 条旷课草稿？`} okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }} confirmLoading={remove.isPending} closable={!remove.isPending} maskClosable={!remove.isPending} cancelButtonProps={{ disabled: remove.isPending }} onCancel={() => { if (!busy.current) onClose() }} onOk={() => void confirm()}>
       <p>将软删除所选草稿并保留审计记录。任一记录已提交、锁定、越权或版本变化时，整批不会删除。</p>
       {error && <Alert type="error" showIcon title={error} />}
       <Form form={form} layout="vertical" disabled={remove.isPending}><Form.Item name="reason" label="删除原因" rules={[{ required: true, whitespace: true, message: '请填写删除原因' }]}><Input.TextArea maxLength={255} rows={3} /></Form.Item></Form>

@@ -24,7 +24,7 @@ async (page) => {
   }
   const inspectVersionSnapshot = async (drawer, versionNo, studentName, expectedDate) => {
     const versionSnapshot = drawer.getByRole('region', { name: `V${versionNo} 数据明细`, exact: true })
-    const category = versionSnapshot.getByRole('tab', { name: /到课率/ })
+    const category = versionSnapshot.getByRole('tab', { name: /旷课/ })
     await category.click()
     await versionSnapshot.getByRole('row').filter({ hasText: studentName })
       .filter({ hasText: `${expectedDate} 08:00` }).waitFor()
@@ -60,7 +60,7 @@ async (page) => {
     const summary = await recordRow.innerText()
     check(await versionSnapshot.getByRole('columnheader', { name: '基本信息', exact: true }).count() === 1 &&
       await versionSnapshot.getByRole('columnheader', { name: '课程与地点', exact: true }).count() === 1 &&
-      await versionSnapshot.getByRole('columnheader', { name: '到课情况', exact: true }).count() === 1,
+      await versionSnapshot.getByRole('columnheader', { name: '旷课情况', exact: true }).count() === 1,
     `V${versionNo} snapshot table should use attendance-specific headings`)
     for (const value of [studentName, '000001', 'E2E class', '2026级', `${expectedDate} 08:00`,
       '课程', 'E2E course', '教室', 'E2E building 101', '发生节次', '1', '缺课节次数', '1 节次', '违纪计入次数', '1 次']) {

@@ -18,8 +18,10 @@ var attendanceFields = attendanceImportFields
 
 func attendanceParser(limits XLSXLimits) *XLSXParser {
 	return NewXLSXParser(ParserConfig{
-		ExpectedTemplateCode: "ATTENDANCE_IMPORT", ExpectedTemplateVersion: CurrentTemplateVersion,
-		ExpectedSheetName: "到课率导入", Fields: attendanceFields, DataStartRow: 5, Limits: limits,
+		ExpectedTemplateCode: "ATTENDANCE_IMPORT", ExpectedTemplateVersion: AttendanceTemplateVersion,
+		LegacyTemplateVersions: []int{CurrentTemplateVersion},
+		ExpectedSheetName:      "旷课导入", LegacySheetNames: []string{"到课率导入"},
+		Fields: attendanceFields, DataStartRow: 5, Limits: limits,
 	})
 }
 
@@ -45,7 +47,7 @@ func attendanceRows(dataRows ...[]string) [][]string {
 		headers[index] = field.Header
 	}
 	rows := [][]string{
-		{"template_code", "ATTENDANCE_IMPORT", "template_version", "2"},
+		{"template_code", "ATTENDANCE_IMPORT", "template_version", "3"},
 		codes,
 		headers,
 		{"请勿修改第1-4行；旷课日期格式为 YYYY-MM-DD"},
@@ -58,12 +60,12 @@ func validDataRow() []string {
 }
 
 func TestXLSXParserParsesValidTemplateAndNormalizesBlankRows(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow(), []string{"", "  "})}}, nil)
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow(), []string{"", "  "})}}, nil)
 	workbook, err := attendanceParser(defaultTestLimits()).Parse("attendance.xlsx", content)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if workbook.TemplateCode != "ATTENDANCE_IMPORT" || workbook.TemplateVersion != CurrentTemplateVersion || workbook.SheetName != "到课率导入" {
+	if workbook.TemplateCode != "ATTENDANCE_IMPORT" || workbook.TemplateVersion != AttendanceTemplateVersion || workbook.SheetName != "旷课导入" {
 		t.Fatalf("metadata = %+v", workbook)
 	}
 	if len(workbook.Fields) != len(attendanceFields) || workbook.Fields[0] != attendanceFields[0] {
@@ -78,7 +80,7 @@ func TestXLSXParserParsesValidTemplateAndNormalizesBlankRows(t *testing.T) {
 }
 
 func TestXLSXParserRejectsWrongExtension(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, nil)
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, nil)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsm", content, ErrorInvalidFileType)
 }
 
@@ -98,27 +100,27 @@ func TestXLSXParserRejectsNonZIPAndEncryptedOfficeContainers(t *testing.T) {
 }
 
 func TestXLSXParserRejectsMacroParts(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
 		"xl/vbaProject.bin": "macro payload",
 	})
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorInvalidFileType)
 }
 
 func TestXLSXParserRejectsUnsafeArchivePaths(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
 		"../outside.xml": "unsafe",
 	})
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorXLSXArchiveLimitExceeded)
 }
 
 func TestXLSXParserRejectsSymbolicLinkArchiveEntries(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, nil)
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, nil)
 	content = addSymlinkEntry(t, content)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorXLSXArchiveLimitExceeded)
 }
 
 func TestXLSXParserEnforcesArchiveLimitsBeforeWorkbookParsing(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
 		"customXml/large.xml": strings.Repeat("a", 2048),
 	})
 	limits := defaultTestLimits()
@@ -135,7 +137,7 @@ func TestXLSXParserEnforcesArchiveLimitsBeforeWorkbookParsing(t *testing.T) {
 }
 
 func TestXLSXParserRejectsArchiveWhoseCombinedUncompressedSizeExceedsLimit(t *testing.T) {
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
 		"customXml/part1.xml": strings.Repeat("a", 800),
 		"customXml/part2.xml": strings.Repeat("b", 800),
 	})
@@ -147,7 +149,7 @@ func TestXLSXParserRejectsArchiveWhoseCombinedUncompressedSizeExceedsLimit(t *te
 
 func TestXLSXParserRejectsMultipleWorksheets(t *testing.T) {
 	content := makeXLSX(t, []workbookSheet{
-		{Name: "到课率导入", Rows: attendanceRows(validDataRow())},
+		{Name: "旷课导入", Rows: attendanceRows(validDataRow())},
 		{Name: "隐藏数据", Rows: [][]string{{"unexpected"}}},
 	}, nil)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorInvalidWorkbook)
@@ -156,12 +158,12 @@ func TestXLSXParserRejectsMultipleWorksheets(t *testing.T) {
 func TestXLSXParserRejectsTemplateVersionAndHeaderMismatch(t *testing.T) {
 	wrongVersion := attendanceRows(validDataRow())
 	wrongVersion[0][3] = "1"
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: wrongVersion}}, nil)
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: wrongVersion}}, nil)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorTemplateVersionMismatch)
 
 	wrongHeader := attendanceRows(validDataRow())
 	wrongHeader[2][0] = "学生编号"
-	content = makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: wrongHeader}}, nil)
+	content = makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: wrongHeader}}, nil)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorInvalidHeader)
 }
 
@@ -172,12 +174,12 @@ func TestXLSXParserAllows1000RowsAndRejects1001Rows(t *testing.T) {
 		row[0] = fmt.Sprintf("S%08d", index+1)
 		dataRows[index] = row
 	}
-	content := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(dataRows[:1000]...)}}, nil)
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(dataRows[:1000]...)}}, nil)
 	workbook, err := attendanceParser(defaultTestLimits()).Parse("attendance.xlsx", content)
 	if err != nil || len(workbook.Rows) != 1000 {
 		t.Fatalf("1000 rows result = %d, error = %v", len(workbook.Rows), err)
 	}
-	content = makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(dataRows...)}}, nil)
+	content = makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(dataRows...)}}, nil)
 	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", content, ErrorRowLimitExceeded)
 }
 
@@ -351,7 +353,7 @@ func columnName(column int) string {
 }
 
 func TestXLSXParserRejectsFormulasHiddenSheetsAndExtraData(t *testing.T) {
-	base := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, nil)
+	base := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, nil)
 	for _, test := range []struct{ name, entry, old, replacement string }{
 		{"cached formula", "xl/worksheets/sheet1.xml", `<row r="5">`, `<row r="5"><c r="K5"><f>1+1</f><v>2</v></c>`},
 		{"shared formula", "xl/worksheets/sheet1.xml", `<row r="5">`, `<row r="5"><c r="K5"><f t="shared" si="0"/><v>2</v></c>`},
@@ -362,12 +364,12 @@ func TestXLSXParserRejectsFormulasHiddenSheetsAndExtraData(t *testing.T) {
 			requireParserCode(t, NewAttendanceXLSXParser(16<<20), "unsafe.xlsx", changed, ErrorInvalidWorkbook)
 		})
 	}
-	extra := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(append(validDataRow(), "unexpected"))}}, nil)
+	extra := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(append(validDataRow(), "unexpected"))}}, nil)
 	requireParserCode(t, NewAttendanceXLSXParser(16<<20), "extra.xlsx", extra, ErrorInvalidWorkbook)
 }
 
 func TestXLSXParserRejectsHiddenBusinessRowsAndColumns(t *testing.T) {
-	base := makeXLSX(t, []workbookSheet{{Name: "到课率导入", Rows: attendanceRows(validDataRow())}}, nil)
+	base := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, nil)
 	hiddenRow := rewriteWorkbookPart(t, base, "xl/worksheets/sheet1.xml", func(text string) string {
 		return strings.Replace(text, `<row r="5">`, `<row r="5" hidden="1">`, 1)
 	})

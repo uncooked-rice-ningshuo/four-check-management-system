@@ -4,6 +4,7 @@ import { Alert, Button, Modal, Radio, Select, Space, Typography, message } from 
 import { FileExcelOutlined, FileWordOutlined } from '@ant-design/icons'
 import type { ReportVersion } from '../../../entities/reporting/model/reporting'
 import { reportOutputApi, type ReportOutputSelection } from '../../../shared/api/reportOutputApi'
+import { displayReportInspectionTypeName } from './ReportRecordTable'
 
 const supported = new Set(['ATTENDANCE_RATE', 'UNATTENDED_CLASSROOM', 'MORNING_ATTENDANCE', 'EVENING_SELF_STUDY', 'DORMITORY_HYGIENE', 'PUBLIC_DORMITORY_HYGIENE', 'LATE_RETURN', 'CLASSROOM_HYGIENE'])
 
@@ -14,7 +15,7 @@ export function ReportOutputPanel({ version, semesterId, weekId, canOutput = fal
   const mayGenerate = canOutput && !version.content.scopeLimited
   const settings = useQuery({ queryKey: ['report-output-settings'], queryFn: reportOutputApi.settings, enabled: activeFormat !== null && mayGenerate })
   const options = [...new Map<string, { value: string; label: string }>(version.content.rows.flatMap(row => row.inspectionTypeCode && supported.has(row.inspectionTypeCode)
-    ? [[row.inspectionTypeCode, { value: row.inspectionTypeCode, label: row.inspectionType }] as const]
+    ? [[row.inspectionTypeCode, { value: row.inspectionTypeCode, label: displayReportInspectionTypeName(row.inspectionType, row.inspectionTypeCode) }] as const]
     : [])).values()]
   const availableCodes = new Set(options.map(option => option.value))
   const configuredCodes = ((activeFormat === 'WORD' ? settings.data?.wordTypeCodes : settings.data?.excelTypeCodes) ?? []).filter(code => availableCodes.has(code))

@@ -199,7 +199,7 @@ func TestAttendanceAdapterDetectsBatchAndExistingDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Rows[0].Errors[0].Message != "第 5 行与系统中已有到课率记录重复" {
+	if result.Rows[0].Errors[0].Message != "第 5 行与系统中已有旷课记录重复" {
 		t.Fatalf("existing row feedback=%s", result.Rows[0].Errors[0].Message)
 	}
 	if !hasValidationCode(result.Rows[0].Errors, ErrorRecordAlreadyExists) {

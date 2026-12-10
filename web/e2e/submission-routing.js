@@ -91,7 +91,7 @@ async (page) => {
   check(result.status() === 201, 'administrator UI submission failed')
   const batch = await result.json()
   await page.getByRole('button',{name:'检查提交批次'}).click()
-  const batches = page.getByRole('dialog',{name:'到课率提交批次'})
+  const batches = page.getByRole('dialog',{name:'旷课提交批次'})
   await batches.getByRole('button',{name:'查看明细'}).first().click()
   await batches.getByText('E2E student B',{exact:true}).waitFor()
   await batches.getByText('E2E course',{exact:true}).waitFor()

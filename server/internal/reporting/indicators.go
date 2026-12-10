@@ -455,6 +455,7 @@ func reportClassIdentity(classID, grade, className string) string {
 
 func reportTypeCodeForName(name string) string {
 	return map[string]string{
+		"旷课":     inspection.InspectionTypeAttendance,
 		"到课率":    inspection.InspectionTypeAttendance,
 		"无机课堂":   inspection.InspectionTypeUnattended,
 		"早锻炼/早签": inspection.InspectionTypeMorning,

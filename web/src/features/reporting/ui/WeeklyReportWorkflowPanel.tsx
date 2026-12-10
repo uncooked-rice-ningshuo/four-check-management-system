@@ -8,7 +8,7 @@ import { ApiError } from '../../../shared/api/httpClient'
 import type { EffectivePermission } from '../../../entities/permission/model/permission'
 import type { ReportAdjustmentSummary, ReportCountRow, ReportReview, ReportTransitionAction, ReportVersion, ReportingPeriod, ReportingRecord, ReportingSummaryRow } from '../../../entities/reporting/model/reporting'
 import { useCorrectionPreview, useAddReportAdjustment, useAddReportCorrection, useGenerateReportDraft, useReportTransition, useReportVersionRecords, useReportWorkflow } from '../model/queries'
-import { reportRecordColumns, reportRecordTableWidth, reportRecordTypeCodeForName, reportRecordUsesPersonFilters } from './ReportRecordTable'
+import { displayReportInspectionTypeName, reportRecordColumns, reportRecordTableWidth, reportRecordTypeCodeForName, reportRecordUsesPersonFilters } from './ReportRecordTable'
 import { ReportRecordSnapshotCard } from './ReportRecordSnapshotCard'
 import { ReportVersionRecordFilters, type ReportVersionRecordFiltersValue } from './ReportVersionRecordFilters'
 import { ReportVersionIndicators } from './ReportVersionIndicators'
@@ -304,7 +304,7 @@ export function WeeklyReportWorkflowPanel({
   }
 
   const reportRowColumns: ColumnsType<ReportCountRow> = [
-    { title: '检查类型', dataIndex: 'inspectionType', width: 115 },
+    { title: '检查类型', dataIndex: 'inspectionType', width: 115, render: (_value, row) => displayReportInspectionTypeName(row.inspectionType, row.inspectionTypeCode) },
     { title: '本版记录数', dataIndex: 'recordCount', align: 'right' },
     { title: '已确认零记录回执', dataIndex: 'confirmedZeroReceiptCount', align: 'right' },
     { title: '记录', key: 'detail', align: 'right', width: 72, fixed: 'right', render: (_value, row) =>
@@ -414,7 +414,7 @@ export function WeeklyReportWorkflowPanel({
       </section>}
     </Space>}
     <ExpandableDrawer rootClassName="weekly-report-record-drawer" classNames={{ wrapper: 'weekly-report-record-drawer-wrapper' }}
-      title={selectedReportCell ? `${selectedReportCell.inspectionType} · V${currentVersion?.versionNo ?? ''}` : '本版记录明细'} open={Boolean(selectedReportCell)}
+      title={selectedReportCell ? `${displayReportInspectionTypeName(selectedReportCell.inspectionType, selectedReportCell.inspectionTypeCode)} · V${currentVersion?.versionNo ?? ''}` : '本版记录明细'} open={Boolean(selectedReportCell)}
       size={workflowDrawerWidth} onClose={() => { setSelectedReportCell(null); setRecordPreview(null) }} destroyOnHidden>
       {selectedReportCell && <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
         {versionRecordsQuery.isError && <Alert type="error" showIcon title="记录明细加载失败" action={<Button onClick={() => void versionRecordsQuery.refetch()}>重试</Button>} />}

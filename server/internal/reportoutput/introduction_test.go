@@ -247,7 +247,7 @@ func TestWordAcceptsChineseWeekAndPageVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	if !strings.Contains(document, "第八周日常管理检查通报") || !strings.Contains(document, "第八周到课率检查通报") {
+	if !strings.Contains(document, "第八周日常管理检查通报") || !strings.Contains(document, "第八周旷课检查通报") {
 		t.Fatal("Chinese week missing from cover or attachment title")
 	}
 	if path := os.Getenv("REPORT_OUTPUT_CHINESE_SAMPLE_PATH"); path != "" {

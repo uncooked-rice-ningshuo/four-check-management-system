@@ -83,7 +83,7 @@ export function AppLayout() {
     ...adminItems.filter(item => !['/admin/registrations', '/admin/users'].includes(item.key)),
   ]
   const visibleInspectionItems = [
-    ...(canViewType(attendanceContext.data?.inspectionTypeId) ? [{ key: '/inspections/attendance', icon: <TeamOutlined />, label: <Link to="/inspections/attendance">到课率检查</Link> }] : []),
+    ...(canViewType(attendanceContext.data?.inspectionTypeId) ? [{ key: '/inspections/attendance', icon: <TeamOutlined />, label: <Link to="/inspections/attendance">旷课检查</Link> }] : []),
     ...(canViewType(unattendedContext.data?.inspectionTypeId) ? [{ key: '/inspections/unattended-classroom', icon: <DesktopOutlined />, label: <Link to="/inspections/unattended-classroom">无机课堂检查</Link> }] : []),
     ...(canViewType(classroomHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/classroom-hygiene', icon: <BuildOutlined />, label: <Link to="/inspections/classroom-hygiene">教室卫生</Link> }] : []),
     ...(canViewType(morningContext.data?.inspectionTypeId) ? [{ key: '/inspections/morning-attendance', icon: <SunOutlined />, label: <Link to="/inspections/morning-attendance">早锻炼/早签</Link> }] : []),

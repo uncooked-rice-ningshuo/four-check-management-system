@@ -30,8 +30,8 @@ async(page)=>{
    const p=await c.newPage();p.on('pageerror',e=>browserErrors.push(e.message))
    await p.goto(base+'/inspections/attendance')
    if(scenario==='deny-current')await p.getByText('无权访问该业务',{exact:true}).waitFor()
-   else await p.getByRole('heading',{name:'到课率检查',exact:true}).waitFor().catch(()=>{throw new Error(scenario+': expected attendance page, observed '+p.url())})
-   check(await p.getByText('无法加载到课率筛选项，请稍后重试',{exact:true}).count()===0,'Valid options failed UI loading')
+   else await p.getByRole('heading',{name:'旷课检查',exact:true}).waitFor().catch(()=>{throw new Error(scenario+': expected attendance page, observed '+p.url())})
+   check(await p.getByText('无法加载旷课筛选项，请稍后重试',{exact:true}).count()===0,'Valid options failed UI loading')
    cases.push(scenario+'：真实账号学年/单独拒绝过滤、班级年级元数据与到课率页面加载')
   }
   const noAuth=await newContext();await request(noAuth,'','/inspections/attendance/filter-options','GET',undefined,401)

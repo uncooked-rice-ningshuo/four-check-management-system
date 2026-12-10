@@ -31,6 +31,9 @@ func InspectionTemplateVersion(typeCode string) (int, error) {
 	if _, err := InspectionTemplate(typeCode); err != nil {
 		return 0, err
 	}
+	if typeCode == inspection.InspectionTypeAttendance {
+		return AttendanceTemplateVersion, nil
+	}
 	if typeCode == inspection.InspectionTypeUnattended {
 		return UnattendedTemplateVersion, nil
 	}
@@ -68,6 +71,10 @@ func NewInspectionXLSXParser(typeCode string, maxBytes int64) (*XLSXParser, erro
 	}
 	config := NewAttendanceXLSXParser(maxBytes).config
 	config.ExpectedTemplateCode, config.ExpectedSheetName = definition.Code, definition.Sheet
+	if typeCode != inspection.InspectionTypeAttendance {
+		config.LegacySheetNames = nil
+		config.LegacyTemplateVersions = nil
+	}
 	config.ExpectedTemplateVersion, err = InspectionTemplateVersion(typeCode)
 	if err != nil {
 		return nil, err

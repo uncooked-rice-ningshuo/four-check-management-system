@@ -94,7 +94,7 @@ const catalog: InspectionDefinition[] = [
   },
   {
     "code": "ATTENDANCE_RATE",
-    "name": "到课率",
+    "name": "旷课",
     "extensionTable": "attendance_details",
     "granularity": "STUDENT_COURSE_EVENT",
     "templateVersion": 2,

@@ -21,7 +21,7 @@ async (page) => {
     await page.goto(base + '/')
     await refreshing
     await page.goto(base + '/inspections/attendance')
-    await page.getByRole('button', {name:'批量导入到课率',exact:true})
+    await page.getByRole('button', {name:'批量导入旷课',exact:true})
       .or(page.getByRole('textbox', {name:'账号',exact:true})).waitFor()
     const loggedOut = page.url().split('?')[0].endsWith('/login')
     page.off('response', response)

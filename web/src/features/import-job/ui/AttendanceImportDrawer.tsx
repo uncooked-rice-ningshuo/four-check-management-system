@@ -51,7 +51,7 @@ function saveTemplate(file: Blob, label: string, version: number) {
 }
 
 export function AttendanceImportDrawer({ typeCode = 'ATTENDANCE_RATE', open, context, initialImportScope, scopeOptions, departments, memberDepartmentId, isSuperAdmin = false, batchId, onBatchIdChange, onClose }: AttendanceImportDrawerProps) {
-  const label = typeCode === 'CLASSROOM_HYGIENE' ? '教室卫生' : typeCode === 'DORMITORY_HYGIENE' ? '宿舍卫生' : typeCode === 'PUBLIC_DORMITORY_HYGIENE' ? '公共宿舍卫生' : typeCode === 'LATE_RETURN' ? '晚归' : typeCode === 'MORNING_ATTENDANCE' ? '早锻炼/早签' : typeCode === 'EVENING_SELF_STUDY' ? '晚自习' : typeCode === 'UNATTENDED_CLASSROOM' ? '无机课堂' : '到课率'
+  const label = typeCode === 'CLASSROOM_HYGIENE' ? '教室卫生' : typeCode === 'DORMITORY_HYGIENE' ? '宿舍卫生' : typeCode === 'PUBLIC_DORMITORY_HYGIENE' ? '公共宿舍卫生' : typeCode === 'LATE_RETURN' ? '晚归' : typeCode === 'MORNING_ATTENDANCE' ? '早锻炼/早签' : typeCode === 'EVENING_SELF_STUDY' ? '晚自习' : typeCode === 'UNATTENDED_CLASSROOM' ? '无机课堂' : '旷课'
   const [targetDepartmentId, setTargetDepartmentId] = useState(isSuperAdmin ? '' : memberDepartmentId ?? initialImportScope?.departmentId ?? context.departmentId ?? (departments.some(item => item.id === COLLEGE_DEPARTMENT_OPTION_ID) ? COLLEGE_DEPARTMENT_OPTION_ID : ''))
   const [targetCalendar, setTargetCalendar] = useState({ semesterId: context.semesterId, weekId: context.weekId })
   const [selectedFile, setSelectedFile] = useState<File>()

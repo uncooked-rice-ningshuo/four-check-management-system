@@ -63,7 +63,7 @@ export function CourseRecordDrawer({ editing: initialEditing, inspectionTypeId, 
  const submit=async(values:Values)=>{
   if(submitting.current||failed)return
   submitting.current=true;setError('')
-  // Both course checks require a section; only 到课率 derives absence hours from it.
+  // Both course checks require a section; only 旷课 derives absence hours from it.
   const {semesterId,weekId,departmentId,reason,periodStart,periodEnd,absenceHours:submittedHours,penaltyMultiplier:_ignoredMultiplier,penaltyHours:_ignoredHours,penaltyCount:_ignoredCount,...details}=values
   void _ignoredMultiplier; void _ignoredHours; void _ignoredCount
   const attend = typeCode === 'ATTENDANCE_RATE'
@@ -92,7 +92,7 @@ export function CourseRecordDrawer({ editing: initialEditing, inspectionTypeId, 
  <Form name="course-record" form={form} layout="vertical" onFinish={submit} disabled={mutation.isPending}
  initialValues={initialValues}
  onValuesChange={(changed, values)=>{if(typeCode==='ATTENDANCE_RATE'&&('periodStart' in changed||'periodEnd' in changed))form.setFieldValue('absenceHours',coursePeriodHours(values.periodStart,values.periodEnd))}}>
- {typeCode==='ATTENDANCE_RATE' && weekId && (effectiveMultiplier ? <Typography.Text type="secondary" role="status">{typeof absenceHours==='number' && absenceHours>0 ? `实际旷课 ${absenceHours} 学时；${sameSubmittedOccurrence?'原记录':'本周'}按 ${effectiveMultiplier} 倍计入违纪，共 ${penaltyCountFormatter.format(absenceHours*effectiveMultiplier)} 次。` : `${sameSubmittedOccurrence?'原记录':'本周'}违纪计入倍数为 ${effectiveMultiplier}；选择节次后自动显示计入结果。`}</Typography.Text> : <Alert type="warning" showIcon title={legacyRuleUnknown?'该历史记录的违纪计入规则未知，不能按当前周次规则直接更正。':'该周到课率违纪计入规则尚未配置，请联系管理员。'} />)}
+ {typeCode==='ATTENDANCE_RATE' && weekId && (effectiveMultiplier ? <Typography.Text type="secondary" role="status">{typeof absenceHours==='number' && absenceHours>0 ? `实际旷课 ${absenceHours} 学时；${sameSubmittedOccurrence?'原记录':'本周'}按 ${effectiveMultiplier} 倍计入违纪，共 ${penaltyCountFormatter.format(absenceHours*effectiveMultiplier)} 次。` : `${sameSubmittedOccurrence?'原记录':'本周'}违纪计入倍数为 ${effectiveMultiplier}；选择节次后自动显示计入结果。`}</Typography.Text> : <Alert type="warning" showIcon title={legacyRuleUnknown?'该历史记录的违纪计入规则未知，不能按当前周次规则直接更正。':'该周旷课违纪计入规则尚未配置，请联系管理员。'} />)}
  {typeCode==='UNATTENDED_CLASSROOM' && weekId && (effectiveMultiplier ? <Typography.Text type="secondary" role="status">{`${sameSubmittedOccurrence?'原记录':'本周'}一条无机课堂记录按 1 次计入违纪，乘以 ${effectiveMultiplier} 倍，共 ${penaltyCountFormatter.format(effectiveMultiplier)} 次。`}</Typography.Text> : <Alert type="warning" showIcon title={legacyRuleUnknown?'该历史记录的违纪计入规则未知，不能按当前周次规则直接更正。':'该周违纪计入倍数尚未配置，请联系管理员。'} />)}
  <Divider titlePlacement="start" plain>录入范围</Divider>
  <Row gutter={16}>

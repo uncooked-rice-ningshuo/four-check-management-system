@@ -81,7 +81,7 @@ func TestLongRemarkLayoutReservesSpaceAndRepeatsHeaders(t *testing.T) {
 }
 
 func TestWordAttachmentTitleAndTableFormattingMatchReference(t *testing.T) {
-	if got := wordAttachmentTitle("ATTENDANCE_RATE", 8); got != "第八周到课率检查通报" {
+	if got := wordAttachmentTitle("ATTENDANCE_RATE", 8); got != "第八周旷课检查通报" {
 		t.Fatalf("attachment title=%q", got)
 	}
 	if got := chineseNumber(12); got != "十二" {

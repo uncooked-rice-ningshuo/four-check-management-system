@@ -11,7 +11,7 @@ it('requires a reason and sends every selected version on confirmation', async (
  const close = vi.fn()
  remove.mockResolvedValue(undefined)
  render(<AttendanceMutationDialogs deleting={[record, { ...record, id: 'r2', rowVersion: 4 }]} onClose={close} />)
- expect(screen.getByText('确认删除 2 条到课率草稿？')).toBeInTheDocument()
+ expect(screen.getByText('确认删除 2 条旷课草稿？')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
  expect(await screen.findByText('请填写删除原因')).toBeInTheDocument()
  expect(remove).not.toHaveBeenCalled()

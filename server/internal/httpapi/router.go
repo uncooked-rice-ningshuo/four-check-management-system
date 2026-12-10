@@ -1597,7 +1597,7 @@ func writeImportError(c *gin.Context, err error) {
 	case errors.Is(err, inspection.ErrAttendanceDuplicate):
 		writeError(c, http.StatusConflict, "RECORD_ALREADY_EXISTS", "已有相同检查记录，请修正文件并重新上传校验")
 	case errors.Is(err, inspection.ErrAttendancePenaltyUnconfigured):
-		writeError(c, http.StatusConflict, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周到课率违纪计入规则尚未配置，请联系管理员先完成校历配置")
+		writeError(c, http.StatusConflict, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周旷课违纪计入规则尚未配置，请联系管理员先完成校历配置")
 	case errors.Is(err, importjob.ErrPreviewStale):
 		writeError(c, http.StatusConflict, "IMPORT_PREVIEW_STALE", "基础数据或检查范围已变化，请重新上传并校验后确认")
 	case errors.Is(err, importjob.ErrBatchHasErrors):

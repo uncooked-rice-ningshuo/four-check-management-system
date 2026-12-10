@@ -112,7 +112,7 @@ async (page) => {
     recordPage.items.some(item => item.studentName === 'E2E student B'),
   `Records endpoint did not return cross-source confirmed records: ${JSON.stringify(recordPage)}`)
   await page.getByText('按单位核对状态', { exact: true }).waitFor()
-  const sourceDrawer = page.getByRole('dialog', { name: '来源明细 · 到课率' })
+  const sourceDrawer = page.getByRole('dialog', { name: '来源明细 · 旷课' })
   await sourceDrawer.getByRole('row').filter({ hasText: 'E2E student A' }).first().waitFor()
   const collegeRow = sourceDrawer.locator('tr[data-row-key="college:30000000-0000-0000-0000-000000000001"]')
   await collegeRow.waitFor()
@@ -341,7 +341,7 @@ async (page) => {
   await draftActions.getByRole('button', { name: '生成 Word' }).click()
   const wordDialog = page.getByRole('dialog', { name: 'V1 · Word 文件' })
   await wordDialog.getByRole('radio', { name: '单项文件' }).click()
-  check(await wordDialog.getByText('到课率', { exact: true }).count() > 0, 'Single output did not select the confirmed attendance type')
+  check(await wordDialog.getByText('旷课', { exact: true }).count() > 0, 'Single output did not select the confirmed attendance type')
   await wordDialog.screenshot({ path: output + '/report-output-word-dialog.png' })
   const wordResponse = page.waitForResponse(response => response.url().endsWith('/versions/1/outputs') && response.request().method() === 'POST')
   await wordDialog.getByRole('button', { name: '生成 Word' }).click()

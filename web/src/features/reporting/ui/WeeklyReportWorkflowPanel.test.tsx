@@ -74,7 +74,7 @@ function workflowWithIndicatorSnapshot(classCount = 1): ReportWorkflow {
 describe('通报记录修正', () => {
   it('草稿明细按基本信息列展示，并合并时间、课程地点和检查情况', async () => {
     const attendanceWorkflow = structuredClone(workflow)
-    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '到课率'
+    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '旷课'
     mocks.workflow.mockReturnValue({ data: attendanceWorkflow, isError: false, isPending: false })
     mocks.records.mockReturnValue({ data: { items: [{ ...record, studentNumber: '20260001', typeCode: 'ATTENDANCE_RATE', currentCourseName: '高等数学', currentClassroomName: '教学楼 101', details: { date: '2026-03-02', time: '08:00', period: '1-2', absenceHours: 2, penaltyHours: 2 } }], total: 1, filterOptions }, isError: false, isPending: false, isFetching: false })
     render(<WeeklyReportWorkflowPanel period={period} summaryRows={[summaryRow]} permissions={[]} onAccessDenied={vi.fn()} stage="draft" />)
@@ -83,7 +83,7 @@ describe('通报记录修正', () => {
     expect(detailDrawer).toBeInTheDocument()
     const detailTable = within(detailDrawer as HTMLElement)
     expect(detailTable.getByRole('columnheader', { name: '基本信息' })).toBeVisible()
-    for (const column of ['姓名', '学号', '班级', '年级', '检查时间', '课程与地点', '到课情况']) {
+    for (const column of ['姓名', '学号', '班级', '年级', '检查时间', '课程与地点', '旷课情况']) {
       expect(detailTable.getByRole('columnheader', { name: column })).toBeVisible()
     }
     const row = detailTable.getAllByRole('row').find(candidate => candidate.textContent?.includes('测试学生'))
@@ -99,7 +99,7 @@ describe('通报记录修正', () => {
 
   it('在草稿明细中按学号、姓名、班级和年级查询服务器分页快照', async () => {
     const attendanceWorkflow = structuredClone(workflow)
-    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '到课率'
+    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '旷课'
     mocks.workflow.mockReturnValue({ data: attendanceWorkflow, isError: false, isPending: false })
     mocks.records.mockReturnValue({ data: { items: [{ ...record, typeCode: 'ATTENDANCE_RATE' }], total: 1, filterOptions }, isError: false, isPending: false, isFetching: false })
     render(<WeeklyReportWorkflowPanel period={period} summaryRows={[summaryRow]} permissions={[]} onAccessDenied={vi.fn()} stage="draft" />)
@@ -123,7 +123,7 @@ describe('通报记录修正', () => {
 
   it('本版没有记录时仍使用完整名册筛选选项', async () => {
     const attendanceWorkflow = structuredClone(workflow)
-    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '到课率'
+    attendanceWorkflow.versions[0].content.rows[0].inspectionType = '旷课'
     mocks.workflow.mockReturnValue({ data: attendanceWorkflow, isError: false, isPending: false })
     mocks.records.mockReturnValue({ data: {
       items: [], total: 0, filterOptions: {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,7 +55,9 @@ type XLSXLimits struct {
 type ParserConfig struct {
 	ExpectedTemplateCode    string
 	ExpectedTemplateVersion int
+	LegacyTemplateVersions  []int
 	ExpectedSheetName       string
+	LegacySheetNames        []string
 	Fields                  []TemplateField
 	DataStartRow            int
 	Limits                  XLSXLimits
@@ -80,6 +83,7 @@ type XLSXParser struct {
 // CurrentTemplateVersion is written into every generated workbook and required on upload.
 // Bumping it invalidates older files by design; users must download the current template.
 const CurrentTemplateVersion = 2
+const AttendanceTemplateVersion = 3
 const UnattendedTemplateVersion = 3
 
 var attendanceImportFields = []TemplateField{
@@ -109,8 +113,10 @@ var unattendedImportFields = []TemplateField{
 // NewAttendanceXLSXParser returns the locked attendance template parser.
 func NewAttendanceXLSXParser(maxCompressedBytes int64) *XLSXParser {
 	return NewXLSXParser(ParserConfig{
-		ExpectedTemplateCode: "ATTENDANCE_IMPORT", ExpectedTemplateVersion: CurrentTemplateVersion,
-		ExpectedSheetName: "到课率导入", Fields: append([]TemplateField(nil), attendanceImportFields...), DataStartRow: 5,
+		ExpectedTemplateCode: "ATTENDANCE_IMPORT", ExpectedTemplateVersion: AttendanceTemplateVersion,
+		LegacyTemplateVersions: []int{CurrentTemplateVersion},
+		ExpectedSheetName:      "旷课导入", LegacySheetNames: []string{"到课率导入"},
+		Fields: append([]TemplateField(nil), attendanceImportFields...), DataStartRow: 5,
 		Limits: XLSXLimits{MaxCompressedBytes: maxCompressedBytes, MaxEntries: 512, MaxEntryUncompressedBytes: 16 << 20, MaxTotalUncompressedBytes: 64 << 20, MaxRows: 1000},
 	})
 }
@@ -120,7 +126,9 @@ func NewUnattendedXLSXParser(maxCompressedBytes int64) *XLSXParser {
 	config := NewAttendanceXLSXParser(maxCompressedBytes).config
 	config.ExpectedTemplateCode = "UNATTENDED_CLASSROOM_IMPORT"
 	config.ExpectedTemplateVersion = UnattendedTemplateVersion
+	config.LegacyTemplateVersions = nil
 	config.ExpectedSheetName = "无机课堂导入"
+	config.LegacySheetNames = nil
 	config.Fields = append([]TemplateField(nil), unattendedImportFields...)
 	return NewXLSXParser(config)
 }
@@ -157,7 +165,7 @@ func (p *XLSXParser) Parse(filename string, content []byte) (ParsedWorkbook, err
 	}
 	defer book.Close()
 	sheets := book.GetSheetList()
-	if len(sheets) != 1 || sheets[0] != p.config.ExpectedSheetName {
+	if len(sheets) != 1 || !p.matchesSheetName(sheets[0]) {
 		return ParsedWorkbook{}, parseError(ErrorInvalidWorkbook, "工作簿必须且只能包含指定业务工作表")
 	}
 	visible, err := book.GetSheetVisible(sheets[0])
@@ -211,7 +219,7 @@ func (p *XLSXParser) parseRows(sheetName string, rows [][]string) (ParsedWorkboo
 		return ParsedWorkbook{}, parseError(ErrorInvalidWorkbook, "模板编码无效")
 	}
 	version, err := strconv.Atoi(metadata[3])
-	if err != nil || version != p.config.ExpectedTemplateVersion {
+	if err != nil || !p.matchesTemplateVersion(version) {
 		return ParsedWorkbook{}, parseError(ErrorTemplateVersionMismatch, "模板版本与当前版本不一致")
 	}
 	if !p.validHeaders(rows[1], rows[2]) {
@@ -242,6 +250,14 @@ func (p *XLSXParser) parseRows(sheetName string, rows [][]string) (ParsedWorkboo
 	return result, nil
 }
 
+func (p *XLSXParser) matchesSheetName(name string) bool {
+	return name == p.config.ExpectedSheetName || slices.Contains(p.config.LegacySheetNames, name)
+}
+
+func (p *XLSXParser) matchesTemplateVersion(version int) bool {
+	return version == p.config.ExpectedTemplateVersion || slices.Contains(p.config.LegacyTemplateVersions, version)
+}
+
 func (p *XLSXParser) validHeaders(codes, headers []string) bool {
 	if hasExtraValues(codes, len(p.config.Fields)) || hasExtraValues(headers, len(p.config.Fields)) {
 		return false
@@ -251,7 +267,9 @@ func (p *XLSXParser) validHeaders(codes, headers []string) bool {
 	for index, field := range p.config.Fields {
 		// 旷课学时 was published under the older wording 旷课节次数; accept both spellings.
 		legacyAttendanceHeader := p.config.ExpectedTemplateCode == "ATTENDANCE_IMPORT" && field.Code == "absence_hours" && normalizedHeaders[index] == "旷课节次数"
-		if normalizedCodes[index] != field.Code || (normalizedHeaders[index] != field.Header && !legacyAttendanceHeader) {
+		// 旷课违纪计入倍数 was published under the older wording 到课率违纪计入倍数; accept both spellings.
+		legacyAcademicWeekHeader := p.config.ExpectedTemplateCode == "ACADEMIC_WEEKS" && field.Code == "attendance_penalty_multiplier" && normalizedHeaders[index] == "到课率违纪计入倍数"
+		if normalizedCodes[index] != field.Code || (normalizedHeaders[index] != field.Header && !legacyAttendanceHeader && !legacyAcademicWeekHeader) {
 			return false
 		}
 	}

@@ -111,7 +111,7 @@ def write_academic_week_import_workbook(path, week_no, start_date, end_date, mul
     rows = [
         ['template_code', template_code, 'template_version', '2'],
         ['week_no', 'start_date', 'end_date', 'note', 'attendance_penalty_multiplier'],
-        ['周次', '开始日期', '结束日期', '备注', '到课率违纪计入倍数'],
+        ['周次', '开始日期', '结束日期', '备注', '旷课违纪计入倍数'],
         ['整数；必填，ASCII 十进制整数，范围 1–60；目标学期内不能重复。',
          '日期文本；必填，严格 YYYY-MM-DD；必须位于所选学期范围内。',
          '日期文本；必填，严格 YYYY-MM-DD；不得早于开始日期，且必须位于所选学期范围内。',

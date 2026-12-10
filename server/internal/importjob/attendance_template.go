@@ -12,7 +12,7 @@ import (
 // BuildAttendanceTemplate builds the empty, version-locked workbook accepted by
 // NewAttendanceXLSXParser. ZIP ordering and timestamps are fixed for stable hashes.
 func BuildAttendanceTemplate() ([]byte, error) {
-	return buildCourseTemplate("到课率导入", "ATTENDANCE_IMPORT",
+	return buildCourseTemplateVersion("旷课导入", "ATTENDANCE_IMPORT", AttendanceTemplateVersion,
 		"填写说明：请保留前四行，从第5行填写；日期YYYY-MM-DD，节次填写如“第1-2节”，学时为实际旷课节次数量，地点为教学楼名称及教室号。",
 		attendanceImportFields)
 }

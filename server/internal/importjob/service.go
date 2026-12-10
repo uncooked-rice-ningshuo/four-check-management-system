@@ -171,7 +171,7 @@ func (s *Service) ParseBatch(ctx context.Context, input ParseBatchInput) (Batch,
 	if err != nil {
 		return Batch{}, s.failParsing(ctx, batch, stableParseFailure(err), err)
 	}
-	if workbook.TemplateVersion != batch.TemplateVersion || batch.TemplateCode != "" && workbook.TemplateCode != batch.TemplateCode {
+	if !compatibleTemplateVersion(batch.TypeCode, batch.TemplateVersion, workbook.TemplateVersion) || batch.TemplateCode != "" && workbook.TemplateCode != batch.TemplateCode {
 		err = parseError(ErrorTemplateVersionMismatch, "模板版本与批次记录不一致")
 		return Batch{}, s.failParsing(ctx, batch, stableParseFailure(err), err)
 	}
@@ -332,4 +332,15 @@ func validationMatchesParsedRows(parsed []ParsedRow, validation AttendanceValida
 		delete(parsedRows, row.RowNo)
 	}
 	return len(parsedRows) == 0
+}
+
+func compatibleTemplateVersion(typeCode string, batchVersion, workbookVersion int) bool {
+	if workbookVersion == batchVersion {
+		return true
+	}
+	// Attendance v3 only renamed the worksheet from 到课率导入 to 旷课导入;
+	// keep accepting previously downloaded v2 workbooks for v3 batches.
+	return typeCode == inspection.InspectionTypeAttendance &&
+		batchVersion == AttendanceTemplateVersion &&
+		workbookVersion == CurrentTemplateVersion
 }

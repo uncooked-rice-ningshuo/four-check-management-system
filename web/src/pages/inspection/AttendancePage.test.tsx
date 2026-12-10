@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../shared/api/httpClient'
 import { AttendancePage } from './AttendancePage'
 vi.mock('../../features/department-submission/ui/DepartmentSubmissionActions', () => ({ DepartmentSubmissionActions: () => null }))
-vi.mock('../../features/course-inspection/ui/CourseCreatePanel', () => ({ CourseCreatePanel: () => <div role="dialog" aria-label="新增到课率记录"><input role="combobox" aria-label="目标部门" /></div> }))
+vi.mock('../../features/course-inspection/ui/CourseCreatePanel', () => ({ CourseCreatePanel: () => <div role="dialog" aria-label="新增旷课记录"><input role="combobox" aria-label="目标部门" /></div> }))
 
 const recordsQuery = vi.fn()
 const permissionsQuery = vi.fn()
@@ -35,7 +35,7 @@ vi.mock('../../features/import-job/hooks/useImportBatch', () => ({
 const entry = '/inspections/attendance?semesterId=semester-1&weekId=week-1&inspectionTypeId=type-attendance&departmentId=department-study'
 const permission = (action: string) => ({ action, effect: 'ALLOW', scope: { semesterId: 'semester-1', weekId: 'week-1', inspectionTypeId: 'type-attendance', departmentId: 'department-study' }, sources: [] })
 const filterOptions = {
-	inspectionType: { id: 'type-attendance', code: 'ATTENDANCE_RATE', name: '到课率' },
+	inspectionType: { id: 'type-attendance', code: 'ATTENDANCE_RATE', name: '旷课' },
 	responsibleDepartments: [{ id: 'department-study', code: 'STUDY', name: '学习部', enabled: true }],
 	departments: [{ id: 'department-study', code: 'STUDY', name: '学习部', enabled: true }],
 	semesters: [{ id: 'semester-1', academicYearId: 'year-1', code: 'FIRST', name: '2026-2027 学年上学期', startDate: '2026-09-01', endDate: '2027-01-31', enabled: true }],
@@ -61,7 +61,7 @@ describe('AttendancePage', () => {
 		permissionsQuery.mockReturnValue({ data: { permissions: [permission('INSPECTION_VIEW'), { action: 'INSPECTION_ENTER', effect: 'ALLOW', scope: { departmentId: 'department-study' }, sources: [] }, { action: 'INSPECTION_ENTER', effect: 'DENY', scope: { departmentId: 'department-study', inspectionTypeId: 'type-attendance' }, sources: [] }] }, isLoading: false })
 		render(<MemoryRouter initialEntries={[entry]}><AttendancePage /></MemoryRouter>)
 		expect(screen.queryByRole('button', { name: '新增记录' })).not.toBeInTheDocument()
-		expect(screen.queryByRole('button', { name: '批量导入到课率' })).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: '批量导入旷课' })).not.toBeInTheDocument()
 	})
 
 	it('uses shared ProTable filters and places grade before class', () => {
@@ -102,11 +102,11 @@ describe('AttendancePage', () => {
 
 		expect(recordsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ departmentId: '', semesterId: '', weekId: '' }), false)
 		const heading = container.querySelector('.attendance-page-heading')
-		expect(heading).toHaveTextContent('按授权范围查询到课率记录；新增时单独选择录入目标。')
+		expect(heading).toHaveTextContent('按授权范围查询旷课记录；新增时单独选择录入目标。')
 		expect(heading).not.toHaveTextContent('宿管部')
 		expect(heading).not.toHaveTextContent('2026-2027 学年上学期')
 		expect(heading).not.toHaveTextContent('第 1 周')
-		expect(screen.getByRole('button', { name: '批量导入到课率' })).toBeDisabled()
+		expect(screen.getByRole('button', { name: '批量导入旷课' })).toBeDisabled()
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 		expect(screen.getByText('请选择学期和周次')).toBeInTheDocument()
 	})
@@ -128,7 +128,7 @@ describe('AttendancePage', () => {
 		render(<MemoryRouter initialEntries={['/inspections/attendance']}><AttendancePage /></MemoryRouter>)
 
 		expect(recordsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ departmentId: '' }), true)
-		const importButton = screen.getByRole('button', { name: '批量导入到课率' })
+		const importButton = screen.getByRole('button', { name: '批量导入旷课' })
 		expect(importButton).toBeEnabled()
 		fireEvent.click(importButton)
 		fireEvent.click(screen.getByRole('button', { name: '准备导入' }))
@@ -155,7 +155,7 @@ describe('AttendancePage', () => {
 		recordsQuery.mockReturnValue({ data: { items: [], total: 0, page: 1, pageSize: 20 }, isLoading: false })
 		render(<MemoryRouter initialEntries={['/inspections/attendance']}><AttendancePage /></MemoryRouter>)
 		fireEvent.click(screen.getByRole('button', { name: '新增记录' }))
-		expect(screen.getByRole('dialog', { name: '新增到课率记录' })).toBeInTheDocument()
+		expect(screen.getByRole('dialog', { name: '新增旷课记录' })).toBeInTheDocument()
 		expect(screen.getByRole('combobox', { name: '目标部门' })).toBeInTheDocument()
 	})
 
@@ -165,7 +165,7 @@ describe('AttendancePage', () => {
 
 		render(<MemoryRouter initialEntries={[entry]}><AttendancePage /></MemoryRouter>)
 
-		expect(screen.getByRole('heading', { name: '到课率检查' })).toBeInTheDocument()
+		expect(screen.getByRole('heading', { name: '旷课检查' })).toBeInTheDocument()
 	})
 
   it('shows context, accessible loading and empty states', () => {
@@ -175,8 +175,8 @@ describe('AttendancePage', () => {
     expect(container.querySelector('.attendance-records-table .ant-spin-spinning')).toBeInTheDocument()
     recordsQuery.mockReturnValue({ data: { items: [], total: 0, page: 1, pageSize: 20 }, isLoading: false })
     rerender(<MemoryRouter initialEntries={[entry]}><AttendancePage /></MemoryRouter>)
-    expect(screen.getByText('当前范围暂无到课率记录')).toBeInTheDocument()
-		expect(screen.getByText('按授权范围查询到课率记录；新增时单独选择录入目标。')).toBeInTheDocument()
+    expect(screen.getByText('当前范围暂无旷课记录')).toBeInTheDocument()
+		expect(screen.getByText('按授权范围查询旷课记录；新增时单独选择录入目标。')).toBeInTheDocument()
   })
 
   it('renders record status/source, pagination and opens only an in-page import drawer', () => {
@@ -192,10 +192,10 @@ describe('AttendancePage', () => {
     expect(screen.getByText('草稿')).toBeInTheDocument()
 		fireEvent.click(screen.getByTitle('2'))
 		expect(recordsQuery.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2, pageSize: 20 })
-    fireEvent.click(screen.getByRole('button', { name: '批量导入到课率' }))
+    fireEvent.click(screen.getByRole('button', { name: '批量导入旷课' }))
     expect(screen.getByRole('button', { name: '准备导入' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '准备导入' }))
-    expect(screen.getByText('批量导入到课率')).toBeInTheDocument()
+    expect(screen.getByText('批量导入旷课')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '导入' })).not.toBeInTheDocument()
   })
 
@@ -203,14 +203,14 @@ describe('AttendancePage', () => {
     permissionsQuery.mockReturnValue({ data: { permissions: [permission('INSPECTION_VIEW')] }, isLoading: false })
     recordsQuery.mockReturnValue({ error: new ApiError(403, 'FORBIDDEN_SCOPE', 'denied'), isError: true, isLoading: false })
     const { rerender } = render(<MemoryRouter initialEntries={[entry]}><AttendancePage /></MemoryRouter>)
-    expect(screen.queryByRole('button', { name: '批量导入到课率' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批量导入旷课' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新增记录' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('无权访问当前学期、周次或部门的数据')
-    expect(screen.queryByText('当前范围暂无到课率记录')).not.toBeInTheDocument()
+    expect(screen.queryByText('当前范围暂无旷课记录')).not.toBeInTheDocument()
     recordsQuery.mockReturnValue({ error: new ApiError(409, 'VERSION_CONFLICT', 'conflict'), isError: true, isLoading: false })
     rerender(<MemoryRouter initialEntries={[entry]}><AttendancePage /></MemoryRouter>)
     expect(screen.getByRole('alert')).toHaveTextContent('数据已被其他人更新，请刷新后重试')
-    expect(screen.queryByText('当前范围暂无到课率记录')).not.toBeInTheDocument()
+    expect(screen.queryByText('当前范围暂无旷课记录')).not.toBeInTheDocument()
   })
 
 	it('reports permission and current-week context failures independently', () => {
@@ -224,7 +224,7 @@ describe('AttendancePage', () => {
 		recordsQuery.mockReturnValue({ data: { items: [], total: 0, page: 1, pageSize: 20 }, isLoading: false })
 		render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[{ pathname: '/inspections/attendance', search: entry.split('?')[1], state: { importBatchId: 'batch-1' } }]}><AttendancePage /></MemoryRouter></QueryClientProvider>)
 
-		expect(screen.getByRole('dialog', { name: '批量导入到课率' })).toBeInTheDocument()
+		expect(screen.getByRole('dialog', { name: '批量导入旷课' })).toBeInTheDocument()
 		expect(screen.getByText('校验预览')).toBeInTheDocument()
 	})
 })

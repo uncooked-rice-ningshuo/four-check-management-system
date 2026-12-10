@@ -38,7 +38,7 @@ func (h *handler) attendanceFilterOptions(c *gin.Context) {
 	}
 	kind, found := attendanceInspectionType(catalogs.InspectionTypes)
 	if !found {
-		writeError(c, 503, "ATTENDANCE_TYPE_UNAVAILABLE", "到课率检查类型尚未启用")
+		writeError(c, 503, "ATTENDANCE_TYPE_UNAVAILABLE", "旷课检查类型尚未启用")
 		return
 	}
 	if !account.IsSuperAdmin {

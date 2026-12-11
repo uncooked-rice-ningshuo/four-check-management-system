@@ -73,6 +73,28 @@ func TestAttendanceContextOptionsPostgres(t *testing.T) {
 			}
 		})
 	}
+	t.Run("confirmed-only view keeps weeks without confirmed records", func(t *testing.T) {
+		// The office read-only template carries ConfirmedOnly on its view rules. The
+		// fixture has no inspection records at all, so filtering the option candidates
+		// by confirmed records used to empty the week/semester pickers and made an
+		// unconfirmed week look like it did not exist. Options must stay enumerable.
+		confirmedRule := allow
+		confirmedRule.ConfirmedOnly = true
+		confirmedOnly := inspection.MutationAccess{ActorID: fixture.accountID, ConfirmedOnly: true, Permissions: []permission.EffectivePermission{confirmedRule}}
+		for _, tc := range []struct {
+			kind string
+			want int
+		}{{"semesters", 1}, {"weeks", 1}} {
+			result, err := db.ListContextOptions(ctx, inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: "view", Kind: tc.kind, SemesterID: fixture.semesterID, Page: 1, PageSize: 200}, confirmedOnly)
+			if err != nil || result.Total != tc.want || len(result.Items) != tc.want {
+				t.Fatalf("confirmed-only %s options total=%d len=%d want=%d err=%v", tc.kind, result.Total, len(result.Items), tc.want, err)
+			}
+		}
+		classes, err := db.ListContextOptions(ctx, inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: "view", Kind: "classes", SemesterID: fixture.semesterID, Page: 1, PageSize: 200}, confirmedOnly)
+		if err != nil || classes.Total == 0 {
+			t.Fatalf("confirmed-only class options disappeared: total=%d err=%v", classes.Total, err)
+		}
+	})
 	t.Run("authorized class pagination", func(t *testing.T) {
 		for i := 0; i < 199; i++ {
 			if _, err := db.Pool.Exec(ctx, `INSERT INTO classes(id,name,grade_id) VALUES($1,$2,$3)`, uuid.NewString(), fmt.Sprintf("isolated-option-%03d", i), gradeID); err != nil {

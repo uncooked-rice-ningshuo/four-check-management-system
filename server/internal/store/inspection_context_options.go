@@ -91,7 +91,18 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
  WHERE ir.inspection_type_id=$1::uuid AND ir.deleted_at IS NULL`
 		}
 	}
-	guard := inspectionAccessSQL(a, mode, &args)
+	// Option enumeration is a scope question, not a record question. A confirmed-only
+	// read view must still offer weeks and semesters that currently have no confirmed
+	// records, otherwise the week disappears from the picker instead of showing an
+	// empty list. Record visibility itself stays enforced by the list/read queries.
+	optionAccess := a
+	optionAccess.ConfirmedOnly = false
+	optionAccess.Permissions = make([]permission.EffectivePermission, len(a.Permissions))
+	for i, rule := range a.Permissions {
+		rule.ConfirmedOnly = false
+		optionAccess.Permissions[i] = rule
+	}
+	guard := inspectionAccessSQL(optionAccess, mode, &args)
 	base := ` FROM (` + candidates + `) ir JOIN semesters sem ON sem.id=ir.semester_id JOIN academic_years y ON y.id=sem.academic_year_id JOIN semester_weeks w ON w.id=ir.week_id LEFT JOIN departments d ON d.id=ir.department_id JOIN classes c ON c.id=ir.class_id WHERE ` + guard
 	if q.Purpose == "entry" && len(a.EntryDepartmentIDs) > 0 {
 		args = append(args, a.EntryDepartmentIDs)

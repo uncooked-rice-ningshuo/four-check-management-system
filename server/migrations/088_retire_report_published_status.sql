@@ -10,7 +10,7 @@ BEGIN
     FROM weekly_reports
     WHERE status IN ('PUBLISHED', 'ARCHIVED');
     IF stray_reports > 0 THEN
-        RAISE EXCEPTION 'weekly_reports still has % row(s) in PUBLISHED/ARCHIVED; review them before applying 085', stray_reports;
+        RAISE EXCEPTION 'weekly_reports still has % row(s) in PUBLISHED/ARCHIVED; review them before applying 088', stray_reports;
     END IF;
 END;
 $$;

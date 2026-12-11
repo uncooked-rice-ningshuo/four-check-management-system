@@ -199,7 +199,7 @@ export function WeeklyReportWorkflowPanel({
     ?? reportRecordTypeCodeForName(selectedReportCell?.inspectionType)
   const filterOptions = versionRecordsQuery.data?.filterOptions
   const visibleRecordPreview = recordPreview?.key === recordCellKey ? recordPreview.record : null
-  const canEditCurrentVersion = ['DRAFT', 'RETURNED', 'FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(report?.status ?? '')
+  const canEditCurrentVersion = ['DRAFT', 'RETURNED', 'FINALIZED'].includes(report?.status ?? '')
 
   const createDraft = () => generate.mutate({
     semesterId: period.semesterId,
@@ -341,7 +341,7 @@ export function WeeklyReportWorkflowPanel({
     { title: '数据范围', key: 'scope', width: 140, render: (_value, item) => item.content.scopeLimited ? '授权可见范围' : '全周可见数据' },
   ]
 
-  const finalized = report !== null && ['FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(report.status)
+  const finalized = report !== null && report.status === 'FINALIZED'
   const correctionValidation = correctionRecord ? correctionChangesFor(correctionRecord, correctionValues) : { changes: [], invalidFields: [] }
   const outputControls = () => currentVersion && <ReportOutputPanel key={currentVersion.id} version={currentVersion} semesterId={period.semesterId} weekId={period.weekId} canOutput={permissionCoversReportTypes(permissions, 'REPORT_FILE_OUTPUT', period, currentVersion.content.rows)} />
 

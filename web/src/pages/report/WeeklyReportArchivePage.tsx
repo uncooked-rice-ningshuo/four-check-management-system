@@ -136,7 +136,7 @@ export function WeeklyReportArchiveDetailPage() {
   const workflowQuery = useReportArchiveWorkflow(semesterId, weekId, Boolean(semesterId && weekId), clearArchiveScope)
   const version = workflowQuery.data?.versions.find(item => item.versionNo === workflowQuery.data?.report?.versionNo)
   const period = version?.content.period ?? workflowQuery.data?.versions[0]?.content.period
-  const isFinalized = ['FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(workflowQuery.data?.report?.status ?? '')
+  const isFinalized = workflowQuery.data?.report?.status === 'FINALIZED'
   const canRevise = Boolean(permissionQuery.data?.canReviseFinalizedReport)
   const canContinueDraft = permissionQuery.data?.permissions.some(item => item.action === 'REPORT_GENERATE' && item.effect === 'ALLOW') ?? false
   const openWorkbench = () => {
@@ -195,10 +195,10 @@ export function WeeklyReportArchivePage() {
       fieldProps: { options: [
         { value: 'DRAFT', label: '草稿' }, { value: 'PENDING_REVIEW', label: '待审核' },
         { value: 'RETURNED', label: '已退回' }, { value: 'FINALIZING', label: '审核通过，待定稿确认' },
-        { value: 'FINALIZED', label: '已定稿' }, { value: 'PUBLISHED', label: '已发布' }, { value: 'ARCHIVED', label: '已归档' },
+        { value: 'FINALIZED', label: '已定稿' },
       ], allowClear: true, placeholder: '全部历史状态' } },
     { title: '学年 / 学期 / 周次', key: 'period', search: false, width: 340, render: (_value, item) => <span className="report-archive-period">{displayPeriod(item)}</span> },
-    { title: '状态', dataIndex: 'status', search: false, width: 110, render: (_value, item) => <Tag color={item.status === 'ARCHIVED' ? 'green' : 'blue'}>{reportStatusLabel(item.status)}</Tag> },
+    { title: '状态', dataIndex: 'status', search: false, width: 110, render: (_value, item) => <Tag color="blue">{reportStatusLabel(item.status)}</Tag> },
     { title: '当前版本', dataIndex: 'versionNo', search: false, width: 96, render: (_value, item) => `V${item.versionNo}` },
     { title: '版本数', dataIndex: 'versionCount', search: false, width: 80, align: 'right' },
     { title: '确认记录', dataIndex: 'confirmedRecordCount', search: false, width: 100, align: 'right' },
@@ -207,7 +207,7 @@ export function WeeklyReportArchivePage() {
     { title: '状态更新时间', dataIndex: 'updatedAt', search: false, width: 170, render: (_value, item) => displayTime(item.updatedAt) },
     { title: '范围', dataIndex: 'scopeLimited', search: false, width: 130, render: (_value, item) => item.scopeLimited ? <Tag color="orange">局部授权范围</Tag> : <Tag>完整可见范围</Tag> },
     { title: '操作', key: 'action', search: false, width: 230, render: (_value, item) => {
-      const isFinalized = ['FINALIZED', 'PUBLISHED', 'ARCHIVED'].includes(item.status)
+      const isFinalized = item.status === 'FINALIZED'
       const stage = ['DRAFT', 'RETURNED'].includes(item.status) || isFinalized ? 1 : 2
       const canRevise = Boolean(permissionQuery.data?.canReviseFinalizedReport)
       const canContinueDraft = permissionQuery.data?.permissions.some(permission => permission.action === 'REPORT_GENERATE' && permission.effect === 'ALLOW') ?? false

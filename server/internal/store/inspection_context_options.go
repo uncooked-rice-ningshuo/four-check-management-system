@@ -74,24 +74,35 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	args := []any{result.InspectionTypeID, owner}
 	// Candidate creation scopes require enabled calendars, mappings and classes.
-	candidates := `SELECT c.id AS id,c.id AS class_id,g.name AS grade_snapshot,w.semester_id,w.id AS week_id,ds.inspection_type_id,ds.department_id,'DEPARTMENT'::varchar AS attribution_mode,$2::uuid AS created_by
+	candidates := `SELECT c.id AS id,c.id AS class_id,g.name AS grade_snapshot,w.semester_id,w.id AS week_id,ds.inspection_type_id,ds.department_id,'DEPARTMENT'::varchar AS attribution_mode,$2::uuid AS created_by,NULL::varchar AS status,NULL::uuid AS submission_id
  FROM semester_weeks w JOIN semesters s ON s.id=w.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  CROSS JOIN classes c JOIN grades g ON g.id=c.grade_id
  CROSS JOIN department_inspection_scopes ds JOIN departments d ON d.id=ds.department_id
  WHERE w.enabled AND s.enabled AND y.enabled AND c.enabled AND g.enabled AND d.enabled AND ds.enabled AND ds.can_enter AND ds.inspection_type_id=$1::uuid`
-	candidates += ` UNION ALL SELECT c.id,c.id,g.name,w.semester_id,w.id,$1::uuid,NULL::uuid,'COLLEGE'::varchar,$2::uuid
+	candidates += ` UNION ALL SELECT c.id,c.id,g.name,w.semester_id,w.id,$1::uuid,NULL::uuid,'COLLEGE'::varchar,$2::uuid,NULL::varchar AS status,NULL::uuid AS submission_id
  FROM semester_weeks w JOIN semesters s ON s.id=w.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  CROSS JOIN classes c JOIN grades g ON g.id=c.grade_id
  WHERE w.enabled AND s.enabled AND y.enabled AND c.enabled AND g.enabled`
 	if q.Purpose == "view" {
-		candidates += ` UNION ALL SELECT id,class_id,grade_snapshot,semester_id,week_id,inspection_type_id,department_id,attribution_mode,created_by FROM inspection_records WHERE inspection_type_id=$1::uuid AND deleted_at IS NULL AND class_id IS NOT NULL`
+		candidates += ` UNION ALL SELECT id,class_id,grade_snapshot,semester_id,week_id,inspection_type_id,department_id,attribution_mode,created_by,status,submission_id FROM inspection_records WHERE inspection_type_id=$1::uuid AND deleted_at IS NULL AND class_id IS NOT NULL`
 		if q.TypeCode == inspection.InspectionTypeDormitoryHygiene || q.TypeCode == inspection.InspectionTypeClassroomHygiene || q.TypeCode == inspection.InspectionTypePublicDormitoryHygiene {
-			candidates += ` UNION ALL SELECT ir.id,rc.class_id,rc.grade_snapshot,ir.semester_id,ir.week_id,ir.inspection_type_id,ir.department_id,ir.attribution_mode,ir.created_by
+			candidates += ` UNION ALL SELECT ir.id,rc.class_id,rc.grade_snapshot,ir.semester_id,ir.week_id,ir.inspection_type_id,ir.department_id,ir.attribution_mode,ir.created_by,ir.status,ir.submission_id
  FROM inspection_records ir JOIN inspection_responsibility_classes rc ON rc.record_id=ir.id
  WHERE ir.inspection_type_id=$1::uuid AND ir.deleted_at IS NULL`
 		}
 	}
-	guard := inspectionAccessSQL(a, mode, &args)
+	// Option enumeration is a scope question, not a record question. A confirmed-only
+	// read view must still offer weeks and semesters that currently have no confirmed
+	// records, otherwise the week disappears from the picker instead of showing an
+	// empty list. Record visibility itself stays enforced by the list/read queries.
+	optionAccess := a
+	optionAccess.ConfirmedOnly = false
+	optionAccess.Permissions = make([]permission.EffectivePermission, len(a.Permissions))
+	for i, rule := range a.Permissions {
+		rule.ConfirmedOnly = false
+		optionAccess.Permissions[i] = rule
+	}
+	guard := inspectionAccessSQL(optionAccess, mode, &args)
 	base := ` FROM (` + candidates + `) ir JOIN semesters sem ON sem.id=ir.semester_id JOIN academic_years y ON y.id=sem.academic_year_id JOIN semester_weeks w ON w.id=ir.week_id LEFT JOIN departments d ON d.id=ir.department_id JOIN classes c ON c.id=ir.class_id WHERE ` + guard
 	if q.Purpose == "entry" && len(a.EntryDepartmentIDs) > 0 {
 		args = append(args, a.EntryDepartmentIDs)

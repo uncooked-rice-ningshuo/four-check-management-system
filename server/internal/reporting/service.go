@@ -494,7 +494,7 @@ func (s *Service) Archive(ctx context.Context, accountID string, query ReportArc
 	}
 	if query.Status != "" && query.Status != ReportStatusDraft && query.Status != ReportStatusPending &&
 		query.Status != ReportStatusReturned && query.Status != ReportStatusFinalizing &&
-		query.Status != ReportStatusFinalized && query.Status != ReportStatusPublished && query.Status != ReportStatusArchived {
+		query.Status != ReportStatusFinalized {
 		return ReportArchivePage{}, ErrInvalidReportArchiveQuery
 	}
 	permissions, err := s.archivePermissions(ctx, accountID)

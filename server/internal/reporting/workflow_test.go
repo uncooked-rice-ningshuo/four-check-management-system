@@ -18,10 +18,8 @@ func TestNextReportStatus(t *testing.T) {
 		{name: "return review", current: ReportStatusPending, action: ReportActionReturn, want: ReportStatusReturned},
 		{name: "approve enters finalization confirmation", current: ReportStatusPending, action: ReportActionApprove, want: ReportStatusFinalizing},
 		{name: "finalize structured data without output files", current: ReportStatusFinalizing, action: ReportActionFinalized, want: ReportStatusFinalized},
-		{name: "publish finalized", current: ReportStatusFinalized, action: ReportActionPublished, want: ReportStatusPublished},
-		{name: "archive published", current: ReportStatusPublished, action: ReportActionArchived, want: ReportStatusArchived},
 		{name: "cannot edit finalized", current: ReportStatusFinalized, action: ReportActionSubmit, wantErr: true},
-		{name: "cannot publish draft", current: ReportStatusDraft, action: ReportActionPublished, wantErr: true},
+		{name: "finalized is terminal", current: ReportStatusFinalized, action: ReportActionFinalized, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

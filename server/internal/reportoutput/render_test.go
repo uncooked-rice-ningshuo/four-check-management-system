@@ -648,7 +648,7 @@ func TestExcelKeepsFullClassName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
-	rows, err := book.GetRows("到课率检查情况")
+	rows, err := book.GetRows("旷课检查情况")
 	if err != nil || len(rows) < 3 {
 		t.Fatalf("unexpected Excel rows=%v err=%v", rows, err)
 	}

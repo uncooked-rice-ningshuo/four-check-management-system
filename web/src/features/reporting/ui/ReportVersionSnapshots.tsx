@@ -4,7 +4,7 @@ import type { ColumnsType } from 'antd/es/table'
 import type { ReportCountRow, ReportVersion, ReportingPeriod, ReportingRecord } from '../../../entities/reporting/model/reporting'
 import { useReportVersionRecords } from '../model/queries'
 import { reportSourceStatusLabel } from '../model/labels'
-import { reportRecordColumns, reportRecordTableWidth, reportRecordTypeCodeForName, reportRecordUsesPersonFilters } from './ReportRecordTable'
+import { displayReportInspectionTypeName, reportRecordColumns, reportRecordTableWidth, reportRecordTypeCodeForName, reportRecordUsesPersonFilters } from './ReportRecordTable'
 import { ReportRecordSnapshotCard } from './ReportRecordSnapshotCard'
 import { ReportVersionIndicators } from './ReportVersionIndicators'
 import { ReportVersionRecordFilters, type ReportVersionRecordFiltersValue } from './ReportVersionRecordFilters'
@@ -140,7 +140,7 @@ export function ReportVersionSnapshots({ period, version, onAccessDenied, editab
         return {
           key,
           label: <span className="report-version-tab-label">
-            <Typography.Text strong>{row.inspectionType}</Typography.Text>
+            <Typography.Text strong>{displayReportInspectionTypeName(row.inspectionType, row.inspectionTypeCode)}</Typography.Text>
             <span>{row.recordCount} 条{row.confirmedZeroReceiptCount > 0 ? ` · 零记录回执 ${row.confirmedZeroReceiptCount}` : ''}</span>
           </span>,
           children: <ReportVersionCellRecords

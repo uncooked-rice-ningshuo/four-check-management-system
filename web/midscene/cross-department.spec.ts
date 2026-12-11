@@ -3,7 +3,7 @@ import { test } from './fixture'
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
-test('共同负责到课率的三个部门分别提交和审核', async ({ page, request, aiAssert }) => {
+test('共同负责旷课的三个部门分别提交和审核', async ({ page, request, aiAssert }) => {
   test.skip(!process.env.CROSS_DEPT_FIXTURE, '由隔离浏览器测试脚本准备三个部门')
   test.setTimeout(300_000)
   const f = JSON.parse(process.env.CROSS_DEPT_FIXTURE!)
@@ -119,7 +119,7 @@ test('共同负责到课率的三个部门分别提交和审核', async ({ page,
   await page.getByRole('button', { name: '确认提交' }).click()
   expect((await posted).status()).toBe(201)
   await page.getByRole('button', { name: '检查提交批次' }).click()
-  await expect(page.getByRole('dialog', { name: '到课率提交批次' }).getByRole('row').filter({ hasText: 'GUI-STUDY' })).toContainText('待部门审核')
+  await expect(page.getByRole('dialog', { name: '旷课提交批次' }).getByRole('row').filter({ hasText: 'GUI-STUDY' })).toContainText('待部门审核')
   for (const department of departments.slice(1)) {
     await signIn(department)
     await expect(page.getByRole('button', { name: '检查提交批次' })).toBeVisible()

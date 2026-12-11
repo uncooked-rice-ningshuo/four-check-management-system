@@ -20,7 +20,7 @@ function renderLayout(path = '/') {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route element={<AppLayout />}>
       <Route index element={<div>工作台内容</div>} />
-      <Route path="inspections/attendance" element={<div>到课率内容</div>} />
+      <Route path="inspections/attendance" element={<div>旷课内容</div>} />
     </Route>
     <Route path="/login" element={<div>登录页</div>} />
   </Routes></MemoryRouter>)
@@ -87,7 +87,7 @@ describe('AppLayout', () => {
       expect(parent).toHaveClass('ant-menu-submenu-open')
       expect(document.querySelectorAll('#admin-navigation .ant-menu-submenu-open')).toHaveLength(1)
     }
-    const inspectionNames = ['到课率检查', '无机课堂检查', '早锻炼/早签', '宿舍卫生', '公共宿舍卫生', '晚归', '教室卫生']
+    const inspectionNames = ['旷课检查', '无机课堂检查', '早锻炼/早签', '宿舍卫生', '公共宿舍卫生', '晚归', '教室卫生']
     const icons = inspectionNames.map(name => {
       const item = screen.getByRole('link', { name }).closest('.ant-menu-item')
       return item?.querySelector('svg[data-icon]')?.getAttribute('data-icon') ?? item?.querySelector('svg.ant-menu-item-icon')?.innerHTML
@@ -103,7 +103,7 @@ describe('AppLayout', () => {
     fireEvent.click(screen.getByRole('link', { name: '工作台' }))
     expect(document.querySelectorAll('#admin-navigation .ant-menu-submenu-open')).toHaveLength(0)
     fireEvent.click(screen.getByText('日常检查'))
-    fireEvent.click(screen.getByRole('link', { name: '到课率检查' }))
+    fireEvent.click(screen.getByRole('link', { name: '旷课检查' }))
     expect(screen.getByText('日常检查').closest('.ant-menu-submenu')).toHaveClass('ant-menu-submenu-open')
     fireEvent.click(screen.getByRole('link', { name: '工作台' }))
     expect(document.querySelectorAll('#admin-navigation .ant-menu-submenu-open')).toHaveLength(0)
@@ -112,7 +112,7 @@ describe('AppLayout', () => {
   it('shows a single inspection as a top-level link', () => {
     permissionsQuery.mockReturnValue({ data: { permissions: [{ action: 'INSPECTION_VIEW', effect: 'ALLOW', scope: { inspectionTypeId: 'ATTENDANCE_RATE' }, sources: [] }] }, isLoading: false })
     renderLayout()
-    const inspection = screen.getByRole('link', { name: '到课率检查' })
+    const inspection = screen.getByRole('link', { name: '旷课检查' })
     expect(inspection.closest('.ant-menu-submenu')).toBeNull()
     expect(screen.queryByText('日常检查')).not.toBeInTheDocument()
   })
@@ -122,8 +122,8 @@ describe('AppLayout', () => {
     renderLayout('/inspections/attendance')
 
     expect(screen.getByRole('link', { name: '工作台' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '到课率检查' })).toBeInTheDocument()
-    expect(screen.getByText('到课率内容')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '旷课检查' })).toBeInTheDocument()
+    expect(screen.getByText('旷课内容')).toBeInTheDocument()
   })
 })
 
@@ -149,14 +149,14 @@ vi.mock('../../features/course-inspection/model/queries', () => ({
 it('does not expose other inspection types from an attendance-only grant', () => {
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'ATTENDANCE_RATE'},sources:[]}]},isLoading:false})
  renderLayout()
- expect(screen.getByRole('link',{name:'到课率检查'})).toBeInTheDocument()
+ expect(screen.getByRole('link',{name:'旷课检查'})).toBeInTheDocument()
  expect(screen.queryByRole('link',{name:'无机课堂检查'})).not.toBeInTheDocument()
 })
 it('exposes the independent unattended classroom route to its own grant', () => {
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'UNATTENDED_CLASSROOM'},sources:[]}]},isLoading:false})
  renderLayout()
  expect(screen.getByRole('link',{name:'无机课堂检查'})).toHaveAttribute('href','/inspections/unattended-classroom')
- expect(screen.queryByRole('link',{name:'到课率检查'})).not.toBeInTheDocument()
+ expect(screen.queryByRole('link',{name:'旷课检查'})).not.toBeInTheDocument()
 })
 it('exposes late-return navigation only for its own view grant', () => {
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'LATE_RETURN'},sources:[]}]},isLoading:false})
@@ -169,14 +169,14 @@ it('exposes morning-attendance navigation only for its own view grant',()=>{
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'MORNING_ATTENDANCE'},sources:[]}]},isLoading:false})
  renderLayout()
  expect(screen.getByRole('link',{name:'早锻炼/早签'})).toHaveAttribute('href','/inspections/morning-attendance')
- expect(screen.queryByRole('link',{name:'到课率检查'})).not.toBeInTheDocument()
+ expect(screen.queryByRole('link',{name:'旷课检查'})).not.toBeInTheDocument()
 })
 
 it('exposes dormitory-hygiene navigation only for its own view grant',()=>{
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'DORMITORY_HYGIENE'},sources:[]}]},isLoading:false})
  renderLayout()
  expect(screen.getByRole('link',{name:'宿舍卫生'})).toHaveAttribute('href','/inspections/dormitory-hygiene')
- expect(screen.queryByRole('link',{name:'到课率检查'})).not.toBeInTheDocument()
+ expect(screen.queryByRole('link',{name:'旷课检查'})).not.toBeInTheDocument()
 })
 
 function render(ui: ReactElement) {

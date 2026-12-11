@@ -16,17 +16,17 @@ async (page) => {
     return result
   }
   const openImport = async () => {
-    await page.getByRole('button', { name: '批量导入到课率', exact: true }).click()
-    return page.getByRole('dialog', { name: '批量导入到课率', exact: true })
+    await page.getByRole('button', { name: '批量导入旷课', exact: true }).click()
+    return page.getByRole('dialog', { name: '批量导入旷课', exact: true })
   }
   const fresh = async () => {
     // Full navigation intentionally starts a new independent batch, retaining old
     // batch audit history. Resume is tested separately before confirming.
     await page.goto(base + '/inspections/attendance')
-    await page.getByRole('heading', { name: '到课率检查', exact: true }).waitFor()
+    await page.getByRole('heading', { name: '旷课检查', exact: true }).waitFor()
   }
   await fresh()
-  await page.getByText('当前范围暂无到课率记录', { exact: true }).waitFor()
+  await page.getByText('当前范围暂无旷课记录', { exact: true }).waitFor()
   let drawer = await openImport()
   await select(drawer, '导入目标部门', '学习部')
   const [download] = await Promise.all([page.waitForEvent('download'), drawer.getByRole('button', { name: '下载标准模板' }).click()])
@@ -54,7 +54,7 @@ async (page) => {
   await drawer.getByRole('button', { name: 'Close', exact: true }).click()
   await drawer.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '导入批次', exact: true }).first().click()
-  drawer = page.getByRole('dialog', { name: '批量导入到课率', exact: true })
+  drawer = page.getByRole('dialog', { name: '批量导入旷课', exact: true })
   await drawer.getByText('已成功导入 2 条草稿记录', { exact: true }).waitFor()
   await drawer.getByRole('button', { name: '整批回滚', exact: true }).click()
   let modal = page.getByRole('dialog', { name: '确认整批回滚', exact: true })
@@ -73,7 +73,7 @@ async (page) => {
   check(await drawer.getByText('已成功导入 2 条草稿记录', { exact: true }).count() === 0, 'Stale import success after rollback')
   await drawer.getByRole('button', { name: 'Close', exact: true }).click()
   await drawer.waitFor({ state: 'hidden' })
-  await page.getByText('当前范围暂无到课率记录', { exact: true }).waitFor()
+  await page.getByText('当前范围暂无旷课记录', { exact: true }).waitFor()
   cases.push('列表批次入口、整批二次确认、必填原因、500保留重试、成功后批次与列表缓存同步')
   drawer = await openImport()
   await select(drawer, '导入目标部门', '学习部')
@@ -134,7 +134,7 @@ async (page) => {
   await drawer.getByRole('button', { name: 'Close', exact: true }).click()
   await drawer.waitFor({ state: 'hidden' })
   await page.reload()
-  await page.getByRole('heading', { name: '到课率检查', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '旷课检查', exact: true }).waitFor()
   const draftRow = page.locator(`tr[data-row-key="${remainingDraftId}"]`)
   await page.getByRole('button', { name: '提交记录' }).click()
   const cart = page.getByRole('dialog', { name: '提交检查记录' })
@@ -158,13 +158,13 @@ async (page) => {
   await submittedRow.getByRole('button', { name: '查看明细' }).click()
   await submissions.getByRole('button', { name: '退回', exact: true }).click()
   const returnDialog = page.getByRole('dialog', { name: '退回提交批次' })
-  await returnDialog.getByLabel('退回原因').fill('核对到课率记录')
+  await returnDialog.getByLabel('退回原因').fill('核对旷课记录')
   await returnDialog.getByRole('button', { name: '确认退回' }).click()
   await returnDialog.waitFor({ state: 'hidden' })
   await submissions.getByText('已退回').waitFor()
   await submissions.getByRole('button', { name: '更正记录' }).click()
   await submissions.waitFor({ state: 'hidden' })
-  const correction = page.getByRole('dialog', { name: '编辑到课率记录' })
+  const correction = page.getByRole('dialog', { name: '编辑旷课记录' })
   await correction.getByLabel('备注').fill('到课率退回后更正')
   await correction.getByLabel('修改原因').fill('部门退回后核对')
   await correction.getByRole('button', { name: '保存修改' }).click()

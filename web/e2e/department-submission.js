@@ -222,14 +222,14 @@ async (page) => {
     await memberPage.getByLabel('密码',{exact:true}).fill(fixture.matrixPassword)
     await memberPage.getByRole('button',{name:/登\s*录/}).click()
     await memberPage.goto(origin+'/inspections/attendance')
-    await memberPage.getByRole('heading',{name:'到课率检查',exact:true}).waitFor()
+    await memberPage.getByRole('heading',{name:'旷课检查',exact:true}).waitFor()
     await memberPage.getByRole('button',{name:'新增记录',exact:true}).click()
-    const memberCreate=memberPage.getByRole('dialog',{name:'新增到课率记录'})
+    const memberCreate=memberPage.getByRole('dialog',{name:'新增旷课记录'})
     await memberCreate.getByRole('combobox',{name:'录入归属部门'}).waitFor()
     check(await memberCreate.getByRole('combobox',{name:'录入归属部门'}).isDisabled(),'member can change the create department')
     await memberCreate.getByRole('button',{name:/取\s*消/}).click()
-    await memberPage.getByRole('button',{name:'批量导入到课率'}).click()
-    const memberImport=memberPage.getByRole('dialog',{name:'批量导入到课率'})
+    await memberPage.getByRole('button',{name:'批量导入旷课'}).click()
+    const memberImport=memberPage.getByRole('dialog',{name:'批量导入旷课'})
     const importDepartment=memberImport.getByRole('combobox',{name:'导入目标部门'})
     await importDepartment.waitFor()
     check(await importDepartment.isDisabled(),'member can change the import department')
@@ -276,7 +276,7 @@ async (page) => {
     await reviewPage(dormReviewer,'/inspections/dormitory-hygiene')
     cases.push('五类真实审核成员可查看已确认批次且无新增入口')
     const crossRolePages = [
-      { type: additionalTypes[0], path: '/inspections/attendance', name: '到课率' },
+      { type: additionalTypes[0], path: '/inspections/attendance', name: '旷课' },
       { type: additionalTypes[1], path: '/inspections/unattended-classroom', name: '无机课堂' },
       { type: additionalTypes[2], path: '/inspections/late-return', name: '晚归' },
       { type: additionalTypes[3], path: '/inspections/dormitory-hygiene', name: '宿舍卫生' },

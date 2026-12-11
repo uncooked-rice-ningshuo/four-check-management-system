@@ -71,7 +71,7 @@ func chineseNumber(value int) string {
 
 func wordAttachmentTitle(code string, weekNo int) string {
 	titles := map[string]string{
-		"ATTENDANCE_RATE":          "到课率检查通报",
+		"ATTENDANCE_RATE":          "旷课检查通报",
 		"UNATTENDED_CLASSROOM":     "无机课堂检查通报",
 		"MORNING_ATTENDANCE":       "早签通报",
 		"EVENING_SELF_STUDY":       "晚自习检查通报",

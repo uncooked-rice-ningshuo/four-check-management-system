@@ -53,11 +53,11 @@ func (h *handler) createManualAttendance(c *gin.Context) {
 		var validation *inspection.ManualValidationError
 		switch {
 		case errors.Is(err, inspection.ErrScopeMismatch):
-			writeError(c, 403, "FORBIDDEN_SCOPE", "无权在当前目标范围录入到课率")
+			writeError(c, 403, "FORBIDDEN_SCOPE", "无权在当前目标范围录入旷课")
 		case errors.Is(err, inspection.ErrAttendanceDuplicate):
-			writeError(c, 409, "RECORD_ALREADY_EXISTS", "相同到课率记录已存在，请刷新列表核对")
+			writeError(c, 409, "RECORD_ALREADY_EXISTS", "相同旷课记录已存在，请刷新列表核对")
 		case errors.Is(err, inspection.ErrAttendancePenaltyUnconfigured):
-			writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周到课率违纪计入规则尚未配置，请联系管理员先完成校历配置")
+			writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周旷课违纪计入规则尚未配置，请联系管理员先完成校历配置")
 		case errors.As(err, &validation):
 			writeError(c, 422, "VALIDATION_FAILED", validation.Message)
 		case errors.Is(err, inspection.ErrInvalidAttendanceRecord):

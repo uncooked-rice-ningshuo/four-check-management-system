@@ -58,7 +58,7 @@ export function ManualAttendanceDrawer({ options, initialSemesterId, initialWeek
         : '保存失败，请检查网络后重试。')
     } finally { submitting.current = false }
   }
-  return <Drawer open title={editing ? "编辑到课率记录" : "新增到课率记录"} size={720} onClose={() => { if (!submitting.current) onClose() }} closable={!mutation.isPending} maskClosable={!mutation.isPending}
+  return <Drawer open title={editing ? "编辑旷课记录" : "新增旷课记录"} size={720} onClose={() => { if (!submitting.current) onClose() }} closable={!mutation.isPending} maskClosable={!mutation.isPending}
     footer={<Space><Button disabled={mutation.isPending} onClick={onClose}>取消</Button><Button type="primary" loading={mutation.isPending} onClick={() => form.submit()}>{editing ? "保存修改" : "保存草稿"}</Button></Space>}>
     {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
     <Form name="manual-attendance" form={form} layout="vertical" onFinish={submit} disabled={mutation.isPending} initialValues={initialValues}>

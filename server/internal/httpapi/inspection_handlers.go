@@ -257,7 +257,7 @@ func writeInspectionError(c *gin.Context, err error) {
 	case errors.Is(err, inspection.ErrAttendanceDuplicate):
 		writeError(c, 409, "RECORD_ALREADY_EXISTS", "相同检查记录已存在，请核对学生、日期及检查对象")
 	case errors.Is(err, inspection.ErrAttendancePenaltyUnconfigured):
-		writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周到课率违纪计入规则尚未配置，请联系管理员先完成校历配置")
+		writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周旷课违纪计入规则尚未配置，请联系管理员先完成校历配置")
 	case errors.Is(err, inspection.ErrAttendanceLegacyRuleUnknown):
 		writeError(c, 409, "ATTENDANCE_LEGACY_RULE_UNKNOWN", "历史记录的违纪计入口径尚未确认，请先完成历史数据核对")
 	case errors.Is(err, inspection.ErrInvalidAttendanceRecord):

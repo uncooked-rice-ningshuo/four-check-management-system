@@ -143,7 +143,7 @@ func writeAttendanceMutationError(c *gin.Context, err error) {
 	case errors.Is(err, inspection.ErrAttendanceDuplicate):
 		writeError(c, 409, "RECORD_ALREADY_EXISTS", "存在相同记录，请核对后重试")
 	case errors.Is(err, inspection.ErrAttendancePenaltyUnconfigured):
-		writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周到课率违纪计入规则尚未配置，请联系管理员先完成校历配置")
+		writeError(c, 409, "ATTENDANCE_WEEK_RULE_UNCONFIGURED", "该周旷课违纪计入规则尚未配置，请联系管理员先完成校历配置")
 	case errors.Is(err, inspection.ErrInvalidAttendanceRecord):
 		writeError(c, 422, "VALIDATION_FAILED", "请核对记录、版本号和操作原因")
 	case errors.As(err, &v):

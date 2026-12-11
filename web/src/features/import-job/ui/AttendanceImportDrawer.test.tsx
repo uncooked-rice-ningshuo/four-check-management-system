@@ -23,7 +23,7 @@ vi.mock('../hooks/useImportBatch', () => ({
 }))
 
 const context = { semesterId: 'semester-1', weekId: 'week-1', inspectionTypeId: 'type-attendance', departmentId: 'department-study' }
-const scopeOptions = { inspectionType: { id: context.inspectionTypeId, name: '到课率' }, semesters: [{ id: context.semesterId, name: '2026-2027 学年上学期' }], weeks: [{ id: context.weekId, semesterId: context.semesterId, weekNo: 1 }] }
+const scopeOptions = { inspectionType: { id: context.inspectionTypeId, name: '旷课' }, semesters: [{ id: context.semesterId, name: '2026-2027 学年上学期' }], weeks: [{ id: context.weekId, semesterId: context.semesterId, weekNo: 1 }] }
 const batch = (overrides: Partial<ImportBatch> = {}): ImportBatch => ({
   id: 'batch-1', inspectionTypeId: context.inspectionTypeId, semesterId: context.semesterId, weekId: context.weekId,
   departmentId: context.departmentId, attributionMode: 'DEPARTMENT', templateId: 'template-1', templateVersion: 3, status: 'PREVIEW_READY',
@@ -136,7 +136,7 @@ describe('AttendanceImportDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认导入 2 条记录' }))
     const dialog = (await screen.findByRole('button', { name: '确认写入草稿记录' })).closest<HTMLElement>('[role=dialog]')
     if (!dialog) throw new Error('Missing confirmation dialog')
-    expect(dialog).toHaveTextContent('到课率')
+    expect(dialog).toHaveTextContent('旷课')
     expect(dialog).toHaveTextContent('2026-2027 学年上学期')
     expect(dialog).toHaveTextContent('第 1 周')
     expect(dialog).toHaveTextContent('学习部')
@@ -164,7 +164,7 @@ describe('AttendanceImportDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认导入 2 条记录' }))
     fireEvent.click(await screen.findByRole('button', { name: '确认写入草稿记录' }))
     await screen.findByText('操作失败，请稍后重试')
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '确认写入到课率草稿' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '确认写入旷课草稿' })).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '确认导入 2 条记录' }))
     fireEvent.click(await screen.findByRole('button', { name: '确认写入草稿记录' }))
     await screen.findByText('已成功导入 2 条草稿记录')
@@ -195,7 +195,7 @@ describe('AttendanceImportDrawer', () => {
 
   it('rejects non-xlsx files before upload', async () => {
     setup()
-    const input = screen.getByLabelText('选择到课率 XLSX 文件')
+    const input = screen.getByLabelText('选择旷课 XLSX 文件')
 
     fireEvent.change(input, { target: { files: [new File(['csv'], 'attendance.csv', { type: 'text/csv' })] } })
     expect(await screen.findByText('仅支持无宏的 .xlsx 文件')).toBeInTheDocument()
@@ -203,7 +203,7 @@ describe('AttendanceImportDrawer', () => {
 
   it('accepts an xlsx file for upload', async () => {
     setup()
-    const input = screen.getByLabelText('选择到课率 XLSX 文件')
+    const input = screen.getByLabelText('选择旷课 XLSX 文件')
 
     fireEvent.change(input, { target: { files: [new File(['xlsx'], 'attendance.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })] } })
     expect(await screen.findByText('attendance.xlsx')).toBeInTheDocument()
@@ -224,7 +224,7 @@ describe('AttendanceImportDrawer', () => {
 	setup()
 
 	const summary = document.querySelector('.import-scope-summary')
-	expect(summary).toHaveTextContent('检查类型到课率')
+	expect(summary).toHaveTextContent('检查类型旷课')
 	expect(summary).toHaveTextContent('学期2026-2027 学年上学期')
 	expect(summary).toHaveTextContent('周次第 1 周')
 	expect(summary).toHaveTextContent('归属范围学习部')

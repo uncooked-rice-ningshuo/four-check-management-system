@@ -15,7 +15,7 @@
  SELECT a.number,code,CASE WHEN count(amount)=count(*) THEN sum(amount) END AS amount
  FROM amounts a JOIN students_page s USING(number) GROUP BY a.number,code
 ), rules AS (
- SELECT g.id,g.group_key,g.name,g.result_unit,g.sort_order,t.inspection_type_id,t.operator,t.conversion_factor,t.inspection_type_name,t.sort_order AS term_order,i.code
+ SELECT g.id,g.group_key,g.name,g.result_unit,g.sort_order,t.inspection_type_id,t.operator,t.conversion_factor,i.name AS inspection_type_name,t.sort_order AS term_order,i.code
  FROM discipline_rule_current cur JOIN discipline_rule_groups g ON g.version_id=cur.version_id
  JOIN discipline_rule_group_terms t ON t.group_id=g.id JOIN inspection_types i ON i.id=t.inspection_type_id
 ), grouped AS (

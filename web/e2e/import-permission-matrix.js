@@ -68,7 +68,7 @@ async (page) => {
     const memberPage = await owner.client.newPage()
     await memberPage.goto(base.replace('/api/v1','') + '/')
     await memberPage.getByRole('heading',{name:'工作台',exact:true}).waitFor()
-    check(await memberPage.getByRole('link',{name:'到课率检查',exact:true}).count() === 0, 'Denied navigation is visible')
+    check(await memberPage.getByRole('link',{name:'旷课检查',exact:true}).count() === 0, 'Denied navigation is visible')
     await memberPage.goto(base.replace('/api/v1','') + '/inspections/attendance')
     await memberPage.getByText('无权访问该业务',{exact:true}).waitFor()
     cases.push('单独 DENY 的真实浏览器导航隐藏且直达路由受限')

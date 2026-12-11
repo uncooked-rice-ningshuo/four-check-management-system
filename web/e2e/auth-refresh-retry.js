@@ -4,7 +4,7 @@ async(page)=>{
  const check=(ok,message)=>{if(!ok)throw new Error(message)}
  const before=(await page.context().cookies()).find(c=>c.name==='refresh_token')
  await page.getByRole('button',{name:'重试恢复登录',exact:true}).click()
- await page.getByRole('heading',{name:'到课率检查',exact:true}).waitFor()
+ await page.getByRole('heading',{name:'旷课检查',exact:true}).waitFor()
  const after=(await page.context().cookies()).find(c=>c.name==='refresh_token')
  check(!!after&&after.value!==before?.value,'Recovery did not rotate session')
  await page.getByRole('button',{name:/账户菜单$/}).click()

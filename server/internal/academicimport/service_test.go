@@ -47,6 +47,33 @@ func TestTemplateRoundTripsThroughLockedParser(t *testing.T) {
 	}
 }
 
+func TestParserAcceptsLegacyAttendanceMultiplierHeader(t *testing.T) {
+	content := workbookWithRows(t, [][]any{{"1", "2026-09-01", "2026-09-07", "开学周", "2"}})
+	book, err := excelize.OpenReader(bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	if err := book.SetCellValue(SheetName, "E3", "到课率违纪计入倍数"); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parser, err := NewParser(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workbook, err := parser.Parse("legacy-weeks.xlsx", legacy.Bytes())
+	if err != nil {
+		t.Fatalf("legacy header should be accepted: %v", err)
+	}
+	if len(workbook.Rows) != 1 || workbook.Rows[0].Values["attendance_penalty_multiplier"] != "2" {
+		t.Fatalf("parsed legacy workbook = %+v", workbook)
+	}
+}
+
 func TestTemplateShowsFieldFormatsAndExampleBeforeDataRows(t *testing.T) {
 	content, err := TemplateXLSX()
 	if err != nil {

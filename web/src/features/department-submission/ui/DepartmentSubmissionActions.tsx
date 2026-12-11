@@ -27,7 +27,7 @@ type Props = {
   onOpenRecord?: (id: string, status: string) => void
 }
 
-const typeLabels: Record<string, string> = { ATTENDANCE_RATE: '到课率', UNATTENDED_CLASSROOM: '无机课堂', MORNING_ATTENDANCE: '早锻炼/早签', LATE_RETURN: '晚归', DORMITORY_HYGIENE: '宿舍卫生', CLASSROOM_HYGIENE: '教室卫生', PUBLIC_DORMITORY_HYGIENE: '公共宿舍卫生', EVENING_SELF_STUDY: '晚自习' }
+const typeLabels: Record<string, string> = { ATTENDANCE_RATE: '旷课', UNATTENDED_CLASSROOM: '无机课堂', MORNING_ATTENDANCE: '早锻炼/早签', LATE_RETURN: '晚归', DORMITORY_HYGIENE: '宿舍卫生', CLASSROOM_HYGIENE: '教室卫生', PUBLIC_DORMITORY_HYGIENE: '公共宿舍卫生', EVENING_SELF_STUDY: '晚自习' }
 
 const labels: Record<DepartmentSubmission['status'], string> = {
   PENDING_REVIEW: '待部门审核', RETURNED: '已退回', CONFIRMED: '部门已确认',

@@ -7,18 +7,18 @@ async page => {
   const openMatrix = async () => {
     await page.goto(base + '/admin/organization')
     await choose(page, '选择配置部门', '大一年级部')
-    await page.getByRole('button', { name: '配置到课率角色权限', exact: true }).click()
-    return page.getByRole('dialog', { name: '到课率 · 角色权限', exact: true })
+    await page.getByRole('button', { name: '配置旷课角色权限', exact: true }).click()
+    return page.getByRole('dialog', { name: '旷课 · 角色权限', exact: true })
   }
   for (const withMajor of [false, true]) {
     const matrix = await openMatrix()
-    const toggle = matrix.getByRole('switch', { name: '大一年级部 到课率 委员 录入与提交', exact: true })
+    const toggle = matrix.getByRole('switch', { name: '大一年级部 旷课 委员 录入与提交', exact: true })
     if (!withMajor) {
       if (await toggle.getAttribute('aria-checked') !== 'false') throw Error('Legacy entry still enabled')
       await toggle.click()
     }
     await matrix.getByRole('button', { name: '委员录入与提交范围' }).click()
-    const form = page.getByRole('dialog', { name: '到课率 · 委员 · 录入与提交 · 操作范围' })
+    const form = page.getByRole('dialog', { name: '旷课 · 委员 · 录入与提交 · 操作范围' })
     if (!withMajor) {
       await form.getByRole('button', { name: '添加一组范围' }).click()
       await choose(form, '第1组年级', '2026级')
@@ -34,7 +34,7 @@ async page => {
   }
   const matrix = await openMatrix()
   await matrix.getByRole('button', { name: '委员录入与提交范围' }).click()
-  const form = page.getByRole('dialog', { name: '到课率 · 委员 · 录入与提交 · 操作范围' })
+  const form = page.getByRole('dialog', { name: '旷课 · 委员 · 录入与提交 · 操作范围' })
   await form.getByText('E2E faculty／E2E major', { exact: true }).first().waitFor()
   const fixture = __FIXTURE__
   const api = async (path, method, data, token, expected) => {

@@ -32,7 +32,7 @@ func recordColumns() []reportType {
 	date := field("日期", func(r reporting.Record) string { return r.Details.Date })
 	remark := field("备注", func(r reporting.Record) string { return r.Details.Remark })
 	return []reportType{
-		{"ATTENDANCE_RATE", "到课率检查情况", append(append([]column{}, common...), date, field("课程", func(r reporting.Record) string { return r.CurrentCourseName }), field("本周旷课学时", func(r reporting.Record) string { return number(r.Details.AbsenceHours) }), remark)},
+		{"ATTENDANCE_RATE", "旷课检查情况", append(append([]column{}, common...), date, field("课程", func(r reporting.Record) string { return r.CurrentCourseName }), field("本周旷课学时", func(r reporting.Record) string { return number(r.Details.AbsenceHours) }), remark)},
 		{"UNATTENDED_CLASSROOM", "无机课堂检查情况", append(append([]column{}, common...), date, field("课程", func(r reporting.Record) string { return r.CurrentCourseName }), field("节次", func(r reporting.Record) string { return r.Details.Period }), field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }), remark)},
 		{"MORNING_ATTENDANCE", "早锻炼早签检查情况", append(append([]column{}, common...), date, field("缺勤次数", func(r reporting.Record) string { return integer(r.Details.AbsenceCount) }), remark)},
 		{"EVENING_SELF_STUDY", "晚自习检查情况", append(append([]column{}, common...), date, field("节次", func(r reporting.Record) string { return r.Details.Period }), field("教室", func(r reporting.Record) string { return r.CurrentClassroomName }), remark)},

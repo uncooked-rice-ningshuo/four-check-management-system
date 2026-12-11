@@ -24,7 +24,7 @@ func TestRenderSelectedOutputsUseFrozenData(t *testing.T) {
 	}
 	defer book.Close()
 	names := book.GetSheetList()
-	if len(names) != 2 || names[0] != "到课率检查情况" || names[1] != "晚归检查情况" {
+	if len(names) != 2 || names[0] != "旷课检查情况" || names[1] != "晚归检查情况" {
 		t.Fatalf("sheets=%v", names)
 	}
 	for _, cell := range []struct {

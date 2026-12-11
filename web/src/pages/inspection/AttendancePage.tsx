@@ -198,12 +198,12 @@ export function AttendancePage() {
 	return <section className="attendance-page" aria-labelledby="attendance-title">
 		<div className="attendance-page-heading">
 			<div>
-				<Typography.Title id="attendance-title" level={2}>到课率检查</Typography.Title>
-				<Typography.Text type="secondary">按授权范围查询到课率记录；新增时单独选择录入目标。</Typography.Text>
+				<Typography.Title id="attendance-title" level={2}>旷课检查</Typography.Title>
+				<Typography.Text type="secondary">按授权范围查询旷课记录；新增时单独选择录入目标。</Typography.Text>
 			</div>
 		</div>
 		{(permissions.isError || currentWeek.isError) && <Alert role="alert" type="error" showIcon title="无法加载权限或当前周次，请稍后重试" />}
-		{filterOptions.isError && <Alert role="alert" type="error" showIcon title="无法加载到课率筛选项，请稍后重试" />}
+		{filterOptions.isError && <Alert role="alert" type="error" showIcon title="无法加载旷课筛选项，请稍后重试" />}
 		<ProTable<AttendanceRecord, AttendanceSearchValues>
 			key={`${attendanceTypeId}-${departmentId}-${semesterId}-${weekId}`}
 			className="attendance-records-table"
@@ -213,20 +213,20 @@ export function AttendancePage() {
 	      rowSelection={{ selectedRowKeys: selectedDrafts.map(record => record.id), onChange: (_, rows) => setSelection(rows), getCheckboxProps: record => ({ disabled: !canDelete(record) }) }}
 			loading={permissions.isLoading || currentWeek.isLoading || filterOptions.isLoading || records.isLoading}
 			dataSource={listReady && !records.isError ? records.data?.items ?? [] : []}
-			headerTitle={<Space size={10}><span>到课率记录</span><Tag color="blue">共 {records.data?.total ?? 0} 条</Tag><InspectionRecordOwnershipLegend /></Space>}
+			headerTitle={<Space size={10}><span>旷课记录</span><Tag color="blue">共 {records.data?.total ?? 0} 条</Tag><InspectionRecordOwnershipLegend /></Space>}
 			search={{ labelWidth: 'auto', defaultCollapsed: false }}
 			formRef={form}
 			form={{ initialValues: searchValues }}
 			onSubmit={values => { replaceSearch({ ...searchValues, ...values }); setDraftSemester(undefined) }}
 			onReset={() => { setSelectedGrade(''); replaceSearch({ semesterId, weekId }); setDraftSemester(undefined) }}
 			options={{ reload: () => void records.refetch(), density: true, setting: true }}
-			toolBarRender={() => [...(canImport ? [<Button key="manual" icon={<PlusOutlined aria-hidden />} disabled={!options} onClick={() => setManualOpen(true)}>新增记录</Button>, <Button key="import" type="primary" icon={<UploadOutlined aria-hidden />} disabled={!listReady} onClick={() => setDrawerOpen(true)} aria-label="批量导入到课率">批量导入</Button>] : []), ...((canSubmit || canReview) ? [<DepartmentSubmissionActions memberDepartmentIds={user?.systemRole === 'MEMBER' ? permissions.data?.departmentIds : undefined} memberDepartmentId={user?.systemRole === 'MEMBER' ? (user.primaryDepartmentId ?? '') : undefined} canSubmit={canSubmit} typeCode="ATTENDANCE_RATE" key="submissions" inspectionTypeId={attendanceTypeId} listScope={context} selected={selectedDrafts} canReview={canReview} onChanged={() => { setSelection([]); void records.refetch() }} onOpenRecord={(id) => setEditId(id)} />] : []), ...(selectedDrafts.length ? [<Button key="delete" danger onClick={() => setDeleting(selected.filter(item => item.status === 'DRAFT'))}>批量删除（{selectedDrafts.length}）</Button>] : [])]}
+			toolBarRender={() => [...(canImport ? [<Button key="manual" icon={<PlusOutlined aria-hidden />} disabled={!options} onClick={() => setManualOpen(true)}>新增记录</Button>, <Button key="import" type="primary" icon={<UploadOutlined aria-hidden />} disabled={!listReady} onClick={() => setDrawerOpen(true)} aria-label="批量导入旷课">批量导入</Button>] : []), ...((canSubmit || canReview) ? [<DepartmentSubmissionActions memberDepartmentIds={user?.systemRole === 'MEMBER' ? permissions.data?.departmentIds : undefined} memberDepartmentId={user?.systemRole === 'MEMBER' ? (user.primaryDepartmentId ?? '') : undefined} canSubmit={canSubmit} typeCode="ATTENDANCE_RATE" key="submissions" inspectionTypeId={attendanceTypeId} listScope={context} selected={selectedDrafts} canReview={canReview} onChanged={() => { setSelection([]); void records.refetch() }} onOpenRecord={(id) => setEditId(id)} />] : []), ...(selectedDrafts.length ? [<Button key="delete" danger onClick={() => setDeleting(selected.filter(item => item.status === 'DRAFT'))}>批量删除（{selectedDrafts.length}）</Button>] : [])]}
 			pagination={{ current: page, pageSize, total: records.data?.total ?? 0, showSizeChanger: true, showQuickJumper: true, showTotal: total => `共 ${total} 条`, onChange: (nextPage, nextPageSize) => replaceSearch(searchValues, nextPage, nextPageSize) }}
 			scroll={{ x: 1320 }}
-			locale={{ emptyText: records.isError ? <Alert role="alert" type={error?.status === 403 ? 'warning' : 'error'} showIcon title={importErrorMessage(error?.code)} action={<Button onClick={() => records.refetch?.()}>重试</Button>} /> : <Empty description={listReady ? '当前范围暂无到课率记录' : '请选择学期和周次'} /> }}
+			locale={{ emptyText: records.isError ? <Alert role="alert" type={error?.status === 403 ? 'warning' : 'error'} showIcon title={importErrorMessage(error?.code)} action={<Button onClick={() => records.refetch?.()}>重试</Button>} /> : <Empty description={listReady ? '当前范围暂无旷课记录' : '请选择学期和周次'} /> }}
 		/>
 		{(editId || deleting.length > 0) && <AttendanceMutationDialogs editId={editId} deleting={deleting} memberDepartmentId={user?.systemRole === 'MEMBER' && (permissions.data?.departmentIds?.length ?? 1) === 1 ? user.primaryDepartmentId : undefined} isSuperAdmin={!!user?.isSuperAdmin || user?.systemRole === 'ADMIN'} onClose={() => { setEditId(undefined); setDeleting([]); setSelection([]) }} />}
-		{manualOpen && options && <CourseCreatePanel inspectionTypeId={options.inspectionType.id} typeCode="ATTENDANCE_RATE" title="到课率" memberDepartmentId={user?.systemRole === 'MEMBER' && (permissions.data?.departmentIds?.length ?? 1) === 1 ? user.primaryDepartmentId : undefined} isSuperAdmin={!!user?.isSuperAdmin || user?.systemRole === 'ADMIN'} onClose={() => setManualOpen(false)} />}
+		{manualOpen && options && <CourseCreatePanel inspectionTypeId={options.inspectionType.id} typeCode="ATTENDANCE_RATE" title="旷课" memberDepartmentId={user?.systemRole === 'MEMBER' && (permissions.data?.departmentIds?.length ?? 1) === 1 ? user.primaryDepartmentId : undefined} isSuperAdmin={!!user?.isSuperAdmin || user?.systemRole === 'ADMIN'} onClose={() => setManualOpen(false)} />}
 		{drawerOpen && attendanceTypeId && <InspectionImportScopePanel
 			typeCode="ATTENDANCE_RATE"
 			inspectionTypeId={attendanceTypeId}

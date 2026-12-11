@@ -10,6 +10,7 @@ const emptyValue = '—'
 const personRecordTypes = new Set(['ATTENDANCE_RATE', 'UNATTENDED_CLASSROOM', 'EVENING_SELF_STUDY', 'MORNING_ATTENDANCE', 'LATE_RETURN'])
 const hygieneRecordTypes = new Set(['DORMITORY_HYGIENE', 'CLASSROOM_HYGIENE', 'PUBLIC_DORMITORY_HYGIENE'])
 const reportTypeCodesByName: Record<string, string> = {
+  '旷课': 'ATTENDANCE_RATE',
   '到课率': 'ATTENDANCE_RATE',
   '无机课堂': 'UNATTENDED_CLASSROOM',
   '晚自习': 'EVENING_SELF_STUDY',
@@ -22,6 +23,11 @@ const reportTypeCodesByName: Record<string, string> = {
 
 export function reportRecordTypeCodeForName(inspectionTypeName?: string) {
   return inspectionTypeName ? reportTypeCodesByName[inspectionTypeName] : undefined
+}
+
+export function displayReportInspectionTypeName(inspectionTypeName?: string, inspectionTypeCode?: string) {
+  if (inspectionTypeCode === 'ATTENDANCE_RATE' || inspectionTypeName?.trim() === '到课率') return '旷课'
+  return inspectionTypeName ?? ''
 }
 
 export function reportRecordUsesPersonFilters(recordTypeCode?: string) {
@@ -186,7 +192,7 @@ function personRecordSections(record: ReportingRecord): ReportRecordDisplaySecti
   }
 
   const eventTitle: Record<string, string> = {
-    ATTENDANCE_RATE: '到课情况',
+    ATTENDANCE_RATE: '旷课情况',
     UNATTENDED_CLASSROOM: '无机课堂情况',
     EVENING_SELF_STUDY: '晚自习情况',
     MORNING_ATTENDANCE: '考勤情况',
@@ -289,7 +295,7 @@ function personColumns(recordTypeCode: string): ColumnsType<ReportingRecord> {
       { title: '课程与地点', key: 'courseAndClassroom', width: 240, render: (_value, record) => groupedTableValue([
         requiredField('course', '课程', record.currentCourseName), requiredField('classroom', '教室', record.currentClassroomName),
       ]) },
-      { title: recordTypeCode === 'ATTENDANCE_RATE' ? '到课情况' : '课堂情况', key: 'attendanceDetails', width: 260,
+      { title: recordTypeCode === 'ATTENDANCE_RATE' ? '旷课情况' : '课堂情况', key: 'attendanceDetails', width: 260,
         render: (_value, record) => groupedTableValue(personEventFields(record)) },
     ]
   }

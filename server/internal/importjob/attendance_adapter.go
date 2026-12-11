@@ -147,7 +147,7 @@ func (a *AttendanceAdapter) Validate(ctx context.Context, scope AttendanceImport
 	if (scope.TypeCode == inspection.InspectionTypeAttendance || scope.TypeCode == inspection.InspectionTypeUnattended) && references.WeekPenaltyMultiplier == nil {
 		return AttendanceValidationResult{}, inspection.ErrAttendancePenaltyUnconfigured
 	}
-	recordLabel := "到课率"
+	recordLabel := "旷课"
 	duplicateHint := "核对学生、日期和规范化节次，保留正确的一行"
 	if scope.TypeCode == "UNATTENDED_CLASSROOM" {
 		recordLabel = "无机课堂"
@@ -322,7 +322,7 @@ func (a *AttendanceAdapter) validateRow(scope AttendanceImportScope, references 
 		AbsenceHours: hours, PeriodText: period, Remark: remark, ImportBatchID: scope.ImportBatchID, CreatedBy: scope.CreatedBy,
 	})
 	if err != nil {
-		message, suggestion := "到课率记录不符合当前周次规则", "核对日期、时间和业务上下文"
+		message, suggestion := "旷课记录不符合当前周次规则", "核对日期、时间和业务上下文"
 		if unattended {
 			message, suggestion = "无机课堂记录不符合当前周次规则", "核对学生、课程节次和周次范围"
 		}

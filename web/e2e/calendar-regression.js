@@ -175,7 +175,7 @@ async (page) => {
   dialog = await openWeek('浏览器回归 A')
   await waitValue(dialog.getByLabel('周次', { exact: true }), '1')
   await dialog.getByLabel('周次', { exact: true }).fill('3')
-  await dialog.getByRole('combobox', { name: '到课率违纪计入倍数' }).click()
+  await dialog.getByRole('combobox', { name: '旷课违纪计入倍数' }).click()
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '教学礼拜周（2 倍）' }).click()
   await submit(dialog, '/academic/weeks/', 200)
   await dialog.waitFor({ state: 'hidden' })

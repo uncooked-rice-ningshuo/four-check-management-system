@@ -1,5 +1,5 @@
 async (page) => {
- const drawer=page.getByRole('dialog',{name:'批量导入到课率',exact:true})
+ const drawer=page.getByRole('dialog',{name:'批量导入旷课',exact:true})
  const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/v1/imports/attendance')&&r.request().method()==='POST'),drawer.getByRole('button',{name:'上传并生成预览'}).click()])
  if(response.status()!==201)throw new Error('Upload retry failed')
  const batch=await response.json()

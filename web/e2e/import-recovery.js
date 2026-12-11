@@ -16,9 +16,9 @@ async (page) => {
   await page.goto(base + '/')
   await page.getByRole('heading', {name:'工作台',exact:true}).waitFor()
   await revealInspectionMenu()
-  await page.getByRole('link', {name:'到课率检查',exact:true}).click()
-  await page.getByRole('button', { name:'批量导入到课率',exact:true }).click()
-  const drawer = page.getByRole('dialog', { name:'批量导入到课率',exact:true })
+  await page.getByRole('link', {name:'旷课检查',exact:true}).click()
+  await page.getByRole('button', { name:'批量导入旷课',exact:true }).click()
+  const drawer = page.getByRole('dialog', { name:'批量导入旷课',exact:true })
   await drawer.getByRole('combobox', { name:'导入目标部门' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('学习部', {exact:true}).click()
   const upload = async file => {
@@ -35,11 +35,11 @@ async (page) => {
   await drawer.getByText('仅错误',{exact:true}).click()
   await drawer.getByRole('cell',{name:'UNKNOWN',exact:true}).waitFor()
   await drawer.getByRole('button',{name:'重新上传文件',exact:true}).click()
-  let restart = page.getByRole('dialog',{name:'重新上传到课率文件？'})
+  let restart = page.getByRole('dialog',{name:'重新上传旷课文件？'})
   await restart.getByRole('button',{name:'返回预览'}).click()
   await drawer.getByRole('cell',{name:'UNKNOWN',exact:true}).waitFor()
   await drawer.getByRole('button',{name:'重新上传文件',exact:true}).click()
-  restart = page.getByRole('dialog',{name:'重新上传到课率文件？'})
+  restart = page.getByRole('dialog',{name:'重新上传旷课文件？'})
   await restart.getByText(/原批次和审计记录会保留/).waitFor()
   await restart.getByRole('button',{name:'保留原批次并重新上传'}).click()
   await drawer.getByRole('button',{name:'上传并生成预览'}).waitFor()
@@ -53,10 +53,10 @@ async (page) => {
 
   const openConfirmation = async () => {
     await drawer.getByRole('button',{name:'确认导入 2 条记录'}).click()
-    const dialog = page.getByRole('dialog',{name:'确认写入到课率草稿'})
+    const dialog = page.getByRole('dialog',{name:'确认写入旷课草稿'})
     await dialog.waitFor()
     const text = await dialog.innerText()
-    for (const label of ['到课率','浏览器回归学期','第 3 周','学习部','2 条草稿记录']) check(text.includes(label), 'Missing scope label: ' + label)
+    for (const label of ['旷课','浏览器回归学期','第 3 周','学习部','2 条草稿记录']) check(text.includes(label), 'Missing scope label: ' + label)
     check(!/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text), 'Confirmation exposes internal IDs')
     return dialog
   }

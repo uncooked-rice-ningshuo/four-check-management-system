@@ -73,7 +73,7 @@ async (page) => {
   await chooseOption('学年', '2026-2027 学年')
   await chooseOption('学期', '浏览器回归学期')
   await chooseOption('周次', '第 1 周')
-  await chooseOption('检查类型', '到课率')
+  await chooseOption('检查类型', '旷课')
   await page.getByRole('textbox', { name: '授权说明' }).fill('隔离浏览器验收：配置本周到课率通报范围')
 
   const createdPermissionRuleResponse = page.waitForResponse(response => {
@@ -88,7 +88,7 @@ async (page) => {
     createdPermission.scope.inspectionTypeId === '30000000-0000-0000-0000-000000000001' &&
     !createdPermission.scope.departmentId && !createdPermission.scope.classId && !createdPermission.scope.grade,
   `Permission UI saved an unexpected report scope: ${JSON.stringify(createdPermission.scope)}`)
-  await page.getByText(/检查类型：到课率/).waitFor()
+  await page.getByText(/检查类型：旷课/).waitFor()
   cases.push('系统管理员通过用户权限详情页面新增 REPORT_VIEW，并保存学年、学期、周次和检查类型范围')
   await page.getByText('权限规则已保存', { exact: true }).waitFor({ state: 'hidden' })
 

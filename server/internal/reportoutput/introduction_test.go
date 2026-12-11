@@ -205,7 +205,7 @@ func TestWordFooterCustomEditableField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	footer := wordFooterDocumentXML(document, "示例学期", 9)
+	footer := wordFooterDocumentXML(document, "示例学期", 9, 15038)
 	if !strings.Contains(footer, "学院办公室") || !strings.Contains(footer, `<w:tbl>`) || !strings.Contains(footer, `w:instr="PAGE"`) {
 		t.Fatalf("custom footer lost text or page field: %s", footer)
 	}
@@ -218,7 +218,7 @@ func TestWordFooterCustomEditableField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threeZoneFooter := wordFooterDocumentXML(threeZoneDocument, "2025-2026 二学期", 8)
+	threeZoneFooter := wordFooterDocumentXML(threeZoneDocument, "2025-2026 二学期", 8, 15038)
 	for _, expected := range []string{"2025-2026 二学期", "第8周", `w:instr="PAGE"`, `w:instr="NUMPAGES"`, `<w:tbl>`} {
 		if !strings.Contains(threeZoneFooter, expected) {
 			t.Fatalf("footer missing %q: %s", expected, threeZoneFooter)

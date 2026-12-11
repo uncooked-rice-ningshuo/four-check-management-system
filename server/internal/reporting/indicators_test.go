@@ -104,6 +104,7 @@ func TestApplyReportSourceStatesDistinguishesZeroAndMissing(t *testing.T) {
 			{InspectionTypeID: "morning", InspectionTypeCode: inspection.InspectionTypeMorning, ZeroReceiptCount: 1, DataStatus: "CONFIRMED_ZERO_RECORD_RECEIPT"},
 			{InspectionTypeID: "late", InspectionTypeCode: inspection.InspectionTypeLateReturn, DataStatus: "NO_CONFIRMED_DATA"},
 		},
+		IncompleteCells: []IncompleteReportCell{{InspectionTypeID: "late", InspectionType: "晚归"}},
 		Indicators: &ReportIndicators{
 			IncludedTypeCodes: []string{inspection.InspectionTypeAttendance, inspection.InspectionTypeMorning, inspection.InspectionTypeLateReturn},
 			Classes: []ReportClassIndicators{{ClassID: "class-a", ReportIndicatorValues: ReportIndicatorValues{
@@ -115,5 +116,27 @@ func TestApplyReportSourceStatesDistinguishesZeroAndMissing(t *testing.T) {
 	got := content.Indicators.Classes[0].SourceStates
 	if got[inspection.InspectionTypeAttendance] != "CONFIRMED_WITH_RECORDS" || got[inspection.InspectionTypeMorning] != "CONFIRMED_ZERO" || got[inspection.InspectionTypeLateReturn] != "SOURCE_INCOMPLETE" {
 		t.Fatalf("class source states = %+v", got)
+	}
+}
+
+// An empty cell from a department that carried no obligation this week is
+// "no data", not an unfinished source: it must not blank every class's metrics.
+func TestApplyReportSourceStatesIgnoresUnrequiredEmptyCell(t *testing.T) {
+	content := &ReportVersionContent{
+		StatisticsRuleVersion: "WEEKLY_INDICATORS_V2",
+		Rows: []ReportCountRow{
+			{InspectionTypeID: "attendance", InspectionTypeCode: inspection.InspectionTypeAttendance, DataStatus: "NO_CONFIRMED_DATA"},
+		},
+		Indicators: &ReportIndicators{
+			IncludedTypeCodes: []string{inspection.InspectionTypeAttendance},
+			Classes:           []ReportClassIndicators{{ClassID: "class-a"}},
+		},
+	}
+	ApplyReportSourceStates(content)
+	if got := content.Indicators.SourceStates[inspection.InspectionTypeAttendance]; got != "CONFIRMED_ZERO" {
+		t.Fatalf("optional empty cell degraded the type: %q", got)
+	}
+	if got := content.Indicators.Classes[0].SourceStates[inspection.InspectionTypeAttendance]; got != "CONFIRMED_ZERO" {
+		t.Fatalf("class state = %q", got)
 	}
 }

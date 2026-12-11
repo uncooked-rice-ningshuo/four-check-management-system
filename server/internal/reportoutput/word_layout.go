@@ -128,10 +128,17 @@ func wordFooterLayoutXML(value, layout string) string {
 	}
 }
 
-func wordFooterDocumentXML(document IntroductionDocument, semesterName string, weekNo int) string {
+// tableWidth is the section's text width in twips. Word ignores percentage
+// column widths in footers and autofits to the text, leaving the centre cell
+// nowhere near the page centre, so the three columns are fixed in twips.
+func wordFooterDocumentXML(document IntroductionDocument, semesterName string, weekNo int, tableWidth int) string {
 	if document.FooterLayout != "custom" {
 		return wordFooterLayoutXML(document.FooterText, document.FooterLayout)
 	}
+	if tableWidth <= 0 {
+		tableWidth = 15038
+	}
+	third := tableWidth / 3
 	const open = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">`
 	chinesePages := wordPageNumberFormat(document) != ""
 	runs := func(value string) string {
@@ -194,9 +201,10 @@ func wordFooterDocumentXML(document IntroductionDocument, semesterName string, w
 				segments = []string{segments[0], "", segments[1]}
 			}
 			cell := func(cellAlign, content string) string {
-				return `<w:tc><w:tcPr><w:tcW w:w="1666" w:type="pct"/></w:tcPr>` + paragraph(cellAlign, content) + `</w:tc>`
+				return fmt.Sprintf(`<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr>`, third) + paragraph(cellAlign, content) + `</w:tc>`
 			}
-			output.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>` + cell("left", runs(segments[0])) + cell("center", runs(segments[1])) + cell("right", runs(segments[2])) + `</w:tr></w:tbl>`)
+			grid := fmt.Sprintf(`<w:tblGrid><w:gridCol w:w="%d"/><w:gridCol w:w="%d"/><w:gridCol w:w="%d"/></w:tblGrid>`, third, third, third)
+			output.WriteString(fmt.Sprintf(`<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr>`, tableWidth) + grid + `<w:tr>` + cell("left", runs(segments[0])) + cell("center", runs(segments[1])) + cell("right", runs(segments[2])) + `</w:tr></w:tbl>`)
 		} else {
 			output.WriteString(paragraph(align, runs(line)))
 		}
@@ -353,7 +361,7 @@ func renderIntroductionWithCellSize(document IntroductionDocument, cellSize stri
 	return output.String()
 }
 
-func wordColumnWidths(columns []column) []int {
+func wordColumnWidths(columns []column, compactClasses bool) []int {
 	weights := make([]int, len(columns))
 	total := 0
 	for index, item := range columns {
@@ -367,6 +375,28 @@ func wordColumnWidths(columns []column) []int {
 			weight = 20
 		case "学号", "日期":
 			weight = 16
+		}
+		// A class-summary attachment prints 计一 instead of 计算机科学与技术一班,
+		// so the freed width goes to the columns that used to wrap.
+		if compactClasses {
+			switch item.title {
+			case "班级":
+				weight = 10
+			case "年级", "班主任":
+				// Grade holds "2023级" and the teacher column is often empty;
+				// their spare width goes to the long headers below.
+				weight = 9
+			case "缺课同学", "缺到人员", "违纪学生", "缺勤学生":
+				// Four or five names joined by 、 must stay on one line; the
+				// row grows automatically when a cell really needs more.
+				weight = 31
+			case "课程":
+				weight = 26
+			case "缺课总课时", "缺勤总次数":
+				// Just enough for the 15pt bold header on one line; the rest of
+				// the freed width belongs to the student-name column.
+				weight = 15
+			}
 		}
 		weights[index] = weight
 		total += weight
@@ -384,19 +414,152 @@ func wordColumnWidths(columns []column) []int {
 	return widths
 }
 
+// wordClassCellsShort reports whether the class column already holds the short
+// form; the column is only narrowed when every cell still fits on one line.
+func wordClassCellsShort(lines [][]string, columns []column) bool {
+	index := -1
+	for position, item := range columns {
+		if item.title == "班级" {
+			index = position
+			break
+		}
+	}
+	if index < 0 {
+		return false
+	}
+	for _, line := range lines {
+		if index >= len(line) || utf8.RuneCountInString(strings.TrimSpace(line[index])) > 4 {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	// Row heights are the minimum heights written to <w:trHeight>. A class with
+	// nothing to report keeps one tight line so a clean week stays short; a
+	// class with a violation keeps the roomier reference height.
+	wordCompactRowHeight = 420
+	wordRegularRowHeight = 600
+	wordRowLineStep      = 340
+	// Above this height a row stops sharing the page's regular height.
+	wordRegularRowLimit = 2000
+)
+
+// Vertical space one table page spends outside its data rows: the title
+// paragraph, the repeated header row, the paragraph that carries the page
+// break, and a small allowance for borders.
+const (
+	wordPageTitleHeight  = 760
+	wordPageHeaderHeight = 600
+	// The paragraph holding the page break lands on the continuation page and
+	// still occupies a line there, so every page after the first must leave room.
+	wordPageTrailingHeight = 360
+	// Word renders each row slightly taller than its trHeight minimum, by a
+	// little over half a point; ignoring this made a table that the model
+	// considered full spill a row onto the next page and repeat its header.
+	wordRowHeightAllowance = 30
+)
+
+// wordLayout carries the page geometry a table is written into. Pagination must
+// follow the real page box: a fixed budget used to leave roughly a third of a
+// landscape page empty on every page.
+type wordLayout struct {
+	width  int  // table width in twips
+	usable int  // content height of the page in twips
+	titled bool // this renderer writes the attachment title above the table
+}
+
+func wordPageLayout(orientation string, margins PageMargins) wordLayout {
+	pageWidth, pageHeight := 11906, 16838
+	if orientation == "landscape" {
+		pageWidth, pageHeight = 16838, 11906
+	}
+	return wordLayout{width: pageWidth - margins.Left - margins.Right, usable: pageHeight - margins.Top - margins.Bottom}
+}
+
+// rowBudget is the height available to data rows on the first page of a table
+// and on its continuation pages. Only the renderer's own title repeats, so a
+// continuation page without a title must not reserve room for one; the floor
+// keeps a misconfigured (tiny) page from producing one row per page.
+func (layout wordLayout) rowBudget(first bool) int {
+	overhead := wordPageTrailingHeight + wordPageHeaderHeight
+	if first || layout.titled {
+		overhead += wordPageTitleHeight
+	}
+	budget := layout.usable - overhead
+	if budget < 2400 {
+		budget = 2400
+	}
+	return budget
+}
+
+// wordTextWidth estimates the printed width of a cell value in twips at 12pt
+// FangSong: a Han character is one em (240 twips) and an ASCII glyph about half.
+func wordTextWidth(value string) int {
+	width := 0
+	for _, letter := range value {
+		if letter < 0x2e80 {
+			width += 120
+		} else {
+			width += 240
+		}
+	}
+	return width
+}
+
 func estimatedRowHeight(values []string, widths []int) int {
 	maxLines := 1
 	for index, value := range values {
-		charsPerLine := (widths[index] - 160) / 280
-		if charsPerLine < 3 {
-			charsPerLine = 3
+		// The default cell margins take 216 twips before any glyph fits.
+		available := widths[index] - 216
+		if available < 240 {
+			available = 240
 		}
-		lines := (utf8.RuneCountInString(value) + charsPerLine - 1) / charsPerLine
+		lines := (wordTextWidth(value) + available - 1) / available
 		if lines > maxLines {
 			maxLines = lines
 		}
 	}
-	return 600 + (maxLines-1)*340
+	return wordRegularRowHeight + (maxLines-1)*wordRowLineStep
+}
+
+// wordQuietRow reports whether a class row carries no violation. Empty absence
+// cells are filled with 无 only when the table is written, so both an empty and
+// an explicit 无 mean the class is clean.
+func wordQuietRow(values []string, columns []column) bool {
+	found := false
+	for index, item := range columns {
+		if index >= len(values) {
+			break
+		}
+		value := strings.TrimSpace(values[index])
+		switch item.title {
+		case "缺课同学", "缺到人员", "违纪学生", "缺勤学生":
+			found = true
+			if value != "" && value != "无" {
+				return false
+			}
+		case "缺课总课时", "缺勤总次数", "违规次数", "缺勤次数":
+			found = true
+			if value != "" && value != "0" {
+				return false
+			}
+		}
+	}
+	return found
+}
+
+func wordNaturalRowHeights(lines [][]string, widths []int, columns []column) []int {
+	heights := make([]int, len(lines))
+	for index, line := range lines {
+		height := estimatedRowHeight(line, widths)
+		if height <= wordRegularRowHeight && wordQuietRow(line, columns) {
+			height = wordCompactRowHeight
+		}
+		heights[index] = height
+	}
+	return heights
 }
 
 type wordTablePage struct {
@@ -404,18 +567,31 @@ type wordTablePage struct {
 	rowHeights []int
 }
 
-func equalizedWordRowHeights(natural []int, regularLimit int) []int {
-	regularHeight := 0
+// Quiet rows form their own shorter band; every other row on the page shares
+// the tallest regular height so a wrapped class name does not make the table
+// ragged, and a row above the cap keeps its own height.
+func equalizedWordRowHeights(natural []int, compactLimit, regularLimit int) []int {
+	compactHeight, regularHeight := 0, 0
 	for _, height := range natural {
-		if height <= regularLimit && height > regularHeight {
-			regularHeight = height
+		switch {
+		case height <= compactLimit:
+			if height > compactHeight {
+				compactHeight = height
+			}
+		case height <= regularLimit:
+			if height > regularHeight {
+				regularHeight = height
+			}
 		}
 	}
 	result := make([]int, len(natural))
 	for index, height := range natural {
-		if height <= regularLimit {
+		switch {
+		case height <= compactLimit:
+			result[index] = compactHeight
+		case height <= regularLimit:
 			result[index] = regularHeight
-		} else {
+		default:
 			result[index] = height
 		}
 	}
@@ -424,37 +600,34 @@ func equalizedWordRowHeights(natural []int, regularLimit int) []int {
 
 // A regular row shares its page's largest regular height; a taller row keeps
 // its own height and may share the remaining space with other rows.
-func paginateWordRowHeights(natural []int, pageBudget, regularLimit int) [][]int {
+func paginateWordRowHeights(natural []int, firstBudget, nextBudget, compactLimit, regularLimit int) [][]int {
 	pages := make([][]int, 0, 1)
 	page := make([]int, 0)
+	budget := firstBudget
 	for _, height := range natural {
 		candidate := append(append([]int(nil), page...), height)
-		used := 0
-		for _, displayed := range equalizedWordRowHeights(candidate, regularLimit) {
+		used := len(candidate) * wordRowHeightAllowance
+		for _, displayed := range equalizedWordRowHeights(candidate, compactLimit, regularLimit) {
 			used += displayed
 		}
-		if len(page) > 0 && used > pageBudget {
-			pages = append(pages, equalizedWordRowHeights(page, regularLimit))
+		if len(page) > 0 && used > budget {
+			pages = append(pages, equalizedWordRowHeights(page, compactLimit, regularLimit))
 			page = []int{height}
+			budget = nextBudget
 		} else {
 			page = candidate
 		}
 	}
 	if len(page) > 0 {
-		pages = append(pages, equalizedWordRowHeights(page, regularLimit))
+		pages = append(pages, equalizedWordRowHeights(page, compactLimit, regularLimit))
 	}
 	return pages
 }
 
 // Hard page boundaries keep grade merges from continuing into a new page.
-func paginateWordRows(lines [][]string, widths []int) []wordTablePage {
-	const pageBudget = 6500
-	const regularRowLimit = 2000 // About 31% of the data-row budget, below half a page.
-	natural := make([]int, len(lines))
-	for index, line := range lines {
-		natural[index] = estimatedRowHeight(line, widths)
-	}
-	pageHeights := paginateWordRowHeights(natural, pageBudget, regularRowLimit)
+func paginateWordRows(lines [][]string, widths []int, columns []column, layout wordLayout) []wordTablePage {
+	natural := wordNaturalRowHeights(lines, widths, columns)
+	pageHeights := paginateWordRowHeights(natural, layout.rowBudget(true), layout.rowBudget(false), wordCompactRowHeight, wordRegularRowLimit)
 	pages := make([]wordTablePage, 0, len(pageHeights))
 	start := 0
 	for _, heights := range pageHeights {

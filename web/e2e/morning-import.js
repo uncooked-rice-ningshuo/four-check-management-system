@@ -217,7 +217,7 @@ async (page) => {
   check(revised.id === uiBatch.id && revised.revisionNo === 2 && revised.recordIds[0] === uiBatch.recordIds[0], 'Unchanged retry did not preserve original batch and advance revision')
   await resubmit.waitFor({ state: 'hidden' })
   await submissions.getByText('待部门审核').waitFor()
-  await submissions.getByRole('button', { name: '确认', exact: true }).click()
+  await submissions.getByRole('button', { name: '确认审核', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: '确认该批次？' })
   await confirm.getByRole('button', { name: '确认批次' }).click()
   await confirm.waitFor({ state: 'hidden' })

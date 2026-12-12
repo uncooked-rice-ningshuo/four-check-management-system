@@ -28,6 +28,9 @@ vi.mock('../../app/providers/authContext', () => ({
 vi.mock('../../features/attendance/hooks/useAttendancePermissions', () => ({
   useAttendancePermissions: () => permissionsQuery(),
 }))
+vi.mock('../../features/attendance/hooks/useInspectionNavigationContext', () => ({
+  useInspectionNavigationContext: (typeCode: string) => ({ data: { inspectionTypeId: typeCode, items: [] }, isLoading: false, isError: false }),
+}))
 
 describe('超级管理员页面', () => {
   beforeEach(() => {

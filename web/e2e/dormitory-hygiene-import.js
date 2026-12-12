@@ -239,7 +239,7 @@ async (page) => {
   await resubmit.getByRole('button', { name: '重新提交' }).click()
   await resubmit.waitFor({ state: 'hidden' })
   await submissions.getByText('待部门审核').waitFor()
-  await submissions.getByRole('button', { name: '确认', exact: true }).click()
+  await submissions.getByRole('button', { name: '确认审核', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: '确认该批次？' })
   await confirm.getByRole('button', { name: '确认批次' }).click()
   await confirm.waitFor({ state: 'hidden' })

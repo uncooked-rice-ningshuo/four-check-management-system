@@ -65,7 +65,7 @@ func (r *reportWorkflowRepositoryStub) TransitionReport(_ context.Context, _ str
 	return r.transition, r.transitionErr
 }
 
-func TestGenerateDraftUsesOnlyConfirmedCountsAndRejectsIncompleteCells(t *testing.T) {
+func TestGenerateDraftUsesOnlyConfirmedCountsWithoutObligationGate(t *testing.T) {
 	period := PeriodOption{AcademicYearID: "a0000000-0000-0000-0000-000000000002", SemesterID: reportTestSemester, WeekID: reportTestWeek}
 	grant := permission.EffectivePermission{Action: permission.ActionReportView, Effect: permission.EffectAllow}
 	generate := permission.EffectivePermission{Action: permission.ActionReportGenerate, Effect: permission.EffectAllow}
@@ -76,12 +76,11 @@ func TestGenerateDraftUsesOnlyConfirmedCountsAndRejectsIncompleteCells(t *testin
 	repository := &reportWorkflowRepositoryStub{reportingRepositoryStub: &reportingRepositoryStub{summary: summary}}
 	service := NewService(repository, reportingPermissionsStub{result: permission.EffectiveResult{Permissions: []permission.EffectivePermission{grant, generate}}})
 	_, err := service.GenerateDraft(context.Background(), reportTestActor, GenerateDraftInput{SemesterID: reportTestSemester, WeekID: reportTestWeek}, audit.Metadata{})
-	var incomplete *IncompleteReportError
-	if !errors.As(err, &incomplete) || len(incomplete.Cells) != 1 || incomplete.Cells[0].DepartmentName != "学习部" {
-		t.Fatalf("incomplete generation error = %#v", err)
+	if err != nil {
+		t.Fatalf("draft should not be blocked by an obligation: %v", err)
 	}
-	if repository.draftCommand.ActorID != "" {
-		t.Fatal("incomplete cell reached repository")
+	if repository.draftCommand.ActorID == "" || len(repository.draftCommand.Content.IncompleteCells) != 0 {
+		t.Fatal("generation retained an obligation gate")
 	}
 
 	repository.summary.Rows[0].ConfirmedBatchCount = 0
@@ -98,42 +97,18 @@ func TestGenerateDraftUsesOnlyConfirmedCountsAndRejectsIncompleteCells(t *testin
 	}
 }
 
-func TestGenerateDraftForceRequiresReasonAndScopedForcePermission(t *testing.T) {
+func TestGenerateDraftRejectsObsoleteForceRequest(t *testing.T) {
 	period := PeriodOption{AcademicYearID: "a0000000-0000-0000-0000-000000000002", SemesterID: reportTestSemester, WeekID: reportTestWeek}
 	view := permission.EffectivePermission{Action: permission.ActionReportView, Effect: permission.EffectAllow}
 	generate := permission.EffectivePermission{Action: permission.ActionReportGenerate, Effect: permission.EffectAllow}
-	force := permission.EffectivePermission{Action: permission.ActionReportForceGenerate, Effect: permission.EffectAllow}
 	rows := []SummaryRow{{DepartmentID: reportTestDepartment, DepartmentName: "学习部", InspectionTypeID: reportTestType,
 		InspectionTypeName: "到课率", IsRequired: true}}
 	repository := &reportWorkflowRepositoryStub{reportingRepositoryStub: &reportingRepositoryStub{summary: Summary{Period: period, Rows: rows}}}
 	permissions := reportingPermissionsStub{result: permission.EffectiveResult{Permissions: []permission.EffectivePermission{view, generate}}}
 	service := NewService(repository, permissions)
 	if _, err := service.GenerateDraft(context.Background(), reportTestActor, GenerateDraftInput{SemesterID: reportTestSemester,
-		WeekID: reportTestWeek, Force: true}, audit.Metadata{}); !errors.Is(err, ErrInvalidReportRequest) {
-		t.Fatalf("force without reason error = %v", err)
-	}
-	if _, err := service.GenerateDraft(context.Background(), reportTestActor, GenerateDraftInput{SemesterID: reportTestSemester,
-		WeekID: reportTestWeek, Force: true, Reason: "紧急出稿"}, audit.Metadata{}); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("force without dedicated permission error = %v", err)
-	}
-	permissions.result.Permissions = append(permissions.result.Permissions, force)
-	service = NewService(repository, permissions)
-	if _, err := service.GenerateDraft(context.Background(), reportTestActor, GenerateDraftInput{SemesterID: reportTestSemester,
-		WeekID: reportTestWeek, Force: true, Reason: "紧急出稿"}, audit.Metadata{}); err != nil {
-		t.Fatalf("authorized force generation: %v", err)
-	}
-	if repository.draftCommand.ForceReason != "紧急出稿" || len(repository.draftCommand.Content.IncompleteCells) != 1 {
-		t.Fatalf("force generation metadata = %+v", repository.draftCommand)
-	}
-	completeSummary := Summary{Period: period, Rows: []SummaryRow{{
-		DepartmentID: reportTestDepartment, DepartmentName: "学习部", InspectionTypeID: reportTestType,
-		InspectionTypeName: "到课率", IsRequired: true, ConfirmedBatchCount: 1, ZeroRecordConfirmedBatchCount: 1,
-	}}}
-	completeRepository := &reportWorkflowRepositoryStub{reportingRepositoryStub: &reportingRepositoryStub{summary: completeSummary}}
-	completeService := NewService(completeRepository, reportingPermissionsStub{result: permission.EffectiveResult{Permissions: []permission.EffectivePermission{view, generate, force}}})
-	if _, err := completeService.GenerateDraft(context.Background(), reportTestActor, GenerateDraftInput{SemesterID: reportTestSemester,
 		WeekID: reportTestWeek, Force: true, Reason: "紧急出稿"}, audit.Metadata{}); !errors.Is(err, ErrInvalidReportRequest) {
-		t.Fatalf("force request without an incomplete cell = %v", err)
+		t.Fatalf("obsolete force request accepted: %v", err)
 	}
 }
 

@@ -39,6 +39,7 @@ const (
 	ActionDepartmentReturned      Action = "DEPARTMENT_RETURNED"
 	ActionDepartmentConfirmed     Action = "DEPARTMENT_CONFIRMED"
 	ActionDepartmentResubmitted   Action = "DEPARTMENT_RESUBMITTED"
+	ActionZeroReceiptInvalidated  Action = "ZERO_RECEIPT_INVALIDATED"
 	ActionReportObligationChanged Action = "REPORT_OBLIGATION_CHANGED"
 	ActionReportDraftGenerated    Action = "REPORT_DRAFT_GENERATED"
 	ActionReportRevisionStarted   Action = "REPORT_REVISION_STARTED"

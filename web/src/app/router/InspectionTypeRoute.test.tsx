@@ -8,7 +8,7 @@ const contextQuery = vi.fn()
 
 vi.mock('../providers/authContext', () => ({ useAuth: () => ({ user: { isSuperAdmin: false } }) }))
 vi.mock('../../features/attendance/hooks/useAttendancePermissions', () => ({ useAttendancePermissions: () => permissionsQuery() }))
-vi.mock('../../features/course-inspection/model/queries', () => ({ useInspectionContext: () => contextQuery() }))
+vi.mock('../../features/attendance/hooks/useInspectionNavigationContext', () => ({ useInspectionNavigationContext: () => contextQuery() }))
 
 function renderAt(state?: { fromLogin: boolean }) {
   return render(<MemoryRouter initialEntries={[{ pathname: '/inspections/morning-attendance', state }]}><Routes>
@@ -26,6 +26,13 @@ describe('InspectionTypeRoute', () => {
 
   it('renders the page when the type is granted', () => {
     permissionsQuery.mockReturnValue({ data: { permissions: [{ action: 'INSPECTION_VIEW', effect: 'ALLOW', scope: { inspectionTypeId: 'type-morning' }, sources: [] }] }, isLoading: false })
+    renderAt()
+
+    expect(screen.getByText('早签页面')).toBeInTheDocument()
+  })
+
+  it('allows reviewers to open the business page and reach batch review actions', () => {
+    permissionsQuery.mockReturnValue({ data: { permissions: [{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', scope: { inspectionTypeId: 'type-morning' }, sources: [] }] }, isLoading: false })
     renderAt()
 
     expect(screen.getByText('早签页面')).toBeInTheDocument()

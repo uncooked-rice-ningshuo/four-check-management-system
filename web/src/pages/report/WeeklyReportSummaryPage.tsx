@@ -1,79 +1,21 @@
 import { ExpandableDrawer } from '../../shared/components/ExpandableDrawer'
 import { absenceSummary } from './recordSummary'
-import { useContext, useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { InfoCircleOutlined, TeamOutlined } from '@ant-design/icons'
 import { Icon } from '@iconify/react'
 import refreshCw from '@iconify-icons/lucide/refresh-cw'
 import { useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Empty, Popconfirm, Select, Skeleton, Space, Steps, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Empty, Select, Skeleton, Space, Steps, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useSearchParams } from 'react-router-dom'
-import { useCreateReportObligation, useRemoveReportObligation, useReportObligationOptions, useReportObligations, useReportWorkflow, useReportingPeriods, useReportingRecords, useReportingSummary } from '../../features/reporting/model/queries'
-import type { ReportObligation, ReportingPeriod, ReportingRecord, ReportingRecordsQuery, ReportingSummaryRow } from '../../entities/reporting/model/reporting'
+import { useReportWorkflow, useReportingPeriods, useReportingRecords, useReportingSummary } from '../../features/reporting/model/queries'
+import type { ReportingPeriod, ReportingRecord, ReportingRecordsQuery, ReportingSummaryRow } from '../../entities/reporting/model/reporting'
 import { useWorkContext } from '../../features/work-context/useWorkContext'
-import { AuthContext } from '../../app/providers/authContext'
-import { departmentSubmissionApi } from '../../shared/api/departmentSubmissionApi'
-import { canInspectionAction, useAttendancePermissions } from '../../features/attendance/hooks/useAttendancePermissions'
+import { useAttendancePermissions } from '../../features/attendance/hooks/useAttendancePermissions'
 import { WeeklyReportWorkflowPanel } from '../../features/reporting/ui/WeeklyReportWorkflowPanel'
 import { ReportVersionRecordFilters, type ReportVersionRecordFiltersValue } from '../../features/reporting/ui/ReportVersionRecordFilters'
 import { inspectionResultLabel } from '../../features/reporting/model/labels'
 import { groupSummaryRows } from '../../features/reporting/model/groupReportRows'
-
-const collegeTarget = '__college__'
-
-function WeeklyObligationManagement({ period }: { period: ReportingPeriod }) {
-  const query = { semesterId: period.semesterId, weekId: period.weekId }
-  const optionsQuery = useReportObligationOptions(query, true)
-  const obligationsQuery = useReportObligations(query, true)
-  const create = useCreateReportObligation(query)
-  const remove = useRemoveReportObligation(query)
-  const [inspectionTypeId, setInspectionTypeId] = useState('')
-  const [target, setTarget] = useState('')
-  const [notice, noticeContext] = message.useMessage()
-  const options = optionsQuery.data
-  const eligibleTargets = options?.departmentScopes.filter(item => item.inspectionTypeId === inspectionTypeId) ?? []
-  const targetOptions = inspectionTypeId ? [
-    { label: '管理员', value: collegeTarget },
-    ...eligibleTargets.map(item => ({ label: item.departmentName, value: item.departmentId })),
-  ] : []
-  const configured = obligationsQuery.data ?? []
-  const columns: ColumnsType<ReportObligation> = [
-    { title: '范围', key: 'scope', render: (_value, item) => item.collegeLevel ? '管理员' : item.departmentName },
-    { title: '检查类型', dataIndex: 'inspectionTypeName' },
-    { title: '适格状态', key: 'eligible', render: (_value, item) => item.eligible ? <Tag color="green">有效</Tag> : <Tag color="orange">需清理</Tag> },
-    { title: '操作', key: 'action', render: (_value, item) => <Popconfirm title="移除本周应交项？" description="历史提交和零回执不会删除。" okText="移除" cancelText="取消" onConfirm={() => remove.mutate({ id: item.id, version: item.version }, {
-      onError: () => void notice.error('应交项未移除，请刷新后重试'),
-    })}>
-      <Button type="link" danger loading={remove.isPending}>移除</Button>
-    </Popconfirm> },
-  ]
-
-  return <Card title="该周应交范围配置" extra={<Typography.Text type="secondary">配置应交项，不改变录入或审核权限</Typography.Text>}>
-    {noticeContext}
-    <Space orientation="vertical" style={{ display: 'flex' }} size="middle">
-      {optionsQuery.isError && <Alert type="error" title="应交配置选项加载失败" action={<Button onClick={() => void optionsQuery.refetch()}>重试</Button>} />}
-      {obligationsQuery.isError && <Alert type="error" title="现有应交项加载失败" action={<Button onClick={() => void obligationsQuery.refetch()}>重试</Button>} />}
-      <Space wrap>
-        <Select aria-label="应交检查类型" placeholder="选择检查类型" style={{ minWidth: 190 }} loading={optionsQuery.isFetching}
-          value={inspectionTypeId || undefined} options={options?.inspectionTypes.map(item => ({ label: item.name, value: item.id })) ?? []}
-          onChange={value => { setInspectionTypeId(value); setTarget('') }} />
-        <Select aria-label="应交部门或管理员范围" placeholder="选择部门或管理员范围" style={{ minWidth: 220 }} disabled={!inspectionTypeId}
-          value={target || undefined} options={targetOptions} onChange={setTarget} />
-        <Button type="primary" disabled={!inspectionTypeId || !target || optionsQuery.isError} loading={create.isPending}
-          onClick={() => {
-            const departmentId = target === collegeTarget ? '' : target
-            create.mutate({ ...query, departmentId, inspectionTypeId }, {
-              onSuccess: () => { setTarget(''); void notice.success('已添加本周应交项') },
-              onError: () => void notice.error('应交项未保存，请检查权限或刷新后重试'),
-            })
-          }}>添加应交项</Button>
-      </Space>
-      <Table<ReportObligation> rowKey="id" size="small" columns={columns} dataSource={configured}
-        loading={obligationsQuery.isPending || obligationsQuery.isFetching}
-        locale={{ emptyText: obligationsQuery.isError ? '应交项加载失败' : '本周尚未配置应交项' }} pagination={false} />
-    </Space>
-  </Card>
-}
 
 function displayDate(value: string): string {
   if (!value) return '—'
@@ -126,18 +68,6 @@ function recordPeople(record: ReportingRecord): string {
   return [...new Set(names)].join('、') || '—'
 }
 
-function requiredCellState(row: ReportingSummaryRow) {
-  if (!row.isRequired) return <Typography.Text type="secondary">—</Typography.Text>
-  const states = [
-    row.zeroRecordPendingReviewBatchCount > 0 && <Tag key="pending">零回执待审核 {row.zeroRecordPendingReviewBatchCount}</Tag>,
-    row.zeroRecordReturnedBatchCount > 0 && <Tag key="returned" color="red">零回执已退回 {row.zeroRecordReturnedBatchCount}</Tag>,
-    row.zeroRecordConfirmedBatchCount > 0 && <Tag key="confirmed" color="green">零回执已确认 {row.zeroRecordConfirmedBatchCount}</Tag>,
-  ].filter(Boolean)
-  if (states.length > 0) return <Space wrap><Tag color="gold">应交</Tag>{states}</Space>
-  if (row.submissionCount === 0) return <Space wrap><Tag color="gold">应交</Tag><Tag>未提交</Tag></Space>
-  return <Space wrap><Tag color="gold">应交</Tag><Tag color="blue">已有记录批次</Tag></Space>
-}
-
 function RecordDetailsView({ record }: { record: ReportingRecord }) {
   const { details } = record
   const values: Array<[string, string | number | undefined | null]> = [
@@ -178,9 +108,6 @@ function RecordDetailsView({ record }: { record: ReportingRecord }) {
 }
 
 export function WeeklyReportSummaryPage() {
-  const user = useContext(AuthContext)?.user
-  const [receiptError, setReceiptError] = useState('')
-
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [pendingCorrections, setPendingCorrections] = useState(false)
@@ -218,7 +145,6 @@ export function WeeklyReportSummaryPage() {
   const selectStage = (stage: number) => {
     if (selectedPeriod) setSearchParams({ semesterId: selectedPeriod.semesterId, weekId: selectedPeriod.weekId, stage: String(stage) }, { replace: true })
   }
-  const canManageObligations = permissionQuery.data?.permissions.some(item => item.action === 'REPORT_OBLIGATION_MANAGE' && item.effect === 'ALLOW') ?? false
   const clearReportScope = useCallback(() => {
     queryClient.removeQueries({ queryKey: ['reports', 'summary'] })
     queryClient.removeQueries({ queryKey: ['reports', 'records'] })
@@ -263,7 +189,6 @@ export function WeeklyReportSummaryPage() {
   const recordsQuery = useReportingRecords(recordsQueryArgs, Boolean(visibleTypeId && selectedCell && selectedPeriod), clearReportScope)
   const typeRows = useMemo(() => groupSummaryRows(summaryQuery.data?.rows ?? []), [summaryQuery.data?.rows])
   const sourceCells = (summaryQuery.data?.rows ?? []).filter(row => row.inspectionTypeId === visibleTypeId)
-  const incompleteCells = (summaryQuery.data?.rows ?? []).filter(row => row.isRequired && row.confirmedBatchCount === 0 && row.zeroRecordConfirmedBatchCount === 0)
 
   const columns: ColumnsType<ReportingSummaryRow> = [
     {
@@ -272,13 +197,11 @@ export function WeeklyReportSummaryPage() {
     {
       title: '提交情况', key: 'submissions', width: 280,
       render: (_value, row) => {
-        const incompleteCount = incompleteCells.filter(item => item.inspectionTypeId === row.inspectionTypeId).length
         return <Space size={[4, 4]} wrap>
           {row.submissionCount > 0 ? <Tag>已提交 {row.submissionCount} 批</Tag> : <Typography.Text type="secondary">暂无提交</Typography.Text>}
           {row.draftBatchCount > 0 && <Tag>草稿 {row.draftBatchCount}</Tag>}
           {row.pendingReviewBatchCount > 0 && <Tag color="gold">待审核 {row.pendingReviewBatchCount}</Tag>}
           {row.returnedBatchCount > 0 && <Tag color="red">已退回 {row.returnedBatchCount}</Tag>}
-          {incompleteCount > 0 && <Tag color="orange">未完成应交 {incompleteCount}</Tag>}
         </Space>
       },
     },
@@ -358,7 +281,7 @@ export function WeeklyReportSummaryPage() {
             setSelectedCell(null)
           }
         }} items={[
-          { title: '确认来源数据', content: '核对部门提交与应交状态' },
+          { title: '确认来源数据', content: '核对部门提交与已确认数据' },
           { title: '编制和修订草稿', content: '确认本版数据集' , disabled: maxStage < 1 },
           { title: '确认定稿数据', content: '审核通过并固定数据', disabled: maxStage < 2 },
         ]} />
@@ -418,38 +341,6 @@ export function WeeklyReportSummaryPage() {
               rowClassName={() => 'weekly-report-inspection-row'}
             />
           )}
-          {incompleteCells.length > 0 && <section aria-label="待完成应交项">
-            <Typography.Title level={5}>待完成应交项</Typography.Title>
-            {receiptError && <Alert type="error" title={receiptError} />}
-            <Table<ReportingSummaryRow> rowKey={row => `${row.departmentId || 'college'}:${row.inspectionTypeId}`} size="small" pagination={false}
-              dataSource={incompleteCells} columns={[
-                { title: '提交单位', key: 'unit', render: (_value, row) => row.collegeLevel ? '管理员' : row.departmentName },
-                { title: '检查类型', dataIndex: 'inspectionTypeName' },
-                { title: '状态', key: 'state', render: (_value, row) => requiredCellState(row) },
-                { title: '操作', key: 'receipt', render: (_, row) => {
-                  if (!selectedPeriod || !user || row.submissionCount > 0) return null
-                  if (user.systemRole === 'MEMBER' && !permissionQuery.data?.departmentIds?.includes(row.departmentId)) return null
-                  const scope = { semesterId: selectedPeriod.semesterId, weekId: selectedPeriod.weekId, inspectionTypeId: row.inspectionTypeId, departmentId: row.departmentId }
-                  const context = { ...scope, academicYearId: selectedPeriod.academicYearId }
-                  if (!user.isSuperAdmin && !canInspectionAction(permissionQuery.data?.permissions, 'INSPECTION_ENTER', context)) return null
-                  const unit = row.collegeLevel ? '管理员' : row.departmentName
-                  return <Popconfirm title={`确认${unit}本周${row.inspectionTypeName}已检查且无记录？`} okText="提交审核" onConfirm={async () => {
-                    setReceiptError('')
-                    try {
-                      const key = `zero:${scope.weekId}:${scope.departmentId}:${scope.inspectionTypeId}`.replaceAll('-', '')
-                      await departmentSubmissionApi.submit(scope, [], key, 'ZERO_RECORD')
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ['reports', 'summary'] }),
-                        queryClient.invalidateQueries({ queryKey: ['department-submissions'] }),
-                        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
-                      ])
-                    } catch {
-                      setReceiptError('回执提交未确认，请刷新应交项后重试')
-                    }
-                  }}><Button type="link">确认本周无记录</Button></Popconfirm>
-                } },
-              ]} />
-          </section>}
         </section>
       )}
 
@@ -478,7 +369,6 @@ export function WeeklyReportSummaryPage() {
         onAccessDenied={clearReportScope}
         onStageChange={selectStage}
       />}
-      {selectedPeriod && canManageObligations && activeStage === 0 && <WeeklyObligationManagement period={selectedPeriod} />}
       <ExpandableDrawer
         className="weekly-report-record-drawer"
         title={<span className="weekly-report-drawer-title">来源明细 · {selectedCellTitle}</span>}

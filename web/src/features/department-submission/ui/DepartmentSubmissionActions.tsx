@@ -1,9 +1,10 @@
 import { ExpandableDrawer } from '../../../shared/components/ExpandableDrawer'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Empty, Input, Modal, Segmented, Select, Space, Steps, Table, Tag, Typography, message } from 'antd'
-import { useRef, useState } from 'react'
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Space, Steps, Table, Tag, Typography, message } from 'antd'
+import { useEffect, useRef, useState } from 'react'
 import type { DepartmentSubmission, DepartmentSubmissionScope } from '../../../entities/inspection/model/departmentSubmission'
 import type { SubmissionCartRecord } from '../../../entities/inspection/model/submissionCart'
+import type { EffectivePermission } from '../../../entities/permission/model/permission'
 import { departmentSubmissionApi } from '../../../shared/api/departmentSubmissionApi'
 import { submissionCartApi } from '../../../shared/api/submissionCartApi'
 import { ApiError } from '../../../shared/api/httpClient'
@@ -12,6 +13,7 @@ import { allOptions } from '../../../shared/api/inspectionOptionsApi'
 import { submissionRecordColumns } from './submissionRecordColumns'
 import './submission-drawer.css'
 import { COLLEGE_DEPARTMENT_OPTION_ID } from '../../../entities/inspection/model/inspectionScope'
+import type { PermissionScope } from '../../../entities/permission/model/permission'
 
 type SelectableRecord = DepartmentSubmissionScope & { id: string; rowVersion: number; status: string; source?: string; studentNumber?: string; studentName?: string; className?: string; grade?: string; typeCode?: string; importBatchId?: string }
 type Props = {
@@ -23,6 +25,7 @@ type Props = {
   memberDepartmentIds?: string[]
   canSubmit?: boolean
   canReview: boolean
+  permissions?: EffectivePermission[]
   onChanged: () => void
   onOpenRecord?: (id: string, status: string) => void
 }
@@ -48,11 +51,60 @@ function explicitSubmissionScope(listScope: Props['listScope'], inspectionTypeId
   return { semesterId, weekId, departmentId: departmentId === COLLEGE_DEPARTMENT_OPTION_ID ? '' : departmentId, inspectionTypeId }
 }
 
+function scopeMatches(granted: PermissionScope, requested: PermissionScope) {
+  return (Object.keys(requested) as (keyof PermissionScope)[]).every(key => !granted[key] || granted[key] === requested[key])
+}
+
+function scopesOverlap(left: PermissionScope, right: PermissionScope) {
+  return (Object.keys(left) as (keyof PermissionScope)[]).every(key => !left[key] || !right[key] || left[key] === right[key])
+}
+
+function allowsWholeReviewScope(rules: EffectivePermission[] | undefined, scope: DepartmentSubmissionScope) {
+  const requested = { semesterId: scope.semesterId, weekId: scope.weekId, inspectionTypeId: scope.inspectionTypeId, departmentId: scope.departmentId }
+  return (rules ?? []).some(allow => allow.action === 'INSPECTION_REVIEW' && allow.effect === 'ALLOW' && allow.sourceDepartmentId === scope.departmentId &&
+    !allow.ranges?.length && scopeMatches(allow.scope, requested) &&
+    !(rules ?? []).some(deny => deny.action === 'INSPECTION_REVIEW' && deny.effect === 'DENY' &&
+      (!deny.sourceDepartmentId || deny.sourceDepartmentId === allow.sourceDepartmentId) && scopesOverlap(deny.scope, requested)))
+}
+
+function hasWholeDepartmentReviewLine(rules: EffectivePermission[] | undefined) {
+  return (rules ?? []).some(rule => rule.action === 'INSPECTION_REVIEW' && rule.effect === 'ALLOW' && Boolean(rule.sourceDepartmentId) && !rule.ranges?.length)
+}
+
+function batchSummary(batch: DepartmentSubmission) {
+  const unit = batch.departmentName || (batch.scope.departmentId ? '部门名称不可用' : '管理员')
+  return [unit, batch.semesterName, batch.weekNo && `第 ${batch.weekNo} 周`].filter(Boolean).join(' · ')
+}
+
+const snapshotFieldOrder = ['日期', '节次', '课程', '检查对象', '缺课节次数', '周倍数', '违纪计入次数']
+
+function SnapshotRecord({ row, index }: { row: Record<string, string>; index: number }) {
+  const { 学生: student, 学号: number, 年级: grade, 班级: className, 备注: note, ...fields } = row
+  const identity = [number, grade, className].filter(Boolean).join(' · ')
+  const orderedKeys = new Set([...snapshotFieldOrder, ...Object.keys(fields)])
+  const keys = [...orderedKeys].filter(key => key !== 'id' && Object.hasOwn(fields, key))
+  return <>
+    <header>
+      <strong>{student || `记录 ${index + 1}`}</strong>
+      {identity && <span>{identity}</span>}
+    </header>
+    <dl>
+      {keys.map(key => (
+        <div key={key}><dt>{key}</dt><dd>{fields[key] || '—'}</dd></div>
+      ))}
+    </dl>
+    {note && <p className="submission-record-note">备注 · {note}</p>}
+  </>
+}
+
 /** Batch actions are shared by all inspection pages. The API enforces every scope and transition. */
-export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listScope, memberDepartmentId, memberDepartmentIds, canSubmit = true, canReview, onChanged, onOpenRecord }: Props) {
+export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listScope, memberDepartmentId, memberDepartmentIds, canSubmit = true, canReview, permissions, onChanged, onOpenRecord }: Props) {
   const routeDepartments = memberDepartmentIds ?? (memberDepartmentId === undefined ? undefined : [memberDepartmentId])
   const singleDepartment = routeDepartments?.length === 1 ? routeDepartments[0] : undefined
   const [open, setOpen] = useState(false)
+  const [batchId, setBatchId] = useState<string>()
+  const [receiptSelection, setReceiptSelection] = useState({ semesterId: '', weekId: '', departmentId: '' })
+  const [zeroReceiptConfirmationScope, setZeroReceiptConfirmationScope] = useState<DepartmentSubmissionScope>()
   const [page, setPage] = useState(1)
   const [reasonFor, setReasonFor] = useState<DepartmentSubmission>()
   const [pendingSubmit, setPendingSubmit] = useState<{ scope: DepartmentSubmissionScope; records: { id: string; version: number }[]; key: string }>()
@@ -74,12 +126,49 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
   const [notice, noticeContext] = message.useMessage()
   const queryClient = useQueryClient()
   const retryKey = useRef<{ signature: string; key: string }>(undefined)
+  const zeroReceiptRetryKey = useRef<{ signature: string; key: string } | undefined>(undefined)
+  const detailButtons = useRef(new Map<string, HTMLButtonElement | HTMLAnchorElement>())
+  const returnFocusBatchId = useRef<string>(undefined)
+  const restoreDetailFocus = useRef(false)
+  const [zeroReceiptPending, setZeroReceiptPending] = useState(false)
+  useEffect(() => {
+    if (!batchId && restoreDetailFocus.current) {
+      restoreDetailFocus.current = false
+      detailButtons.current.get(returnFocusBatchId.current ?? '')?.focus()
+    }
+  }, [batchId])
+  const openBatches = () => {
+    setReceiptSelection({
+      semesterId: typeof listScope?.semesterId === 'string' ? listScope.semesterId : '',
+      weekId: typeof listScope?.weekId === 'string' ? listScope.weekId : '',
+      departmentId: typeof listScope?.departmentId === 'string' ? listScope.departmentId : '',
+    })
+    setPage(1)
+    setOpen(true)
+  }
   const cartScope = explicitSubmissionScope(draftScope, inspectionTypeId)
   const optionsQuery = (kind: string, semesterId?: string) => ({ typeCode, purpose: 'submit', kind, semesterId })
   const semesters = useQuery({ queryKey: ['submission-options', typeCode, 'semesters'], queryFn: () => allOptions('/inspections/context-options', optionsQuery('semesters'), true), enabled: cartOpen && !!typeCode })
   const weeks = useQuery({ queryKey: ['submission-options', typeCode, 'weeks', draftScope.semesterId], queryFn: () => allOptions('/inspections/context-options', optionsQuery('weeks', draftScope.semesterId), true), enabled: cartOpen && !!typeCode && !!draftScope.semesterId })
   const departments = useQuery({ queryKey: ['submission-options', typeCode, 'departments'], queryFn: () => allOptions('/inspections/context-options', optionsQuery('departments'), true), enabled: cartOpen && !!typeCode })
   const scopeOptionsReady = !!cartScope && !!semesters.data?.items.some(item => item.id === draftScope.semesterId) && !!weeks.data?.items.some(item => item.id === draftScope.weekId) && !!departments.data?.items.some(item => item.id === draftScope.departmentId) && !semesters.isError && !weeks.isError && !departments.isError
+  const reviewOptionsQuery = (kind: string, semesterId?: string, weekId?: string) => ({ typeCode, purpose: 'review', kind, semesterId, weekId })
+  const reviewSemesters = useQuery({ queryKey: ['submission-review-options', typeCode, 'semesters'], queryFn: () => allOptions('/inspections/context-options', reviewOptionsQuery('semesters'), true), enabled: open && canReview && !!typeCode })
+  const reviewWeeks = useQuery({ queryKey: ['submission-review-options', typeCode, 'weeks', receiptSelection.semesterId], queryFn: () => allOptions('/inspections/context-options', reviewOptionsQuery('weeks', receiptSelection.semesterId), true), enabled: open && canReview && !!typeCode && !!receiptSelection.semesterId })
+  const reviewDepartments = useQuery({ queryKey: ['submission-review-options', typeCode, 'departments', receiptSelection.semesterId, receiptSelection.weekId], queryFn: () => allOptions('/inspections/context-options', reviewOptionsQuery('departments', receiptSelection.semesterId, receiptSelection.weekId), true), enabled: open && canReview && !!typeCode && !!receiptSelection.semesterId && !!receiptSelection.weekId })
+  const receiptScope = explicitSubmissionScope(receiptSelection, inspectionTypeId)
+  const receiptStatus = useQuery({ queryKey: ['zero-receipt-scope-status', receiptScope],
+    queryFn: () => receiptScope ? departmentSubmissionApi.zeroReceiptStatus(receiptScope) : Promise.reject(new Error('请先选择完整审核范围')),
+    enabled: open && canReview && Boolean(receiptScope?.departmentId && allowsWholeReviewScope(permissions, receiptScope)) })
+  const canConfirmNoRecords = Boolean(canReview && receiptScope?.departmentId && allowsWholeReviewScope(permissions, receiptScope) && receiptStatus.data?.canConfirm)
+  const receiptButtonLabel = receiptStatus.data?.hasActiveReceipt ? '本周已确认无记录' : '确认本部门本周无记录'
+  const canSelectReceiptScope = Boolean(canReview && hasWholeDepartmentReviewLine(permissions))
+  const zeroReceiptTarget = zeroReceiptConfirmationScope ?? receiptScope
+  const zeroReceiptTargetLabel = zeroReceiptTarget
+    ? [reviewSemesters.data?.items.find(item => item.id === zeroReceiptTarget.semesterId)?.label,
+      reviewWeeks.data?.items.find(item => item.id === zeroReceiptTarget.weekId)?.label,
+      reviewDepartments.data?.items.find(item => item.id === zeroReceiptTarget.departmentId)?.label].filter(Boolean).join(' · ')
+    : '需完整选择学期、周次和部门'
   const namedScope = [typeCode ? typeLabels[typeCode] ?? '检查类型' : '检查类型', semesters.data?.items.find(item => item.id === draftScope.semesterId)?.label, weeks.data?.items.find(item => item.id === draftScope.weekId)?.label, draftScope.departmentId === COLLEGE_DEPARTMENT_OPTION_ID ? '管理员' : departments.data?.items.find(item => item.id === draftScope.departmentId)?.label].map(value => value || '名称加载中或不可用').join(' · ')
   const cartScopeKey = cartScope ? `${cartScope.semesterId}:${cartScope.weekId}:${cartScope.departmentId}:${cartScope.inspectionTypeId}` : ''
   const contextChanged = cart.size > 0 && cartScopeSnapshot !== cartScopeKey
@@ -104,7 +193,7 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
     queryFn: () => submissionCartApi.batchRecords(activeImportBatch ?? '', { page: batchRecordPage, pageSize: 10 }),
     enabled: cartOpen && !!activeImportBatch,
   })
-  const queryScope = { semesterId: listScope?.semesterId, weekId: listScope?.weekId, departmentId: listScope?.departmentId }
+  const queryScope = { semesterId: receiptSelection.semesterId || undefined, weekId: receiptSelection.weekId || undefined, departmentId: receiptSelection.departmentId || undefined }
   const list = useQuery({ queryKey: ['department-submissions', inspectionTypeId, queryScope, page],
     queryFn: () => departmentSubmissionApi.list({ inspectionTypeId, ...queryScope, page, pageSize: 10 }), enabled: open && !!inspectionTypeId })
   const action = useMutation({ mutationFn: async (input: { kind: 'submit'; scope: DepartmentSubmissionScope; records: { id: string; version: number }[]; key: string } | { kind: 'return' | 'confirm' | 'resubmit'; item: DepartmentSubmission; reason?: string; explanation?: string }) => {
@@ -128,6 +217,7 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
       setCartOpen(false)
     }
     await Promise.all([queryClient.invalidateQueries({ queryKey: ['department-submissions'] }),
+      queryClient.invalidateQueries({ queryKey: ['zero-receipt-scope-status'] }),
       queryClient.invalidateQueries({ queryKey: ['submission-cart'] }),
       queryClient.invalidateQueries({ queryKey: ['reports', 'summary'] }), queryClient.invalidateQueries({ queryKey: ['reports', 'records'] }),
       queryClient.invalidateQueries({ queryKey: ['dashboard'] }), queryClient.invalidateQueries({ queryKey: ['morning-attendances'] }),
@@ -228,6 +318,29 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
     if (!pendingSubmit) return
     action.mutate({ kind: 'submit', ...pendingSubmit })
   }
+  const confirmNoRecords = async (scope: DepartmentSubmissionScope | undefined) => {
+    if (!scope || !canReview || scope.departmentId === '' || zeroReceiptPending || !allowsWholeReviewScope(permissions, scope)) return
+    const signature = `${scope.semesterId}:${scope.weekId}:${scope.departmentId}:${scope.inspectionTypeId}`
+    if (zeroReceiptRetryKey.current?.signature !== signature) {
+      zeroReceiptRetryKey.current = { signature, key: createIdempotencyKey() }
+    }
+    setZeroReceiptPending(true)
+    try {
+      await departmentSubmissionApi.submit(scope, [], zeroReceiptRetryKey.current.key, 'ZERO_RECORD')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['department-submissions'] }),
+        queryClient.invalidateQueries({ queryKey: ['zero-receipt-scope-status'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports', 'summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ])
+      onChanged()
+      void notice.success('本周无记录已确认')
+    } catch (error) {
+      void notice.error(error instanceof ApiError ? error.message : '确认未完成，请刷新后重试')
+    } finally {
+      setZeroReceiptPending(false)
+    }
+  }
 
   const addWholeBatch = async (batchId: string) => {
     if (contextChanged) return
@@ -256,11 +369,29 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
     return next
   })
 
-  const [batchId, setBatchId] = useState<string>()
   const [revision, setRevision] = useState<number>()
   const detail = useQuery({ queryKey: ['department-submissions','detail',batchId], queryFn: () => departmentSubmissionApi.detail(batchId!), enabled: open && !!batchId })
   const item = detail.data
   const snapshot = item?.revisions?.find(r => r.revision === (revision ?? item.revisionNo))
+  const reviewActions = (batch: DepartmentSubmission, inline = false) => batch.zeroReceiptState === 'INVALIDATED' ? null : (
+    <Space size={inline ? 4 : 12}>
+      <Button type={inline ? 'link' : 'default'} danger disabled={action.isPending} aria-label="退回"
+        onClick={() => { setReasonFor(batch); setReason('') }}>退回</Button>
+      <Button type={inline ? 'link' : 'primary'} disabled={action.isPending}
+        onClick={() => decide(batch, 'confirm')}>确认审核</Button>
+    </Space>
+  )
+  const currentDetail = batchId && item && !detail.isError && snapshot?.revision === item.revisionNo ? item : undefined
+  const canResubmit = currentDetail?.status === 'RETURNED' && currentDetail.zeroReceiptState !== 'INVALIDATED' && canSubmit &&
+    (routeDepartments === undefined || routeDepartments.includes(currentDetail.scope.departmentId))
+  const footer = currentDetail && ((currentDetail.status === 'PENDING_REVIEW' && canReview) || canResubmit) ? (
+    <div className="submission-review-footer">
+      <span>{currentDetail.kind === 'ZERO_RECORD' ? '零记录回执' : `共 ${currentDetail.recordIds.length} 条记录`}</span>
+      {canResubmit
+        ? <Button type="primary" aria-label="重提" disabled={action.isPending} onClick={() => decide(currentDetail, 'resubmit')}>重提</Button>
+        : reviewActions(currentDetail)}
+    </div>
+  ) : null
   const recordColumns = submissionRecordColumns(typeCode ?? '')
   const recordLabel = (record: SubmissionCartRecord) => [record.studentName, record.studentNumber, record.className, record.grade].filter(Boolean).join(' · ') || '检查记录'
 
@@ -275,54 +406,111 @@ export function DepartmentSubmissionActions({ inspectionTypeId, typeCode, listSc
   return <>
     {noticeContext}
     {canSubmit && <Button disabled={!inspectionTypeId || action.isPending} onClick={openCart}>提交记录</Button>}
-    <Button disabled={!inspectionTypeId} onClick={() => setOpen(true)}>检查提交批次</Button>
-    <ExpandableDrawer title={`${typeLabels[typeCode ?? ''] ?? '检查'}提交批次`} open={open} onClose={() => {setOpen(false); setBatchId(undefined)}} width="min(980px, 100vw)" className="submission-batches-drawer" destroyOnHidden>
+    <Button disabled={!inspectionTypeId} onClick={openBatches}>检查提交批次</Button>
+    <ExpandableDrawer title={`${typeLabels[typeCode ?? ''] ?? '检查'}提交批次`} open={open} onClose={() => {setOpen(false); setBatchId(undefined)}} width="min(980px, 100vw)" className="submission-batches-drawer" footer={footer} destroyOnHidden>
+      {!batchId && canReview && <section className="submission-batch-controls" aria-labelledby="submission-batch-scope-title">
+        <div className="submission-batch-scope">
+          <Typography.Title id="submission-batch-scope-title" level={5}>筛选批次</Typography.Title>
+          <div className="submission-batch-filter-grid">
+          <label>学期<Select aria-label="批次学期筛选" allowClear placeholder="全部学期" value={receiptSelection.semesterId || undefined} loading={reviewSemesters.isLoading}
+            options={reviewSemesters.data?.items.map(option => ({ value: option.id, label: option.label }))}
+            onChange={semesterId => { setReceiptSelection(current => ({ ...current, semesterId: semesterId ?? '', weekId: '', departmentId: '' })); setPage(1) }} /></label>
+          <label>周次<Select aria-label="批次周次筛选" allowClear placeholder="全部周次" value={receiptSelection.weekId || undefined} disabled={!receiptSelection.semesterId}
+            loading={reviewWeeks.isLoading} options={reviewWeeks.data?.items.map(option => ({ value: option.id, label: option.label }))}
+            onChange={weekId => { setReceiptSelection(current => ({ ...current, weekId: weekId ?? '', departmentId: '' })); setPage(1) }} /></label>
+          <label>部门<Select aria-label="批次部门筛选" allowClear placeholder="全部部门" value={receiptSelection.departmentId || undefined}
+            loading={reviewDepartments.isLoading} options={reviewDepartments.data?.items.map(option => ({ value: option.id, label: option.label }))}
+            onChange={departmentId => { setReceiptSelection(current => ({ ...current, departmentId: departmentId ?? '' })); setPage(1) }} /></label>
+          </div>
+          <Typography.Text type="secondary">留空的条件不限制批次列表范围。</Typography.Text>
+        </div>
+        {canSelectReceiptScope && <div className="submission-batch-actions">
+          <Popconfirm title={`确认范围：${zeroReceiptTargetLabel}。确认该检查类型没有任何有效记录？`} description="确认后将直接记录为部门已确认；服务端会检查该部门的全部有效记录，包括尚未提交的成员记录。" okText="确认无记录" cancelText="取消"
+            onOpenChange={visible => setZeroReceiptConfirmationScope(visible ? (canConfirmNoRecords ? receiptScope : undefined) : undefined)}
+            onConfirm={() => void confirmNoRecords(zeroReceiptConfirmationScope)}>
+            <Button type="primary" aria-label={receiptButtonLabel}
+              loading={!receiptStatus.data?.hasActiveReceipt && (zeroReceiptPending || receiptStatus.isLoading)}
+              disabled={!canConfirmNoRecords || receiptStatus.isError || action.isPending}>
+              {receiptButtonLabel}
+            </Button>
+          </Popconfirm>
+          {receiptStatus.data?.hasEffectiveRecords && <Typography.Text type="secondary">存在有效记录，不能确认无记录</Typography.Text>}
+          {receiptStatus.data?.hasPendingReceipt && <Typography.Text type="secondary">本周零回执正在审核</Typography.Text>}
+          {receiptStatus.isError && <Space><Typography.Text type="danger">范围状态加载失败，不能确认</Typography.Text>
+            <Button type="link" onClick={() => void receiptStatus.refetch()}>重试</Button></Space>}
+          <Typography.Text type="secondary">需要选定学期、周次和完整部门范围，并经过二次确认。</Typography.Text>
+        </div>}
+        {(reviewSemesters.isError || (receiptSelection.semesterId && reviewWeeks.isError) || (receiptSelection.weekId && reviewDepartments.isError)) &&
+          <Alert type="error" title="审核范围加载失败" action={<Button onClick={() => { void reviewSemesters.refetch(); void reviewWeeks.refetch(); void reviewDepartments.refetch() }}>重试</Button>} />}
+      </section>}
       {batchId ? <section className="submission-detail">
-        <Button type="link" onClick={() => setBatchId(undefined)}>返回批次列表</Button>
+        <div className="submission-detail-heading">
+          <Button type="link" onClick={() => { restoreDetailFocus.current = true; setBatchId(undefined) }}>返回批次列表</Button>
+          {item && !detail.isError && <>
+            <h3>{batchSummary(item)}</h3>
+            <Space wrap>
+              <Tag color={item.kind === 'ZERO_RECORD' && item.zeroReceiptState === 'INVALIDATED' ? 'default' : { PENDING_REVIEW: 'orange', CONFIRMED: 'green', RETURNED: 'red' }[item.status]}>
+                {item.kind === 'ZERO_RECORD' && item.zeroReceiptState === 'INVALIDATED' ? '零回执已失效' : submissionStatusLabel(item.status, item.scope.departmentId)}
+              </Tag>
+              <span>提交人 · {item.submittedByName || '账号不可用'}</span>
+              <time dateTime={item.submittedAt}>{new Date(item.submittedAt).toLocaleString('zh-CN')}</time>
+              {(item.revisions?.length ?? 0) > 1 && <Select aria-label="查看提交版本" value={snapshot?.revision} onChange={setRevision}
+                options={item.revisions?.map(r => ({ value: r.revision, label: `第 ${r.revision} 次提交` }))} />}
+            </Space>
+          </>}
+        </div>
         {detail.isError ? <Alert type="error" title="提交明细加载失败" action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : !item ? <p role="status">正在加载提交明细…</p> : <>
-          <Typography.Title level={4}>{item.semesterName} · 第 {item.weekNo} 周 · {item.departmentName}</Typography.Title>
-          <Space wrap><Tag>{submissionStatusLabel(item.status,item.scope.departmentId)}</Tag>{item.submittedByName} · {new Date(item.submittedAt).toLocaleString('zh-CN')}
-          {(item.revisions?.length ?? 0)>1 && <Select aria-label="查看提交版本" value={snapshot?.revision} onChange={setRevision} options={item.revisions?.map(r=>({value:r.revision,label:`第 ${r.revision} 次提交`}))}/>}</Space>
           {item.returnReason && <Alert type="warning" title={`退回原因：${item.returnReason}`} />}
-          {item.kind === 'ZERO_RECORD' ? <p>本次检查确认零条记录</p> : snapshot?.rows.map((row, index) => (
+          {item.kind === 'ZERO_RECORD' ? <p>{item.zeroReceiptState === 'INVALIDATED' ? '零回执已失效，只读保留原确认与版本记录。' : '本次检查确认零条记录'}</p> : snapshot?.rows.map((row, index) => (
             <article key={row.id}>
-              <strong>记录 {index + 1}</strong>
-              <dl>{Object.entries(row).filter(([key]) => key !== 'id').map(([key, value]) => (
-                <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
-              ))}</dl>
-              {item.status === 'RETURNED' && canSubmit && onOpenRecord && snapshot.revision === item.revisionNo &&
+              <SnapshotRecord row={row} index={index} />
+              {canResubmit && onOpenRecord &&
                 <Button onClick={() => { setOpen(false); setBatchId(undefined); onOpenRecord(row.id, 'RETURNED') }}>更正记录</Button>}
             </article>
           ))}
-          {snapshot?.revision === item.revisionNo && <Space>
-            {item.status === 'PENDING_REVIEW' && canReview && <>
-              <Button aria-label="退回" onClick={() => { setReasonFor(item); setReason('') }}>退回</Button>
-              <Button aria-label="确认" type="primary" onClick={() => decide(item, 'confirm')}>确认</Button>
-            </>}
-            {item.status === 'RETURNED' && canSubmit && (routeDepartments === undefined || routeDepartments.includes(item.scope.departmentId)) &&
-              <Button aria-label="重提" onClick={() => decide(item, 'resubmit')}>重提</Button>}
-          </Space>}
         </>}
       </section> : <>
+      <section className="submission-batch-data" aria-label="提交批次列表">
+      <Typography.Title level={5}>提交批次</Typography.Title>
       {list.isError && <Alert type="error" title="批次加载失败" action={<Button onClick={() => void list.refetch()}>重试</Button>} />}
-      <Table rowKey="id" loading={list.isLoading} dataSource={list.isError ? [] : list.data?.items ?? []}
-        locale={{ emptyText: list.isError ? '批次加载失败，请重试' : <div className="submission-batch-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前范围暂无提交批次" /><Typography.Text type="secondary">完成记录提交后，相关批次会显示在这里。</Typography.Text></div> }}
+      {!list.isError && !list.isLoading && list.data?.items.length === 0 ? <div className="submission-batch-empty-panel">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前范围暂无提交批次" />
+        <Typography.Text type="secondary">完成记录提交后，相关批次会显示在这里。</Typography.Text>
+      </div> : <div className="submission-batch-table-scroll" role="region" aria-label="提交批次数据表，可横向滚动" tabIndex={0}>
+      <Table rowKey="id" size="middle" tableLayout="fixed" loading={list.isLoading} dataSource={list.isError ? [] : list.data?.items ?? []}
+        locale={{ emptyText: list.isError ? '批次加载失败，请重试' : '当前范围暂无提交批次' }}
         pagination={{ current: page, pageSize: 10, total: list.data?.total ?? 0, onChange: setPage }}
-        scroll={{ x: 760 }} columns={[
-          { title: '周次范围', key: 'scope', width: 240, render: (_, item) => <>{item.semesterName ?? '学期'}{item.weekNo ? ` · 第 ${item.weekNo} 周` : ''}<br />{item.departmentName || (item.scope.departmentId ? '部门名称不可用' : '管理员')}</> },
-          { title: '记录数', key: 'count', width: 110, align: 'center', render: (_, item) => item.kind === 'ZERO_RECORD' ? <Tag color="blue">确认零条</Tag> : item.recordIds.length },
-          { title: '提交时间', key: 'submittedAt', render: (_, item) => new Date(item.submittedAt).toLocaleString('zh-CN') },
+        columns={[
+          { title: '周次范围', key: 'scope', width: 184, render: (_, item) => <>{item.semesterName ?? '学期'}{item.weekNo ? ` · 第 ${item.weekNo} 周` : ''}<br />{item.departmentName || (item.scope.departmentId ? '部门名称不可用' : '管理员')}</> },
+          { title: '记录数', key: 'count', width: 82, align: 'center', render: (_, item) => item.kind === 'ZERO_RECORD' ? <Tag color="blue">确认零条</Tag> : item.recordIds.length },
+          { title: '提交时间', key: 'submittedAt', width: 126, render: (_, item) => new Date(item.submittedAt).toLocaleString('zh-CN') },
           { title: '提交人', dataIndex: 'submittedByName' },
-          { title: '状态', key: 'status', width: 140, render: (_, item) => <Tag>{submissionStatusLabel(item.status, item.scope.departmentId)}</Tag> },
-          { title: '操作', key: 'actions', render: (_, item) => <Button type="link" onClick={()=>{setRevision(undefined);setBatchId(item.id)}}>查看明细</Button> },
-        ]} /></>}
+          { title: '状态', key: 'status', width: 132, render: (_, item) => <Tag>{item.kind === 'ZERO_RECORD' && item.zeroReceiptState === 'INVALIDATED' ? '零回执已失效' : submissionStatusLabel(item.status, item.scope.departmentId)}</Tag> },
+          { title: '操作', key: 'actions', width: 224, className: 'submission-row-actions', render: (_, batch) => (
+            <Space size={4}>
+              <Button type="link" ref={node => {
+                if (node) detailButtons.current.set(batch.id, node)
+                else detailButtons.current.delete(batch.id)
+              }} onClick={() => {
+                returnFocusBatchId.current = batch.id
+                setRevision(undefined)
+                setBatchId(batch.id)
+              }}>查看明细</Button>
+              {batch.status === 'PENDING_REVIEW' && canReview && batch.zeroReceiptState !== 'INVALIDATED' && reviewActions(batch, true)}
+            </Space>
+          ) },
+        ]} />
+      </div>}
+      </section></>}
       <Modal title={decisionFor?.kind === 'confirm' ? '确认该批次？' : '重新提交该批次？'} open={!!decisionFor}
         confirmLoading={action.isPending} okText={decisionFor?.kind === 'confirm' ? '确认批次' : '重新提交'}
         onCancel={() => setDecisionFor(undefined)} onOk={() => { if (decisionFor) action.mutate({ ...decisionFor, explanation: decisionFor.kind === 'resubmit' && decisionFor.item.kind === 'ZERO_RECORD' ? reason.trim() : undefined }) }}>
+        {decisionFor && <p>{batchSummary(decisionFor.item)} · {decisionFor.item.submittedByName}</p>}
         {decisionFor?.kind === 'confirm' ? `将确认${decisionFor.item.kind === 'ZERO_RECORD' ? '“已检查、确认零条”回执' : `这 ${decisionFor.item.recordIds.length} 条记录`}并纳入后续通报。` : decisionFor?.item.kind === 'ZERO_RECORD' ? <><Typography.Paragraph>将保留原回执并追加新修订，重新进入审核流程。说明可选。</Typography.Paragraph><Input.TextArea aria-label="零记录重提说明（可选）" value={reason} maxLength={500} onChange={event => setReason(event.target.value)} rows={3} /></> : '将按当前记录版本重新提交整个原批次。'}
       </Modal>
       <Modal title="退回提交批次" open={!!reasonFor} okText="确认退回" okButtonProps={{ disabled: !reason.trim() || action.isPending }}
         confirmLoading={action.isPending} onCancel={() => setReasonFor(undefined)} onOk={() => { if (reasonFor) action.mutate({ kind: 'return', item: reasonFor, reason: reason.trim() }) }}>
+        {reasonFor && <p>{batchSummary(reasonFor)} · {reasonFor.submittedByName}</p>}
         <Typography.Paragraph>请说明需要更正的内容。退回会影响{reasonFor?.kind === 'ZERO_RECORD' ? '整个零记录回执' : `整个批次的 ${reasonFor?.recordIds.length ?? 0} 条记录`}。</Typography.Paragraph>
         <Input.TextArea aria-label="退回原因" value={reason} maxLength={500} onChange={event => setReason(event.target.value)} rows={3} />
       </Modal>

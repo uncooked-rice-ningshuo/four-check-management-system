@@ -1,4 +1,5 @@
 import type { DepartmentSubmission, DepartmentSubmissionKind, DepartmentSubmissionPage, DepartmentSubmissionScope, VersionedInspectionRecord } from '../../entities/inspection/model/departmentSubmission'
+import type { ZeroReceiptScopeStatus } from '../../entities/inspection/model/departmentSubmission'
 import { apiRequest } from './httpClient'
 import { badResponse, object, queryString, type InspectionQuery } from './inspectionOptionsApi'
 
@@ -9,6 +10,7 @@ function submission(value: unknown): DepartmentSubmission {
   if (!['PENDING_REVIEW', 'RETURNED', 'CONFIRMED'].includes(value.status as string) || !Number.isInteger(value.revisionNo) || !Number.isInteger(value.rowVersion)) throw badResponse()
   const kind = value.kind ?? 'RECORDS'
   if (kind !== 'RECORDS' && kind !== 'ZERO_RECORD') throw badResponse()
+  if (value.zeroReceiptState !== undefined && !['NONE', 'ACTIVE', 'INVALIDATED'].includes(String(value.zeroReceiptState))) throw badResponse()
   for (const key of ['reviewedBy', 'returnReason', 'reviewedAt']) if (value[key] !== undefined && typeof value[key] !== 'string') throw badResponse()
   for (const key of ['semesterName', 'departmentName']) if (value[key] !== undefined && typeof value[key] !== 'string') throw badResponse()
   for (const key of ['createdByName', 'submittedByName']) if (value[key] !== undefined && typeof value[key] !== 'string') throw badResponse()
@@ -18,6 +20,12 @@ function submission(value: unknown): DepartmentSubmission {
 }
 
 export const departmentSubmissionApi = {
+  async zeroReceiptStatus(scope: DepartmentSubmissionScope): Promise<ZeroReceiptScopeStatus> {
+    const value = await apiRequest<unknown>(`/department-submissions/zero-receipt-status?${queryString(scope)}`)
+    if (!object(value) || typeof value.hasEffectiveRecords !== 'boolean' || typeof value.hasActiveReceipt !== 'boolean' ||
+      typeof value.hasPendingReceipt !== 'boolean' || typeof value.hasInvalidatedReceipt !== 'boolean' || typeof value.canConfirm !== 'boolean') throw badResponse()
+    return value as ZeroReceiptScopeStatus
+  },
   async list(query: InspectionQuery): Promise<DepartmentSubmissionPage> {
     const value = await apiRequest<unknown>(`/department-submissions?${queryString(query)}`)
     if (!object(value) || !Array.isArray(value.items) || !Number.isInteger(value.total) || !Number.isInteger(value.page) || !Number.isInteger(value.pageSize)) throw badResponse()

@@ -7,7 +7,7 @@ import { submissionCartApi } from '../../../shared/api/submissionCartApi'
 import { allOptions } from '../../../shared/api/inspectionOptionsApi'
 
 vi.mock('../../../shared/api/departmentSubmissionApi', () => ({ departmentSubmissionApi: {
-  list: vi.fn(), detail: vi.fn(), submit: vi.fn(), decide: vi.fn(), resubmit: vi.fn(),
+  list: vi.fn(), detail: vi.fn(), submit: vi.fn(), decide: vi.fn(), resubmit: vi.fn(), zeroReceiptStatus: vi.fn(),
 } }))
 vi.mock('../../../shared/api/submissionCartApi', () => ({ submissionCartApi: {
   candidates: vi.fn(), batches: vi.fn(), batchRecords: vi.fn(), detail: vi.fn(),
@@ -26,6 +26,7 @@ const batch = { id: 'batch', scope, semesterName: '秋季学期', weekNo: 3, dep
 beforeEach(() => {
   options.mockImplementation(async (_path, query) => ({ inspectionTypeId: 'type', items: query.kind === 'semesters' ? [{ id: 'semester', label: '秋季学期' }] : query.kind === 'weeks' ? [{ id: 'week', label: '第 3 周' }] : [{ id: 'department', label: '学习部' }] }))
   api.detail.mockResolvedValue({...batch,revisions:[{revision:1,rows:[{id:'record','学生':'快照学生'}]}]})
+  api.zeroReceiptStatus.mockResolvedValue({ hasEffectiveRecords: false, hasActiveReceipt: false, hasPendingReceipt: false, hasInvalidatedReceipt: false, canConfirm: true })
   api.list.mockReset()
   api.submit.mockReset()
   api.decide.mockReset()
@@ -49,7 +50,7 @@ it('selects a candidate inside the drawer and submits after review', async () =>
   cartApi.candidates.mockResolvedValue({ items: [cartRecord], total: 1, page: 1, pageSize: 10 })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const onChanged = vi.fn()
-  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview onChanged={onChanged} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', scope: { inspectionTypeId: 'type' }, sources: [] }]} onChanged={onChanged} /></QueryClientProvider>)
   fireEvent.click(screen.getByRole('button', { name: '提交记录' }))
   expect(await screen.findByText('秋季学期')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '下一步：添加记录' }))
@@ -72,7 +73,122 @@ it('shows the named week and review actions from the authorized batch list', asy
   fireEvent.click(await screen.findByRole('button', {name:'查看明细'}))
   expect(await screen.findByText('快照学生')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '退回' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '确认审核' })).toBeInTheDocument()
+})
+
+it('reviews a pending batch directly from its row after confirming the scope and count', async () => {
+  api.decide.mockResolvedValueOnce({ ...batch, status: 'CONFIRMED' })
+  show()
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  fireEvent.click(await screen.findByRole('button', { name: '确认审核' }))
+  expect(await screen.findByText(/将确认这 1 条记录/)).toBeInTheDocument()
+  expect(api.decide).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '确认批次' }))
+  await waitFor(() => expect(api.decide).toHaveBeenCalledWith('batch', 'confirm', 1, undefined))
+})
+
+it('offers department zero-record confirmation at the top of the review drawer', async () => {
+  const onChanged = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, sources: [] }]} onChanged={onChanged} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  const receiptButton = await screen.findByRole('button', { name: '确认本部门本周无记录' })
+  await waitFor(() => expect(receiptButton).toBeEnabled())
+  fireEvent.click(receiptButton)
+  fireEvent.click(await screen.findByRole('button', { name: '确认无记录' }))
+  await waitFor(() => expect(api.submit).toHaveBeenCalledWith(scope, [], expect.any(String), 'ZERO_RECORD'))
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+})
+
+it('uses the authoritative complete-scope response to disable a confirmed zero receipt', async () => {
+  api.zeroReceiptStatus.mockResolvedValue({ hasEffectiveRecords: false, hasActiveReceipt: true, hasPendingReceipt: false, hasInvalidatedReceipt: false, canConfirm: false })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview
+    permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, sources: [] }]}
+    onChanged={vi.fn()} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  const button = await screen.findByRole('button', { name: '本周已确认无记录' })
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleName('本周已确认无记录')
+  expect(button.querySelector('.ant-btn-loading-icon')).not.toBeInTheDocument()
+})
+
+it('keeps the zero receipt action name when records prevent confirmation', async () => {
+  api.zeroReceiptStatus.mockResolvedValue({ hasEffectiveRecords: true, hasActiveReceipt: false, hasPendingReceipt: false, hasInvalidatedReceipt: false, canConfirm: false })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview
+    permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, sources: [] }]}
+    onChanged={vi.fn()} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  const button = await screen.findByRole('button', { name: '确认本部门本周无记录' })
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleName('确认本部门本周无记录')
+  expect(await screen.findByText('存在有效记录，不能确认无记录')).toBeInTheDocument()
+})
+
+it.each(['PENDING_REVIEW', 'RETURNED'] as const)('keeps an invalidated %s zero receipt read only', async status => {
+  const invalidated = { ...batch, kind: 'ZERO_RECORD' as const, status, zeroReceiptState: 'INVALIDATED' as const, recordIds: [], records: [] }
+  api.list.mockResolvedValue({ items: [invalidated], total: 1, page: 1, pageSize: 10 })
+  api.detail.mockResolvedValue({ ...invalidated, revisions: [{ revision: 1, rows: [] }] })
+  show()
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  expect(await screen.findByText('零回执已失效')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '确认审核' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '退回' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '重提' })).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: '查看明细' }))
+  expect(await screen.findByText('零回执已失效，只读保留原确认与版本记录。')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '确认审核' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '退回' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '重提' })).not.toBeInTheDocument()
+})
+
+it('filters the visible batch list by the selected scope and resets pagination', async () => {
+  options.mockImplementation(async (_path, query) => ({ inspectionTypeId: 'type', items: query.kind === 'semesters' ? [{ id: 'semester', label: '秋季学期' }, { id: 'semester-2', label: '春季学期' }] : query.kind === 'weeks' ? [{ id: 'week', label: '第 3 周' }] : [{ id: 'department', label: '学习部' }] }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview
+    permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, sources: [] }]}
+    onChanged={vi.fn()} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({ inspectionTypeId: 'type', semesterId: 'semester', weekId: 'week', departmentId: 'department', page: 1, pageSize: 10 }))
+  const choose = async (label: string, option: string) => {
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: label }))
+    fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }))
+  }
+  await choose('批次学期筛选', '春季学期')
+  await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({ inspectionTypeId: 'type', semesterId: 'semester-2', weekId: undefined, departmentId: undefined, page: 1, pageSize: 10 }))
+  await choose('批次周次筛选', '第 3 周')
+  await choose('批次部门筛选', '学习部')
+  await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({ inspectionTypeId: 'type', semesterId: 'semester-2', weekId: 'week', departmentId: 'department', page: 1, pageSize: 10 }))
+})
+
+it('hides zero-record confirmation for a range-limited reviewer', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" listScope={scope} selected={[]} canReview permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, ranges: [{ classId: 'class-1' }], sources: [] }]} onChanged={vi.fn()} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  await screen.findByText('当前范围暂无提交批次')
+  expect(screen.queryByRole('button', { name: '确认本部门本周无记录' })).not.toBeInTheDocument()
+})
+
+it('lets a reviewer coming from navigation choose department and week without URL filters', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DepartmentSubmissionActions typeCode="ATTENDANCE_RATE" inspectionTypeId="type" selected={[]} canReview
+    permissions={[{ action: 'INSPECTION_REVIEW', effect: 'ALLOW', sourceDepartmentId: 'department', scope: { inspectionTypeId: 'type' }, sources: [] }]}
+    onChanged={vi.fn()} /></QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
+  const receiptButton = await screen.findByRole('button', { name: '确认本部门本周无记录' })
+  expect(receiptButton).toBeDisabled()
+  const choose = async (label: string, option: string) => {
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: label }))
+    fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }))
+  }
+  await choose('批次学期筛选', '秋季学期')
+  await choose('批次周次筛选', '第 3 周')
+  await choose('批次部门筛选', '学习部')
+  await waitFor(() => expect(receiptButton).toBeEnabled())
+  fireEvent.click(receiptButton)
+  fireEvent.click(await screen.findByRole('button', { name: '确认无记录' }))
+  await waitFor(() => expect(api.submit).toHaveBeenCalledWith(scope, [], expect.any(String), 'ZERO_RECORD'))
 })
 
 it('keeps a failed batch load distinct from a successful empty list and allows retry', async () => {
@@ -91,7 +207,7 @@ it('does not show review controls without a review action hint', async () => {
   fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
   expect(await screen.findByText(/秋季学期/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '退回' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '确认审核' })).not.toBeInTheDocument()
 })
 
 it('opens submission without selecting a table row and asks for the submission scope', () => {
@@ -189,7 +305,7 @@ it('labels a confirmed college batch as college confirmed', async () => {
   show()
   fireEvent.click(screen.getByRole('button', { name: '检查提交批次' }))
   fireEvent.click(await screen.findByRole('button', {name:'查看明细'}))
-  fireEvent.click(await screen.findByRole('button', { name: '确认' }))
+  fireEvent.click(await screen.findByRole('button', { name: '确认审核' }))
   fireEvent.click(await screen.findByRole('button', { name: '确认批次' }))
   expect(await screen.findByText('批次状态：管理员已确认')).toBeInTheDocument()
 })

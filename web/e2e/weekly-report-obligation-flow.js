@@ -34,167 +34,182 @@ async (page) => {
     check(await option.count() === 1, `Expected one ${optionName} option in ${label}`)
     await option.click()
   }
+  const selectOption = async (label, optionName) => {
+    const combobox = page.getByRole('combobox', { name: label })
+    await combobox.click()
+    const option = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+      .filter({ hasText: optionName })
+    await option.waitFor()
+    check(await option.count() === 1, `Expected one ${optionName} option in ${label}`)
+    await option.click()
+  }
   const reportPath = `${base}/reports/weekly-summary`
-  const attendancePath = `${base}/inspections/attendance?semesterId=${fixture.weeklyReport.semesterId}` +
-    `&weekId=${fixture.weeklyReport.weekId}&departmentId=${fixture.weeklyReport.departmentId}`
-
-  // The browser harness starts logged in as its disposable system administrator.
-  await page.goto(`${base}/admin/users`)
-  await page.getByRole('heading', { name: '用户与角色', exact: true }).waitFor()
-  await page.getByPlaceholder('输入账号、学号或姓名…').fill(fixture.weeklyReport.manager)
-  await page.getByRole('button', { name: /查.*询/ }).click()
-  const managerRow = page.getByRole('row').filter({ hasText: fixture.weeklyReport.manager })
-  await managerRow.waitFor()
-  await managerRow.getByRole('button', { name: '权限详情' }).click()
-  await page.getByText('浏览器逐周应交管理员 · 生效权限', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '新增权限规则', exact: true }).click()
-  await chooseOption('权限动作', '管理逐周应交范围')
-  await page.getByRole('textbox', { name: '授权说明' }).fill('隔离浏览器验收：配置本周应交范围')
-  const permissionResponsePromise = page.waitForResponse(response =>
-    response.url().includes('/permission-rules') && response.request().method() === 'POST')
-  await page.getByRole('dialog', { name: '新增权限规则' }).getByRole('button', { name: /确.*定/ }).click()
-  const permissionResponse = await permissionResponsePromise
-  const permissionBody = await permissionResponse.json()
-  check(permissionResponse.status() === 201 && permissionBody.action === 'REPORT_OBLIGATION_MANAGE' &&
-    permissionBody.effect === 'ALLOW', `Office minister obligation permission grant failed: ${permissionResponse.status()} ${JSON.stringify(permissionBody)}`)
-  await page.getByRole('row').filter({ hasText: '管理逐周应交范围' }).waitFor()
-  await page.getByRole('dialog', { name: '浏览器逐周应交管理员 · 生效权限' })
-    .getByRole('button', { name: 'Close', exact: true }).click()
-  cases.push('管理员通过权限详情单独授予办公室部长逐周应交管理权限')
-
-  await logout()
-  const managerToken = await login(fixture.weeklyReport.manager)
+  // Legacy obligation configuration is no longer available.
   await page.goto(reportPath)
   await page.getByRole('heading', { name: '通报工作台', exact: true }).waitFor()
-  await page.getByText('该周应交范围配置', { exact: true }).waitFor()
-  await chooseOption('应交检查类型', '旷课')
-  await chooseOption('应交部门或管理员范围', '学习部')
-  const obligationResponsePromise = page.waitForResponse(response =>
-    response.url().endsWith('/api/v1/reports/obligations') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '添加应交项', exact: true }).click()
-  const obligationResponse = await obligationResponsePromise
-  const obligationBody = await obligationResponse.json()
-  check(obligationResponse.status() === 201 && obligationBody.departmentId === fixture.weeklyReport.departmentId &&
-    obligationBody.inspectionTypeId === fixture.weeklyReport.inspectionTypeId && obligationBody.eligible,
-  `Weekly obligation creation failed: ${obligationResponse.status()} ${JSON.stringify(obligationBody)}`)
-  await page.getByText('已添加本周应交项', { exact: true }).waitFor()
-  await page.getByText('学习部', { exact: true }).last().waitFor()
-  cases.push('办公室负责人从通报页为当前周配置学习部到课率应交项')
+  check(await page.getByText('该周应交范围配置', { exact: true }).count() === 0, 'Obligation management remains visible')
+  const disabledConfigWrite = await page.request.post(base + '/api/v1/reports/obligations', { data: {} })
+  check(disabledConfigWrite.status() === 404, `Legacy obligation write route remains available: ${disabledConfigWrite.status()}`)
+  cases.push('逐周应交配置页面和写入路由已退役')
 
   await logout()
   const submitterToken = await login(fixture.weeklyReport.submitter)
-  await page.goto(attendancePath)
-  await page.getByRole('button', { name: '提交记录', exact: true }).waitFor()
-  check(await page.getByRole('button', { name: '提交零记录回执' }).count() === 0, 'Daily page requested a zero receipt')
-  await page.goto(reportPath)
-  await page.getByRole('button', { name: '确认本周无记录' }).click()
-  const submitAction = page.getByRole('button', { name: '提交审核' })
-  const submitResponsePromiseAfterDialog = page.waitForResponse(response =>
-    response.url().endsWith('/api/v1/department-submissions') && response.request().method() === 'POST')
-  await submitAction.click()
-  const submitResponse = await submitResponsePromiseAfterDialog
-  const submissionBody = await submitResponse.json()
-  check(submitResponse.status() === 201 && submissionBody.kind === 'ZERO_RECORD' && submissionBody.status === 'PENDING_REVIEW' &&
-    submissionBody.scope.weekId === fixture.weeklyReport.weekId && submissionBody.scope.departmentId === fixture.weeklyReport.departmentId &&
-    submissionBody.recordIds.length === 0,
-  `Browser zero receipt submission failed: ${submitResponse.status()} ${JSON.stringify(submissionBody)}`)
-  const duplicate = await page.request.post(base + '/api/v1/department-submissions', {
-    headers: { Authorization: 'Bearer ' + submitterToken },
-    data: { scope: submissionBody.scope, records: [], kind: 'ZERO_RECORD', idempotencyKey: 'second-receipt' },
+  const deniedMemberReceipt = await page.request.post(base + '/api/v1/department-submissions', {
+    headers: { Authorization: `Bearer ${submitterToken}` },
+    data: { scope: { semesterId: fixture.weeklyReport.semesterId, weekId: fixture.weeklyReport.weekId,
+      departmentId: fixture.weeklyReport.departmentId, inspectionTypeId: fixture.weeklyReport.inspectionTypeId },
+      records: [], kind: 'ZERO_RECORD', idempotencyKey: 'member-zero-receipt' },
   })
-  check(duplicate.status() === 409, 'Weekly obligation accepted a second receipt')
-  check(submissionBody.createdBy === (await (await page.request.get(`${base}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${submitterToken}` } })).json()).id,
-    'Zero receipt was not submitted by the logged-in member')
-  cases.push('部门成员从周通报待完成应交项显式提交空记录零回执，并进入待审核状态')
+  check(deniedMemberReceipt.status() === 403, `Member created a zero receipt: ${deniedMemberReceipt.status()}`)
+  cases.push('普通成员不能创建新零回执')
 
   await logout()
   const reviewerToken = await login(fixture.weeklyReport.reviewer)
-  await page.goto(attendancePath)
-  await page.getByRole('button', { name: '检查提交批次', exact: true }).click()
+  const reviewMetadata = await page.request.get(base + '/api/v1/inspections/context-options?typeCode=ATTENDANCE_RATE&purpose=review&kind=semesters&page=1&pageSize=200', {
+    headers: { Authorization: `Bearer ${reviewerToken}` },
+  })
+  const reviewMetadataBody = await reviewMetadata.json()
+  check(reviewMetadata.status() === 200 && reviewMetadataBody.inspectionTypeId === fixture.weeklyReport.inspectionTypeId &&
+    reviewMetadataBody.items.some(item => item.id === fixture.weeklyReport.semesterId),
+  `Review-only navigation metadata unavailable: ${reviewMetadata.status()} ${JSON.stringify(reviewMetadataBody)}`)
+  const reviewWeeksResponse = await page.request.get(base + `/api/v1/inspections/context-options?typeCode=ATTENDANCE_RATE&purpose=review&kind=weeks&semesterId=${fixture.weeklyReport.semesterId}&page=1&pageSize=200`, {
+    headers: { Authorization: `Bearer ${reviewerToken}` },
+  })
+  const reviewWeeksBody = await reviewWeeksResponse.json()
+  const selectedWeekOption = reviewWeeksBody.items?.find(item => item.id === fixture.weeklyReport.weekId)
+  check(reviewWeeksResponse.status() === 200 && selectedWeekOption,
+    `Selected review week metadata unavailable: ${reviewWeeksResponse.status()} ${JSON.stringify(reviewWeeksBody)}`)
+  const recordRead = await page.request.get(base + `/api/v1/inspections/attendance?semesterId=${fixture.weeklyReport.semesterId}&weekId=${fixture.weeklyReport.weekId}`, {
+    headers: { Authorization: `Bearer ${reviewerToken}` },
+  })
+  check(recordRead.status() === 403, `Review-only account read inspection records: ${recordRead.status()}`)
+  await page.goto(`${base}/`)
+  const attendanceNavigation = page.getByRole('link', { name: '旷课检查', exact: true })
+  await attendanceNavigation.waitFor()
+  await attendanceNavigation.click()
+  await page.waitForURL('**/inspections/attendance**')
+  cases.push('仅批次审核权限可从侧栏进入对应业务页面')
+  const batchDrawerButton = page.getByRole('button', { name: '检查提交批次', exact: true })
+  await batchDrawerButton.waitFor()
+  await batchDrawerButton.click()
   const batchDrawer = page.getByRole('dialog', { name: '旷课提交批次' })
   await batchDrawer.waitFor()
-  const receiptRow = batchDrawer.getByRole('row').filter({ hasText: '确认零条' })
-  await receiptRow.waitFor()
-  await receiptRow.getByRole('button', {name: '查看明细'}).click()
-  const returnButton = batchDrawer.getByRole('button', { name: '退回', exact: true })
-  await returnButton.waitFor()
-  await returnButton.click()
-  const returnDialog = page.getByRole('dialog', { name: '退回提交批次' })
-  await returnDialog.waitFor()
-  await returnDialog.getByRole('textbox', { name: '退回原因' }).fill('请复核本周检查范围后重提')
-  const returnResponsePromise = page.waitForResponse(response =>
-    response.url().endsWith(`/api/v1/department-submissions/${submissionBody.id}/return`) && response.request().method() === 'POST')
-  await returnDialog.getByRole('button', { name: '确认退回', exact: true }).click()
-  const returnResponse = await returnResponsePromise
-  const returnedBody = await returnResponse.json()
-  check(returnResponse.status() === 200 && returnedBody.id === submissionBody.id && returnedBody.status === 'RETURNED' &&
-    returnedBody.kind === 'ZERO_RECORD' && returnedBody.revisionNo === 1 && returnedBody.returnReason === '请复核本周检查范围后重提' &&
-    returnedBody.recordIds.length === 0,
-  `Reviewer return failed: ${returnResponse.status()} ${JSON.stringify(returnedBody)}`)
+  await page.setViewportSize({ width: 879, height: 980 })
+  await page.waitForFunction(() => {
+    const wrapper = document.querySelector('.submission-batches-drawer')?.closest('.ant-drawer-content-wrapper')
+    const bounds = wrapper?.getBoundingClientRect()
+    return bounds && bounds.left <= 1 && Math.abs(bounds.width - window.innerWidth) <= 1
+  })
+  const filters = batchDrawer.locator('.submission-batch-filter-grid')
+  const actionRow = batchDrawer.locator('.submission-batch-actions')
+  const filterBounds = await filters.boundingBox()
+  const actionBounds = await actionRow.boundingBox()
+  check(filterBounds && actionBounds && actionBounds.y > filterBounds.y + filterBounds.height,
+    'Zero-receipt action is not separated from the batch filters at 879px')
+  await page.screenshot({ path: '/tmp/department-submission-batches-879.png', animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => {
+    const wrapper = document.querySelector('.submission-batches-drawer')?.closest('.ant-drawer-content-wrapper')
+    const bounds = wrapper?.getBoundingClientRect()
+    return bounds && bounds.left <= 1 && Math.abs(bounds.width - window.innerWidth) <= 1
+  })
+  check(await batchDrawer.getByRole('combobox', { name: '批次学期筛选' }).isVisible() &&
+    await batchDrawer.getByRole('combobox', { name: '批次周次筛选' }).isVisible() &&
+    await batchDrawer.getByRole('combobox', { name: '批次部门筛选' }).isVisible(),
+  'Batch filters are not reachable at narrow viewport')
+  check(await batchDrawer.getByRole('heading', { name: '筛选批次' }).isVisible() &&
+    await batchDrawer.getByRole('button', { name: '确认本部门本周无记录', exact: true }).isVisible(),
+  'Batch filters or the review action are clipped at narrow viewport')
+  check(await batchDrawer.getByText('当前范围暂无提交批次', { exact: true }).isVisible(),
+    'Narrow batch empty state is clipped')
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    'Narrow batch drawer causes page-level horizontal overflow')
+  await page.screenshot({ path: '/tmp/department-submission-batches-narrow.png', animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const statusPattern = '**/api/v1/department-submissions/zero-receipt-status?*'
+  await page.route(statusPattern, route => route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: '测试失败重试' } }))
+  await selectOption('批次学期筛选', '浏览器回归学期')
+  await selectOption('批次周次筛选', selectedWeekOption.label)
+  await selectOption('批次部门筛选', '学习部')
+  const zeroReceiptStatusPath = `/api/v1/department-submissions/zero-receipt-status?semesterId=${fixture.weeklyReport.semesterId}&weekId=${fixture.weeklyReport.weekId}&departmentId=${fixture.weeklyReport.departmentId}&inspectionTypeId=${fixture.weeklyReport.inspectionTypeId}`
+  const failedReceiptButton = batchDrawer.getByRole('button', { name: '确认本部门本周无记录', exact: true })
+  await batchDrawer.getByRole('button', { name: '重试', exact: true }).waitFor({ timeout: 15000 })
+  check(await failedReceiptButton.isDisabled(), 'Scope status failure left zero receipt confirmation enabled')
+  await page.unroute(statusPattern)
+  await batchDrawer.getByRole('button', { name: '重试', exact: true }).click()
+  cases.push('状态查询失败时禁用确认，重试后恢复')
+  const beforeReceiptResponse = await page.request.get(base + zeroReceiptStatusPath, { headers: { Authorization: `Bearer ${reviewerToken}` } })
+  const beforeReceipt = await beforeReceiptResponse.json()
+  check(beforeReceiptResponse.status() === 200 && beforeReceipt.canConfirm === true && beforeReceipt.hasEffectiveRecords === false,
+    `Complete-scope zero receipt status was not available: ${beforeReceiptResponse.status()} ${JSON.stringify(beforeReceipt)}`)
+  const receiptButton = batchDrawer.getByRole('button', { name: '确认本部门本周无记录', exact: true })
+  await receiptButton.waitFor()
+  await receiptButton.click()
+  await page.getByText(/确认范围：.*学习部。确认该检查类型没有任何有效记录？/).waitFor()
+  const receiptResponsePromise = page.waitForResponse(response =>
+    response.url().endsWith('/api/v1/department-submissions') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '确认无记录', exact: true }).click()
+  const receiptResponse = await receiptResponsePromise
+  const submissionBody = await receiptResponse.json()
+  check(receiptResponse.status() === 201 && submissionBody.kind === 'ZERO_RECORD' && submissionBody.status === 'CONFIRMED' && submissionBody.zeroReceiptState === 'ACTIVE' &&
+    submissionBody.scope.weekId === fixture.weeklyReport.weekId && submissionBody.scope.departmentId === fixture.weeklyReport.departmentId &&
+    submissionBody.recordIds.length === 0,
+  `Browser zero receipt confirmation failed: ${receiptResponse.status()} ${JSON.stringify(submissionBody)}`)
+  const afterReceiptResponse = await page.request.get(base + zeroReceiptStatusPath, { headers: { Authorization: `Bearer ${reviewerToken}` } })
+  const afterReceipt = await afterReceiptResponse.json()
+  check(afterReceiptResponse.status() === 200 && afterReceipt.hasActiveReceipt === true && afterReceipt.canConfirm === false,
+    `Confirmed zero receipt did not disable the authoritative action: ${afterReceiptResponse.status()} ${JSON.stringify(afterReceipt)}`)
+  const confirmedReceiptButton = batchDrawer.getByRole('button', { name: '本周已确认无记录', exact: true })
+  await confirmedReceiptButton.waitFor({ timeout: 5000 })
+  check(await confirmedReceiptButton.isDisabled(), 'Confirmed zero receipt button should be disabled')
+  cases.push('确认后按钮禁用并显示本周已确认无记录')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => {
+    const wrapper = document.querySelector('.submission-batches-drawer')?.closest('.ant-drawer-content-wrapper')
+    const bounds = wrapper?.getBoundingClientRect()
+    return bounds && bounds.left <= 1 && Math.abs(bounds.width - window.innerWidth) <= 1
+  })
+  const batchTableRegion = batchDrawer.getByRole('region', { name: '提交批次数据表，可横向滚动' })
+  await batchTableRegion.waitFor()
+  const batchTableMetrics = await batchTableRegion.evaluate(element => ({
+    tabIndex: element.tabIndex, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
+  }))
+  check(batchTableMetrics.tabIndex === 0 && batchTableMetrics.scrollWidth > batchTableMetrics.clientWidth,
+    `Narrow batch table is not keyboard reachable inside its horizontal scroll region: ${JSON.stringify(batchTableMetrics)}`)
+  await batchTableRegion.hover()
+  await page.mouse.wheel(batchTableMetrics.scrollWidth, 0)
+  await page.waitForFunction(() => {
+    const region = document.querySelector('.submission-batch-table-scroll')
+    return region && region.scrollLeft + region.clientWidth >= region.scrollWidth - 1
+  })
+  const lastActionVisible = await batchTableRegion.evaluate(element => {
+    const button = element.querySelector('tbody .submission-row-actions button')
+    const area = element.getBoundingClientRect()
+    const bounds = button?.getBoundingClientRect()
+    return element.scrollLeft > 0 && bounds && bounds.left >= area.left && bounds.right <= area.right
+  })
+  check(lastActionVisible, '滚动到批次表最右侧后应能看到完整的操作按钮')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const receiptRequest = receiptResponse.request().postDataJSON()
+  const replay = await page.request.post(base + '/api/v1/department-submissions', {
+    headers: { Authorization: `Bearer ${reviewerToken}` }, data: receiptRequest,
+  })
+  const replayBody = await replay.json()
+  check(replay.status() === 201 && replayBody.id === submissionBody.id && replayBody.status === 'CONFIRMED',
+    `Zero receipt idempotent replay failed: ${replay.status()} ${JSON.stringify(replayBody)}`)
+  const duplicate = await page.request.post(base + '/api/v1/department-submissions', {
+    headers: { Authorization: `Bearer ${reviewerToken}` }, data: { ...receiptRequest, idempotencyKey: 'second-receipt' },
+  })
+  check(duplicate.status() === 409, `Second zero receipt was accepted: ${duplicate.status()}`)
+  cases.push('审核批次抽屉直接确认零回执，重复请求幂等且不同请求不能重复确认')
   await batchDrawer.getByRole('button', { name: '关闭', exact: true }).click()
-  await batchDrawer.waitFor({ state: 'hidden' })
-  cases.push('部门负责人填写原因退回零回执，保留原批次和修订')
-
-  await logout()
-  await login(fixture.weeklyReport.submitter)
-  await page.goto(attendancePath)
-  await page.getByRole('button', { name: '检查提交批次', exact: true }).click()
-  const returnedDrawer = page.getByRole('dialog', { name: '旷课提交批次' })
-  await returnedDrawer.waitFor()
-  const returnedRow = returnedDrawer.getByRole('row').filter({ hasText: '确认零条' })
-  await returnedRow.waitFor()
-  await returnedRow.getByRole('button', {name: '查看明细'}).click()
-  const resubmitButton = returnedDrawer.getByRole('button', { name: '重提', exact: true })
-  await resubmitButton.waitFor()
-  await resubmitButton.click()
-  const resubmitDialog = page.getByRole('dialog', { name: '重新提交该批次？' })
-  await resubmitDialog.waitFor()
-  const resubmitResponsePromise = page.waitForResponse(response =>
-    response.url().endsWith(`/api/v1/department-submissions/${submissionBody.id}/resubmit`) && response.request().method() === 'POST')
-  await resubmitDialog.getByRole('button', { name: '重新提交', exact: true }).click()
-  const resubmitResponse = await resubmitResponsePromise
-  const resubmittedBody = await resubmitResponse.json()
-  const resubmitRequest = resubmitResponse.request().postDataJSON()
-  check(resubmitResponse.status() === 200 && resubmittedBody.id === submissionBody.id && resubmittedBody.kind === 'ZERO_RECORD' &&
-    resubmittedBody.status === 'PENDING_REVIEW' && resubmittedBody.revisionNo === 2 && resubmittedBody.recordIds.length === 0 &&
-    resubmitRequest.kind === 'ZERO_RECORD' && Array.isArray(resubmitRequest.records) && resubmitRequest.records.length === 0,
-  `Member zero receipt resubmission failed: ${resubmitResponse.status()} ${JSON.stringify(resubmittedBody)}`)
-  await returnedDrawer.getByRole('button', { name: '关闭', exact: true }).click()
-  await returnedDrawer.waitFor({ state: 'hidden' })
-  cases.push('部门成员原批次零记录重提，修订递增并重新进入审核')
-
-  await logout()
-  await login(fixture.weeklyReport.reviewer)
-  await page.goto(attendancePath)
-  await page.getByRole('button', { name: '检查提交批次', exact: true }).click()
-  const confirmationDrawer = page.getByRole('dialog', { name: '旷课提交批次' })
-  await confirmationDrawer.waitFor()
-  const pendingReceiptRow = confirmationDrawer.getByRole('row').filter({ hasText: '确认零条' })
-  await pendingReceiptRow.waitFor()
-  await pendingReceiptRow.getByRole('button', {name: '查看明细'}).click()
-  const confirmButton = confirmationDrawer.getByRole('button', { name: '确认', exact: true })
-  await confirmButton.waitFor()
-  const confirmResponsePromise = page.waitForResponse(response =>
-    response.url().endsWith(`/api/v1/department-submissions/${submissionBody.id}/confirm`) && response.request().method() === 'POST')
-  await confirmButton.click()
-  const confirmDialog = page.getByRole('dialog', { name: '确认该批次？' })
-  await confirmDialog.waitFor()
-  await confirmDialog.getByRole('button', { name: '确认批次', exact: true }).click()
-  const confirmResponse = await confirmResponsePromise
-  const confirmedBody = await confirmResponse.json()
-  check(confirmResponse.status() === 200 && confirmedBody.id === submissionBody.id && confirmedBody.status === 'CONFIRMED' &&
-    confirmedBody.kind === 'ZERO_RECORD' && confirmedBody.revisionNo === 2 && confirmedBody.recordIds.length === 0,
-  `Reviewer confirmation after resubmission failed: ${confirmResponse.status()} ${JSON.stringify(confirmedBody)}`)
-  await confirmationDrawer.getByRole('button', { name: '关闭', exact: true }).click()
-  await confirmationDrawer.waitFor({ state: 'hidden' })
-  cases.push('部门负责人审核重提版本并确认；零回执仍不包含记录')
 
   await logout()
   await login(fixture.weeklyReport.manager)
   await page.goto(reportPath)
   await page.getByRole('heading', { name: '通报工作台', exact: true }).waitFor()
   await page.getByRole('row').filter({ hasText: '旷课' }).getByText('1 批 · 0 条记录 · 零回执 1', { exact: true }).waitFor()
-  cases.push('通报汇总页显示已确认零回执，不把它计成实际记录')
+  cases.push('通报汇总保留已确认零回执，不计为实际记录')
 
   check(browserErrors.length === 0, `Uncaught browser errors: ${browserErrors.join('; ')}`)
   return { cases, browserErrors, browserVersion: await page.context().browser().version() }

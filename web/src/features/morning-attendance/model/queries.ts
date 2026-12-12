@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { morningAttendanceApi, type MorningAttendanceRecordInput, type InspectionQuery } from '../../../shared/api/morningAttendanceApi'
 import { morningScheduleApi } from '../../../shared/api/morningScheduleApi'
+import { navigationContextOptions } from '../../../shared/api/inspectionOptionsApi'
 
 /** Read authorized context options separately for viewing and mutation targets. */
 export function useInspectionContext(query: InspectionQuery, enabled=true) {
- return useQuery({queryKey:['morning-attendances','context',query],queryFn:()=>morningAttendanceApi.contextOptions(query),enabled})
+ return useQuery({queryKey:['morning-attendances','context',query],queryFn:()=>query.purpose==='view'&&query.kind==='semesters'&&typeof query.typeCode==='string'?navigationContextOptions(query.typeCode):morningAttendanceApi.contextOptions(query),enabled})
 }
 /** Resolve complete reference choices for an explicit destination scope. */
 export function useInspectionEntryOptions(query: InspectionQuery, enabled=true) {

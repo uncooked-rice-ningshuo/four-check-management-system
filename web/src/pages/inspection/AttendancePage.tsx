@@ -6,6 +6,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../app/providers/authContext'
 import type { AttendanceFilters, AttendanceRecord, InspectionContext } from '../../entities/inspection/model/inspection'
 import { useAttendanceSuggestedFilters, useAttendanceFilterOptions, useAttendancePermissions, useCurrentAcademicWeek } from '../../features/attendance/hooks/useAttendancePermissions'
+import { useInspectionNavigationContext } from '../../features/attendance/hooks/useInspectionNavigationContext'
 import { useAttendanceRecords } from '../../features/attendance/hooks/useAttendanceRecords'
 import { importErrorMessage } from '../../features/import-job/model/importErrorMessages'
 import { InspectionImportScopePanel } from '../../features/import-job/ui/InspectionImportScopePanel'
@@ -71,6 +72,7 @@ export function AttendancePage() {
   const [selection, setSelection] = useState<AttendanceRecord[]>([])
 	const [drawerOpen, setDrawerOpen] = useState(() => Boolean(importBatchId))
 	const permissions = useAttendancePermissions()
+	const navigationContext = useInspectionNavigationContext('ATTENDANCE_RATE')
 	const currentWeek = useCurrentAcademicWeek()
 	const filterOptions = useAttendanceFilterOptions()
 	const options = filterOptions.data
@@ -82,7 +84,7 @@ export function AttendancePage() {
 	const requestedWeekId = search.get('weekId')
 	const currentWeekId = currentWeek.data?.week?.semesterId === semesterId ? currentWeek.data.week.id : undefined
 	const weekId = availableId(semesterWeeks, requestedWeekId, currentWeekId)
-	const attendanceTypeId = options?.inspectionType.id ?? ''
+	const attendanceTypeId = options?.inspectionType.id ?? navigationContext.data?.inspectionTypeId ?? ''
 	const departmentId = options ? availableId(options.departments, search.get('departmentId')) : ''
   const suggested = useAttendanceSuggestedFilters(semesterId, !user?.isSuperAdmin)
   const useSuggested = !search.has('filtersApplied') && !['departmentId', 'classId', 'grade', 'keyword', 'status', 'source', 'sort'].some(key => search.has(key))
@@ -220,7 +222,7 @@ export function AttendancePage() {
 			onSubmit={values => { replaceSearch({ ...searchValues, ...values }); setDraftSemester(undefined) }}
 			onReset={() => { setSelectedGrade(''); replaceSearch({ semesterId, weekId }); setDraftSemester(undefined) }}
 			options={{ reload: () => void records.refetch(), density: true, setting: true }}
-			toolBarRender={() => [...(canImport ? [<Button key="manual" icon={<PlusOutlined aria-hidden />} disabled={!options} onClick={() => setManualOpen(true)}>新增记录</Button>, <Button key="import" type="primary" icon={<UploadOutlined aria-hidden />} disabled={!listReady} onClick={() => setDrawerOpen(true)} aria-label="批量导入旷课">批量导入</Button>] : []), ...((canSubmit || canReview) ? [<DepartmentSubmissionActions memberDepartmentIds={user?.systemRole === 'MEMBER' ? permissions.data?.departmentIds : undefined} memberDepartmentId={user?.systemRole === 'MEMBER' ? (user.primaryDepartmentId ?? '') : undefined} canSubmit={canSubmit} typeCode="ATTENDANCE_RATE" key="submissions" inspectionTypeId={attendanceTypeId} listScope={context} selected={selectedDrafts} canReview={canReview} onChanged={() => { setSelection([]); void records.refetch() }} onOpenRecord={(id) => setEditId(id)} />] : []), ...(selectedDrafts.length ? [<Button key="delete" danger onClick={() => setDeleting(selected.filter(item => item.status === 'DRAFT'))}>批量删除（{selectedDrafts.length}）</Button>] : [])]}
+			toolBarRender={() => [...(canImport ? [<Button key="manual" icon={<PlusOutlined aria-hidden />} disabled={!options} onClick={() => setManualOpen(true)}>新增记录</Button>, <Button key="import" type="primary" icon={<UploadOutlined aria-hidden />} disabled={!listReady} onClick={() => setDrawerOpen(true)} aria-label="批量导入旷课">批量导入</Button>] : []), ...((canSubmit || canReview) ? [<DepartmentSubmissionActions memberDepartmentIds={user?.systemRole === 'MEMBER' ? permissions.data?.departmentIds : undefined} memberDepartmentId={user?.systemRole === 'MEMBER' ? (user.primaryDepartmentId ?? '') : undefined} canSubmit={canSubmit} typeCode="ATTENDANCE_RATE" key="submissions" inspectionTypeId={attendanceTypeId} listScope={context} selected={selectedDrafts} canReview={canReview} permissions={permissions.data?.permissions} onChanged={() => { setSelection([]); void records.refetch() }} onOpenRecord={(id) => setEditId(id)} />] : []), ...(selectedDrafts.length ? [<Button key="delete" danger onClick={() => setDeleting(selected.filter(item => item.status === 'DRAFT'))}>批量删除（{selectedDrafts.length}）</Button>] : [])]}
 			pagination={{ current: page, pageSize, total: records.data?.total ?? 0, showSizeChanger: true, showQuickJumper: true, showTotal: total => `共 ${total} 条`, onChange: (nextPage, nextPageSize) => replaceSearch(searchValues, nextPage, nextPageSize) }}
 			scroll={{ x: 1320 }}
 			locale={{ emptyText: records.isError ? <Alert role="alert" type={error?.status === 403 ? 'warning' : 'error'} showIcon title={importErrorMessage(error?.code)} action={<Button onClick={() => records.refetch?.()}>重试</Button>} /> : <Empty description={listReady ? '当前范围暂无旷课记录' : '请选择学期和周次'} /> }}

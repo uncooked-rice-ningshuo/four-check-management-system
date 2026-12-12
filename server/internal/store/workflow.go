@@ -44,6 +44,10 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
  WHERE sem.id=$1 AND w.id=$2 AND sem.enabled AND w.enabled AND y.enabled AND it.enabled
 		FOR SHARE OF w,sem,y,it`, command.Scope.SemesterID, command.Scope.WeekID, command.Scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
 	} else {
+		actionColumn := "ds.can_enter"
+		if command.Kind == workflow.SubmissionKindZeroRecord {
+			actionColumn = "ds.can_review"
+		}
 		err = tx.QueryRow(ctx, `SELECT it.code,y.id FROM semester_weeks w
  JOIN semesters sem ON sem.id=w.semester_id
  JOIN academic_years y ON y.id=sem.academic_year_id
@@ -51,7 +55,7 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
  JOIN inspection_types it ON it.id=$4
  JOIN department_inspection_scopes ds ON ds.department_id=d.id AND ds.inspection_type_id=it.id
  WHERE sem.id=$1 AND w.id=$2 AND sem.enabled AND w.enabled AND y.enabled AND d.enabled AND it.enabled
-   AND ds.enabled AND ds.can_enter FOR SHARE OF w,sem,y,d,it,ds`, command.Scope.SemesterID, command.Scope.WeekID,
+   AND ds.enabled AND `+actionColumn+` FOR SHARE OF w,sem,y,d,it,ds`, command.Scope.SemesterID, command.Scope.WeekID,
 			command.Scope.DepartmentID, command.Scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -63,9 +67,35 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 	if !activeSubmissionType(typeCode) {
 		return workflow.Submission{}, workflow.ErrSubmissionScope
 	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
+		command.Scope.SemesterID+":"+command.Scope.WeekID+":"+command.Scope.DepartmentID+":"+command.Scope.InspectionTypeID); err != nil {
+		return workflow.Submission{}, err
+	}
 	access := inspection.MutationAccess{ActorID: command.ActorID, Unrestricted: command.Unrestricted, Permissions: command.Permissions}
 	if command.Kind == workflow.SubmissionKindZeroRecord {
-		if err := requireZeroReceiptCell(ctx, tx, command.Scope, academicYearID, access, permission.ActionInspectionEnter); err != nil {
+		// Prevent a record insert/update from racing the authoritative empty-cell
+		// read. The lock ends with this short transaction.
+		if _, err := tx.Exec(ctx, `LOCK TABLE inspection_records IN SHARE MODE`); err != nil {
+			return workflow.Submission{}, err
+		}
+		var replay workflow.Submission
+		var fingerprint string
+		err := tx.QueryRow(ctx, `SELECT id,semester_id,week_id,COALESCE(department_id::text,''),inspection_type_id,submission_kind,status,
+ revision_no,row_version,created_by,submitted_by,created_at,submitted_at,request_fingerprint
+ FROM department_submissions WHERE created_by=$1 AND idempotency_key=$2`, command.ActorID, command.IdempotencyKey).
+			Scan(&replay.ID, &replay.Scope.SemesterID, &replay.Scope.WeekID, &replay.Scope.DepartmentID,
+				&replay.Scope.InspectionTypeID, &replay.Kind, &replay.Status, &replay.RevisionNo, &replay.RowVersion,
+				&replay.CreatedBy, &replay.SubmittedBy, &replay.CreatedAt, &replay.SubmittedAt, &fingerprint)
+		if err == nil {
+			if fingerprint != command.Fingerprint || replay.Kind != command.Kind || replay.Scope != command.Scope {
+				return workflow.Submission{}, workflow.ErrIdempotencyReuse
+			}
+			return commitDepartmentBatch(ctx, tx, replay.ID)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return workflow.Submission{}, err
+		}
+		if err := requireZeroReceiptCell(ctx, tx, command.Scope, academicYearID, access, permission.ActionInspectionReview); err != nil {
 			return workflow.Submission{}, err
 		}
 	}
@@ -74,13 +104,18 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 	result := workflow.Submission{ID: id, Scope: command.Scope, Status: workflow.PendingReview,
 		Kind: command.Kind, RevisionNo: 1, RowVersion: 1, CreatedBy: command.ActorID, SubmittedBy: command.ActorID}
 	err = tx.QueryRow(ctx, `INSERT INTO department_submissions(
- id,semester_id,week_id,department_id,inspection_type_id,submission_kind,status,revision_no,row_version,
+		 id,semester_id,week_id,department_id,inspection_type_id,submission_kind,status,revision_no,row_version,
  created_by,submitted_by,idempotency_key,request_fingerprint,submitted_at,administrator_channel)
- VALUES($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,'PENDING_REVIEW',1,1,$7,$7,$8,$9,now(),$10)
+	 VALUES($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,$11,1,1,$7,$7,$8,$9,now(),$10)
  ON CONFLICT (created_by,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
  RETURNING created_at,submitted_at`, id, command.Scope.SemesterID, command.Scope.WeekID,
 		command.Scope.DepartmentID, command.Scope.InspectionTypeID, command.Kind, command.ActorID,
-		command.IdempotencyKey, command.Fingerprint, command.CanRouteOwn && command.Scope.DepartmentID == "").Scan(&result.CreatedAt, &result.SubmittedAt)
+		command.IdempotencyKey, command.Fingerprint, command.CanRouteOwn && command.Scope.DepartmentID == "", func() string {
+			if command.DirectConfirm {
+				return "CONFIRMED"
+			}
+			return "PENDING_REVIEW"
+		}()).Scan(&result.CreatedAt, &result.SubmittedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var fingerprint string
 		err = tx.QueryRow(ctx, `SELECT id,semester_id,week_id,COALESCE(department_id::text,''),inspection_type_id,submission_kind,status,
@@ -99,7 +134,7 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 			return workflow.Submission{}, workflow.ErrIdempotencyReuse
 		}
 		if command.Kind == workflow.SubmissionKindZeroRecord {
-			if err := requireZeroReceiptCell(ctx, tx, command.Scope, academicYearID, access, permission.ActionInspectionEnter); err != nil {
+			if err := requireZeroReceiptCell(ctx, tx, command.Scope, academicYearID, access, permission.ActionInspectionReview); err != nil {
 				return workflow.Submission{}, err
 			}
 		}
@@ -127,17 +162,19 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 	if err != nil {
 		return workflow.Submission{}, err
 	}
-
 	if command.Kind == workflow.SubmissionKindZeroRecord {
-		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM department_submissions WHERE id<>$1 AND semester_id=$2 AND week_id=$3 AND inspection_type_id=$4 AND department_id IS NOT DISTINCT FROM NULLIF($5,'')::uuid)`, id, command.Scope.SemesterID, command.Scope.WeekID, command.Scope.InspectionTypeID, command.Scope.DepartmentID).Scan(&exists)
-		if err != nil {
+		var anotherReceipt bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM department_submissions WHERE id<>$1 AND submission_kind='ZERO_RECORD'
+		 AND ((status IN ('PENDING_REVIEW','RETURNED') AND zero_receipt_state<>'INVALIDATED') OR (status='CONFIRMED' AND zero_receipt_state='ACTIVE'))
+	 AND semester_id=$2 AND week_id=$3 AND department_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND inspection_type_id=$5)`,
+			id, command.Scope.SemesterID, command.Scope.WeekID, command.Scope.DepartmentID, command.Scope.InspectionTypeID).Scan(&anotherReceipt); err != nil {
 			return workflow.Submission{}, err
 		}
-		if exists {
+		if anotherReceipt {
 			return workflow.Submission{}, workflow.ErrInvalidTransition
 		}
 	}
+
 	recordIDs := make([]string, 0, len(command.Records))
 	snapshots := make([]json.RawMessage, 0, len(command.Records))
 	for _, requested := range command.Records {
@@ -210,10 +247,77 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 		}, CreatedAt: time.Now().UTC()}); err != nil {
 		return workflow.Submission{}, err
 	}
+	if command.Kind == workflow.SubmissionKindRecords {
+		rows, err := tx.Query(ctx, `UPDATE department_submissions SET zero_receipt_state='INVALIDATED',
+	 zero_receipt_invalidated_at=now(),zero_receipt_invalidated_by_submission_id=$5
+	 WHERE semester_id=$1 AND week_id=$2 AND department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid
+		 AND inspection_type_id=$4 AND submission_kind='ZERO_RECORD' AND status IN ('PENDING_REVIEW','RETURNED','CONFIRMED')
+	 AND zero_receipt_state<>'INVALIDATED' RETURNING id::text`,
+			command.Scope.SemesterID, command.Scope.WeekID, command.Scope.DepartmentID, command.Scope.InspectionTypeID, id)
+		if err != nil {
+			return workflow.Submission{}, err
+		}
+		invalidated := make([]string, 0)
+		for rows.Next() {
+			var receiptID string
+			if err := rows.Scan(&receiptID); err != nil {
+				rows.Close()
+				return workflow.Submission{}, err
+			}
+			invalidated = append(invalidated, receiptID)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return workflow.Submission{}, err
+		}
+		rows.Close()
+		for _, receiptID := range invalidated {
+			if _, err := tx.Exec(ctx, `INSERT INTO department_zero_receipt_events(
+	 id,zero_receipt_submission_id,event_type,reason,triggered_by_submission_id,actor_id)
+	 VALUES($1,$2,'INVALIDATED','RECORDS_SUBMITTED',$3,$4)`, uuid.NewString(), receiptID, id, command.ActorID); err != nil {
+				return workflow.Submission{}, err
+			}
+			if err := insertAuditTx(ctx, tx, command.Metadata, audit.Entry{Action: audit.ActionZeroReceiptInvalidated,
+				ResourceType: "zeroReceipt", ResourceID: receiptID, After: map[string]any{"state": "INVALIDATED", "reason": "RECORDS_SUBMITTED", "triggerSubmissionId": id}, CreatedAt: time.Now().UTC()}); err != nil {
+				return workflow.Submission{}, err
+			}
+		}
+	}
+	if command.DirectConfirm {
+		if _, err := tx.Exec(ctx, `UPDATE department_submissions SET reviewed_by=$2, reviewed_at=now(),
+	 zero_receipt_state=CASE WHEN submission_kind='ZERO_RECORD' THEN 'ACTIVE' ELSE zero_receipt_state END WHERE id=$1`, id, command.ActorID); err != nil {
+			return workflow.Submission{}, err
+		}
+		if err := insertAuditTx(ctx, tx, command.Metadata, audit.Entry{Action: audit.ActionDepartmentConfirmed,
+			ResourceType: "departmentSubmission", ResourceID: id, After: map[string]any{
+				"scope": command.Scope, "submissionKind": command.Kind, "status": "CONFIRMED", "directZeroRecordConfirmation": true,
+			}, CreatedAt: time.Now().UTC()}); err != nil {
+			return workflow.Submission{}, err
+		}
+	}
 	return commitDepartmentBatch(ctx, tx, result.ID)
 }
 
 func requireZeroReceiptCell(ctx context.Context, tx pgx.Tx, scope workflow.Scope, academicYearID string,
+	access inspection.MutationAccess, action string) error {
+	if err := requireWholeCellAction(scope, academicYearID, access, action); err != nil {
+		return err
+	}
+	var recordCount int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM inspection_records
+ WHERE semester_id=$1 AND week_id=$2 AND department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid
+   AND inspection_type_id=$4 AND attribution_mode<>'ADMINISTRATOR' AND deleted_at IS NULL`, scope.SemesterID, scope.WeekID,
+		scope.DepartmentID, scope.InspectionTypeID).Scan(&recordCount)
+	if err != nil {
+		return err
+	}
+	if recordCount > 0 {
+		return workflow.ErrInvalidTransition
+	}
+	return nil
+}
+
+func requireWholeCellAction(scope workflow.Scope, academicYearID string,
 	access inspection.MutationAccess, action string) error {
 	if !access.Unrestricted && !permission.AllowsWholeScope(access.Permissions, action, permission.Scope{
 		AcademicYearID: academicYearID, SemesterID: scope.SemesterID, WeekID: scope.WeekID,
@@ -221,15 +325,7 @@ func requireZeroReceiptCell(ctx context.Context, tx pgx.Tx, scope workflow.Scope
 	}) {
 		return workflow.ErrSubmissionScope
 	}
-	var obligationID string
-	err := tx.QueryRow(ctx, `SELECT id FROM weekly_report_obligations
- WHERE semester_id=$1 AND week_id=$2 AND department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid
-   AND inspection_type_id=$4 AND removed_at IS NULL FOR UPDATE`, scope.SemesterID, scope.WeekID,
-		scope.DepartmentID, scope.InspectionTypeID).Scan(&obligationID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.ErrSubmissionScope
-	}
-	return err
+	return nil
 }
 
 func activeSubmissionType(code string) bool {
@@ -252,15 +348,27 @@ func (p *Postgres) DecideDepartmentBatch(ctx context.Context, command workflow.D
 		return workflow.Submission{}, err
 	}
 	defer tx.Rollback(ctx)
+	var lockKey string
+	err = tx.QueryRow(ctx, `SELECT ds.semester_id::text || ':' || ds.week_id::text || ':' || COALESCE(ds.department_id::text,'') || ':' || ds.inspection_type_id::text
+	 FROM department_submissions ds WHERE ds.id=$1`, command.SubmissionID).Scan(&lockKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.Submission{}, workflow.ErrSubmissionMissing
+	}
+	if err != nil {
+		return workflow.Submission{}, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, lockKey); err != nil {
+		return workflow.Submission{}, err
+	}
 	result := workflow.Submission{}
 	var academicYearID string
 	err = tx.QueryRow(ctx, `SELECT ds.id,ds.semester_id,ds.week_id,COALESCE(ds.department_id::text,''),ds.inspection_type_id,
-	 ds.submission_kind,ds.status,ds.revision_no,ds.row_version,ds.created_by,ds.submitted_by,ds.created_at,ds.submitted_at,sem.academic_year_id
+	 ds.submission_kind,ds.status,ds.revision_no,ds.row_version,ds.created_by,ds.submitted_by,ds.created_at,ds.submitted_at,ds.zero_receipt_state,sem.academic_year_id
 	 FROM department_submissions ds JOIN semesters sem ON sem.id=ds.semester_id
 	 WHERE ds.id=$1 FOR UPDATE OF ds`, command.SubmissionID).
 		Scan(&result.ID, &result.Scope.SemesterID, &result.Scope.WeekID, &result.Scope.DepartmentID,
 			&result.Scope.InspectionTypeID, &result.Kind, &result.Status, &result.RevisionNo, &result.RowVersion,
-			&result.CreatedBy, &result.SubmittedBy, &result.CreatedAt, &result.SubmittedAt, &academicYearID)
+			&result.CreatedBy, &result.SubmittedBy, &result.CreatedAt, &result.SubmittedAt, &result.ZeroReceiptState, &academicYearID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.Submission{}, workflow.ErrSubmissionMissing
 	}
@@ -282,11 +390,18 @@ func (p *Postgres) DecideDepartmentBatch(ctx context.Context, command workflow.D
 	access := inspection.MutationAccess{TargetDepartmentID: result.Scope.DepartmentID, ActorID: command.ActorID, Unrestricted: command.Unrestricted, Permissions: command.Permissions}
 	IDs := make([]string, 0, expected)
 	if result.Kind == workflow.SubmissionKindZeroRecord {
-		if expected != 0 || (!access.Unrestricted && !permission.AllowsWholeScope(access.Permissions, permission.ActionInspectionReview, permission.Scope{
-			AcademicYearID: academicYearID, SemesterID: result.Scope.SemesterID, WeekID: result.Scope.WeekID,
-			InspectionTypeID: result.Scope.InspectionTypeID, DepartmentID: result.Scope.DepartmentID,
-		})) {
+		if expected != 0 {
 			return workflow.Submission{}, workflow.ErrSubmissionScope
+		}
+		if command.Action == workflow.Confirm {
+			if err := requireZeroReceiptCell(ctx, tx, result.Scope, academicYearID, access, permission.ActionInspectionReview); err != nil {
+				return workflow.Submission{}, err
+			}
+		} else if err := requireWholeCellAction(result.Scope, academicYearID, access, permission.ActionInspectionReview); err != nil {
+			return workflow.Submission{}, err
+		}
+		if result.ZeroReceiptState == "INVALIDATED" {
+			return workflow.Submission{}, workflow.ErrInvalidTransition
 		}
 	} else if expected > 0 {
 		args := []any{result.ID, string(result.Status)}
@@ -334,6 +449,7 @@ func (p *Postgres) DecideDepartmentBatch(ctx context.Context, command workflow.D
 		}
 	}
 	err = tx.QueryRow(ctx, `UPDATE department_submissions SET status=$2,row_version=row_version+1,
+	 zero_receipt_state=CASE WHEN submission_kind='ZERO_RECORD' AND $2::varchar='CONFIRMED' THEN 'ACTIVE' ELSE zero_receipt_state END,
  reviewed_by=$3,reviewed_at=now(),return_reason=$4,updated_at=now()
  WHERE id=$1 AND row_version=$5 AND status='PENDING_REVIEW'
  RETURNING row_version,reviewed_at`, result.ID, string(next), command.ActorID,
@@ -367,15 +483,28 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 		return workflow.Submission{}, err
 	}
 	defer tx.Rollback(ctx)
+	var lockKey string
+	err = tx.QueryRow(ctx, `SELECT ds.semester_id::text || ':' || ds.week_id::text || ':' || COALESCE(ds.department_id::text,'') || ':' || ds.inspection_type_id::text
+	 FROM department_submissions ds WHERE ds.id=$1`, command.SubmissionID).Scan(&lockKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.Submission{}, workflow.ErrSubmissionMissing
+	}
+	if err != nil {
+		return workflow.Submission{}, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, lockKey); err != nil {
+		return workflow.Submission{}, err
+	}
 	result := workflow.Submission{}
 	var academicYearID string
+	var zeroReceiptState string
 	err = tx.QueryRow(ctx, `SELECT ds.id,ds.semester_id,ds.week_id,COALESCE(ds.department_id::text,''),ds.inspection_type_id,
-	 ds.submission_kind,ds.status,ds.revision_no,ds.row_version,ds.created_by,ds.submitted_by,ds.created_at,ds.submitted_at,sem.academic_year_id
+	 ds.submission_kind,ds.status,ds.revision_no,ds.row_version,ds.created_by,ds.submitted_by,ds.created_at,ds.submitted_at,sem.academic_year_id,ds.zero_receipt_state
 	 FROM department_submissions ds JOIN semesters sem ON sem.id=ds.semester_id
 	 WHERE ds.id=$1 FOR UPDATE OF ds`, command.SubmissionID).
 		Scan(&result.ID, &result.Scope.SemesterID, &result.Scope.WeekID, &result.Scope.DepartmentID,
 			&result.Scope.InspectionTypeID, &result.Kind, &result.Status, &result.RevisionNo, &result.RowVersion,
-			&result.CreatedBy, &result.SubmittedBy, &result.CreatedAt, &result.SubmittedAt, &academicYearID)
+			&result.CreatedBy, &result.SubmittedBy, &result.CreatedAt, &result.SubmittedAt, &academicYearID, &zeroReceiptState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.Submission{}, workflow.ErrSubmissionMissing
 	}
@@ -387,6 +516,9 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 	}
 	if result.Kind != command.Kind {
 		return workflow.Submission{}, workflow.ErrInvalidSubmit
+	}
+	if result.Kind == workflow.SubmissionKindZeroRecord && zeroReceiptState == "INVALIDATED" {
+		return workflow.Submission{}, workflow.ErrInvalidTransition
 	}
 	var priorRecordIDs []string
 	var revisionKind workflow.SubmissionKind
@@ -408,7 +540,8 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 	}
 	access := inspection.MutationAccess{TargetDepartmentID: result.Scope.DepartmentID, ActorID: command.ActorID, Unrestricted: command.Unrestricted, Permissions: command.Permissions}
 	if result.Kind == workflow.SubmissionKindZeroRecord {
-		if err := requireZeroReceiptCell(ctx, tx, result.Scope, academicYearID, access, permission.ActionInspectionEnter); err != nil {
+		// Keep the original resubmission path for batches already in flight.
+		if err := requireWholeCellAction(result.Scope, academicYearID, access, permission.ActionInspectionEnter); err != nil {
 			return workflow.Submission{}, err
 		}
 	}

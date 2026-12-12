@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"four-check-management-system/server/internal/audit"
+	"four-check-management-system/server/internal/inspection"
 	"four-check-management-system/server/internal/permission"
 )
 
@@ -43,6 +44,14 @@ type decisionPermissions struct{ result permission.EffectiveResult }
 
 func (p decisionPermissions) Effective(context.Context, string) (permission.EffectiveResult, error) {
 	return p.result, nil
+}
+
+type fullReviewPermissions struct{ departmentID string }
+
+func (p fullReviewPermissions) Effective(context.Context, string) (permission.EffectiveResult, error) {
+	return permission.EffectiveResult{SystemRole: permission.SystemRoleAdmin, Permissions: []permission.EffectivePermission{{
+		Action: permission.ActionInspectionReview, Effect: permission.EffectAllow,
+	}}}, nil
 }
 
 func (p submitPermissions) Effective(context.Context, string) (permission.EffectiveResult, error) {
@@ -93,6 +102,44 @@ func TestSubmitBatchFailsClosedOnPermissionError(t *testing.T) {
 	}, audit.Metadata{})
 	if !errors.Is(err, want) || repo.called {
 		t.Fatalf("permission failure reached repository: %v", err)
+	}
+}
+
+func TestZeroRecordSubmissionRequiresWholeDepartmentReviewPermission(t *testing.T) {
+	const actor = "10000000-0000-0000-0000-000000000001"
+	scope := Scope{SemesterID: "10000000-0000-0000-0000-000000000002", WeekID: "10000000-0000-0000-0000-000000000003",
+		DepartmentID: "10000000-0000-0000-0000-000000000004", InspectionTypeID: "10000000-0000-0000-0000-000000000005"}
+	repo := &submitRepository{}
+	svc := NewService(repo, submitPermissions{})
+	_, err := svc.Submit(context.Background(), Actor{ID: actor}, SubmitInput{Scope: scope, Kind: SubmissionKindZeroRecord, Records: []VersionedRecord{}, IdempotencyKey: "zero-1"}, audit.Metadata{})
+	if !errors.Is(err, ErrSubmissionScope) || repo.called {
+		t.Fatalf("zero-record request without whole department review permission reached repository: %v", err)
+	}
+}
+
+func TestZeroRecordSubmissionUsesReviewPermissionAndConfirmsDirectly(t *testing.T) {
+	const actor = "10000000-0000-0000-0000-000000000001"
+	scope := Scope{SemesterID: "10000000-0000-0000-0000-000000000002", WeekID: "10000000-0000-0000-0000-000000000003",
+		DepartmentID: "10000000-0000-0000-0000-000000000004", InspectionTypeID: "10000000-0000-0000-0000-000000000005"}
+	repo := &submitRepository{}
+	svc := NewService(repo, fullReviewPermissions{departmentID: scope.DepartmentID})
+	_, err := svc.Submit(context.Background(), Actor{ID: actor}, SubmitInput{Scope: scope, Kind: SubmissionKindZeroRecord, Records: []VersionedRecord{}, IdempotencyKey: "zero-1"}, audit.Metadata{})
+	if err != nil || !repo.called || !repo.last.DirectConfirm || repo.last.Kind != SubmissionKindZeroRecord {
+		t.Fatalf("review confirmation command = %+v, err=%v", repo.last, err)
+	}
+}
+
+func TestZeroRecordSubmissionRejectsCollegeScope(t *testing.T) {
+	const actor = "10000000-0000-0000-0000-000000000001"
+	repo := &submitRepository{}
+	svc := NewService(repo, fullReviewPermissions{})
+	_, err := svc.Submit(context.Background(), Actor{ID: actor}, SubmitInput{
+		Scope: Scope{SemesterID: "10000000-0000-0000-0000-000000000002", WeekID: "10000000-0000-0000-0000-000000000003",
+			DepartmentID: inspection.CollegeDepartmentOptionID, InspectionTypeID: "10000000-0000-0000-0000-000000000005"},
+		Kind: SubmissionKindZeroRecord, Records: []VersionedRecord{}, IdempotencyKey: "zero-college",
+	}, audit.Metadata{})
+	if !errors.Is(err, ErrSubmissionScope) || repo.called {
+		t.Fatalf("college-level zero receipt reached repository: %v", err)
 	}
 }
 

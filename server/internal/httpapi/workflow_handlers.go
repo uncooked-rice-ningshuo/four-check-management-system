@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -11,6 +12,33 @@ import (
 	"four-check-management-system/server/internal/workflow"
 	"github.com/gin-gonic/gin"
 )
+
+type zeroReceiptStatusService interface {
+	ZeroReceiptStatus(context.Context, workflow.Actor, workflow.Scope) (workflow.ZeroReceiptScopeStatus, error)
+}
+
+func (h *handler) zeroReceiptScopeStatus(c *gin.Context) {
+	actor, ok := h.departmentActor(c)
+	if !ok {
+		return
+	}
+	var scope workflow.Scope
+	if c.ShouldBindQuery(&scope) != nil || scope.SemesterID == "" || scope.WeekID == "" || scope.DepartmentID == "" || scope.InspectionTypeID == "" {
+		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "请选择学期、周次、部门和检查类型")
+		return
+	}
+	service, ok := h.workflow.(zeroReceiptStatusService)
+	if !ok {
+		writeError(c, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "零回执范围状态暂不可用")
+		return
+	}
+	result, err := service.ZeroReceiptStatus(c, actor, scope)
+	if err != nil {
+		writeWorkflowReadError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
 
 func validSubmissionDestination(account auth.Account, department string) bool {
 	return account.SystemRole != auth.SystemRoleMember || (slices.Contains(account.DepartmentIDs, department) && department != inspection.CollegeDepartmentOptionID)

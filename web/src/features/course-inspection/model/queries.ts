@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { courseInspectionApi, type CourseRecordInput, type InspectionQuery } from '../../../shared/api/courseInspectionApi'
+import { navigationContextOptions } from '../../../shared/api/inspectionOptionsApi'
 
 /** Read authorized context options separately for viewing and mutation targets. */
 export function useInspectionContext(query: InspectionQuery, enabled=true) {
- return useQuery({queryKey:['course-inspections','context',query],queryFn:()=>courseInspectionApi.contextOptions(query),enabled})
+ return useQuery({queryKey:['course-inspections','context',query],queryFn:()=>query.purpose==='view'&&query.kind==='semesters'&&typeof query.typeCode==='string'?navigationContextOptions(query.typeCode):courseInspectionApi.contextOptions(query),enabled})
 }
 /** Resolve complete reference choices for an explicit destination scope. */
 export function useInspectionEntryOptions(query: InspectionQuery, enabled=true) {

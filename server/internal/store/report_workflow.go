@@ -336,6 +336,10 @@ func queryReportZeroReceipts(ctx context.Context, tx pgx.Tx, cells []reporting.R
 	query := `SELECT ds.id::text,ds.revision_no,COALESCE(ds.department_id::text,''),ds.inspection_type_id::text
 FROM department_submissions ds
 WHERE ds.semester_id=$1::uuid AND ds.week_id=$2::uuid AND ds.status='CONFIRMED' AND ds.submission_kind='ZERO_RECORD'
+ AND ds.zero_receipt_state='ACTIVE'
+ AND NOT EXISTS (SELECT 1 FROM inspection_records draft WHERE draft.semester_id=ds.semester_id AND draft.week_id=ds.week_id
+   AND draft.department_id IS NOT DISTINCT FROM ds.department_id AND draft.inspection_type_id=ds.inspection_type_id
+   AND draft.status='DRAFT' AND draft.deleted_at IS NULL AND draft.locked_by_report_id IS NULL AND draft.attribution_mode<>'ADMINISTRATOR')
  AND (` + strings.Join(cellPredicates, " OR ") + `)
 ORDER BY ds.id
 FOR UPDATE OF ds`

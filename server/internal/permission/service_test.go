@@ -317,26 +317,26 @@ func TestMorningScheduleManagementRequiresBothConfiguredSwitches(t *testing.T) {
 	}
 }
 
-func TestAssignedDepartmentCanReceiveSeparateForceGeneratePermission(t *testing.T) {
+func TestRetiredReportPermissionsRemainReadableButCannotBeRegranted(t *testing.T) {
 	live := *officeReportScope
 	live.CanForceGenerate = true
+	live.CanObligationManage = true
 	department := AccessProfile{DepartmentID: "office", SystemRole: SystemRoleMember, OrganizationRoleCode: "TEACHER", ReportScope: &live}
-	repo := &memoryRepository{profile: AccessProfile{AccountID: "actor", SystemRole: SystemRoleMember, Departments: []AccessProfile{department}}}
+	repo := &memoryRepository{profile: AccessProfile{AccountID: "actor", SystemRole: SystemRoleMember, Departments: []AccessProfile{department}, Rules: []Rule{{
+		AccountID: "actor", Action: ActionReportForceGenerate, Effect: EffectAllow, Enabled: true, SourceDepartmentID: "office",
+	}, {
+		AccountID: "actor", Action: ActionReportObligationManage, Effect: EffectAllow, Enabled: true, SourceDepartmentID: "office",
+	}}}}
 	svc := NewService(repo)
-	before, _ := svc.Effective(context.Background(), "actor")
-	if before.Allowed(ActionReportForceGenerate, Scope{}) {
-		t.Fatal("unconfigured force inherited")
+	legacy, _ := svc.Effective(context.Background(), "actor")
+	if !legacy.Allowed(ActionReportForceGenerate, Scope{}) || !legacy.Allowed(ActionReportObligationManage, Scope{}) {
+		t.Fatal("existing retired permissions stopped being readable")
 	}
-	_, err := svc.CreateRule(context.Background(), "admin", Rule{AccountID: "actor", Action: ActionReportForceGenerate, Effect: EffectAllow, SourceDepartmentID: "office"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, _ := svc.Effective(context.Background(), "actor")
-	if !after.Allowed(ActionReportForceGenerate, Scope{}) {
-		t.Fatal("configured force missing")
-	}
-	if len(repo.mutations) != 1 {
-		t.Fatal("missing audit")
+	for _, action := range []string{ActionReportForceGenerate, ActionReportObligationManage} {
+		_, err := svc.CreateRule(context.Background(), "admin", Rule{AccountID: "actor", Action: action, Effect: EffectAllow, SourceDepartmentID: "office"})
+		if !errors.Is(err, ErrInvalidRule) {
+			t.Fatalf("retired %s grant error = %v", action, err)
+		}
 	}
 }
 
@@ -349,7 +349,7 @@ func TestForceGeneratePermissionRejectsAccountsWithoutMaintenanceDepartment(t *t
 		_, err := NewService(&memoryRepository{profile: profile}).CreateRule(context.Background(), "admin", Rule{
 			AccountID: profile.AccountID, Action: "REPORT_FORCE_GENERATE", Effect: EffectAllow,
 		})
-		if err == nil || errors.Is(err, ErrInvalidRule) {
+		if !errors.Is(err, ErrInvalidRule) {
 			t.Fatalf("force permission for %s should fail with an eligibility error, got %v", profile.AccountID, err)
 		}
 	}
@@ -363,7 +363,7 @@ func TestUpdateRuleCannotGrantForcePermissionToIneligibleAccount(t *testing.T) {
 		ID: "existing-rule", AccountID: profile.AccountID,
 		Action: "REPORT_FORCE_GENERATE", Effect: EffectAllow,
 	})
-	if err == nil || errors.Is(err, ErrInvalidRule) {
+	if !errors.Is(err, ErrInvalidRule) {
 		t.Fatalf("ineligible target update should fail with an eligibility error, got %v", err)
 	}
 }

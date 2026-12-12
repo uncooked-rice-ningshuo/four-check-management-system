@@ -37,7 +37,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAttendancePermissions } from '../../features/attendance/hooks/useAttendancePermissions'
 import { hasNavigableInspectionAction } from '../../features/attendance/hooks/hasNavigableInspectionAction'
 import { useAuth } from '../providers/authContext'
-import { useInspectionContext } from '../../features/course-inspection/model/queries'
+import { useInspectionNavigationContext } from '../../features/attendance/hooks/useInspectionNavigationContext'
 import { WorkContextBar } from '../../features/work-context/WorkContextBar'
 
 const allAdminItems = [
@@ -63,15 +63,15 @@ export function AppLayout() {
   const accountRoleLabel = user?.primaryDepartmentName && user.organizationRoleName
     ? `${user.primaryDepartmentName} · ${user.organizationRoleName}`
     : user?.isSuperAdmin ? '超级管理员' : user?.systemRole === 'ADMIN' ? '系统管理员' : '普通成员'
-  const attendanceContext = useInspectionContext({ typeCode: 'ATTENDANCE_RATE', purpose: 'view', kind: 'semesters' })
-  const unattendedContext = useInspectionContext({ typeCode: 'UNATTENDED_CLASSROOM', purpose: 'view', kind: 'semesters' })
-  const lateReturnContext = useInspectionContext({ typeCode: 'LATE_RETURN', purpose: 'view', kind: 'semesters' })
-  const morningContext = useInspectionContext({ typeCode: 'MORNING_ATTENDANCE', purpose: 'view', kind: 'semesters' })
-  const eveningSelfStudyContext = useInspectionContext({ typeCode: 'EVENING_SELF_STUDY', purpose: 'view', kind: 'semesters' })
-  const dormitoryHygieneContext = useInspectionContext({ typeCode: 'DORMITORY_HYGIENE', purpose: 'view', kind: 'semesters' })
-  const publicHygieneContext = useInspectionContext({ typeCode: 'PUBLIC_DORMITORY_HYGIENE', purpose: 'view', kind: 'semesters' })
-  const classroomHygieneContext = useInspectionContext({ typeCode: 'CLASSROOM_HYGIENE', purpose: 'view', kind: 'semesters' })
-  const canViewType = (id?: string) => user?.isSuperAdmin || (!!id && hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'INSPECTION_VIEW', id))
+  const attendanceContext = useInspectionNavigationContext('ATTENDANCE_RATE')
+  const unattendedContext = useInspectionNavigationContext('UNATTENDED_CLASSROOM')
+  const lateReturnContext = useInspectionNavigationContext('LATE_RETURN')
+  const morningContext = useInspectionNavigationContext('MORNING_ATTENDANCE')
+  const eveningSelfStudyContext = useInspectionNavigationContext('EVENING_SELF_STUDY')
+  const dormitoryHygieneContext = useInspectionNavigationContext('DORMITORY_HYGIENE')
+  const publicHygieneContext = useInspectionNavigationContext('PUBLIC_DORMITORY_HYGIENE')
+  const classroomHygieneContext = useInspectionNavigationContext('CLASSROOM_HYGIENE')
+  const canAccessType = (id?: string) => user?.isSuperAdmin || (!!id && ['INSPECTION_VIEW', 'INSPECTION_REVIEW'].some(action => hasNavigableInspectionAction(effectivePermissions.data?.permissions, action, id)))
   const canManageMorningSchedule = user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'MORNING_SCHEDULE_MANAGE')
   const adminItems = user?.isSuperAdmin
     ? allAdminItems
@@ -83,14 +83,14 @@ export function AppLayout() {
     ...adminItems.filter(item => !['/admin/registrations', '/admin/users'].includes(item.key)),
   ]
   const visibleInspectionItems = [
-    ...(canViewType(attendanceContext.data?.inspectionTypeId) ? [{ key: '/inspections/attendance', icon: <TeamOutlined />, label: <Link to="/inspections/attendance">旷课检查</Link> }] : []),
-    ...(canViewType(unattendedContext.data?.inspectionTypeId) ? [{ key: '/inspections/unattended-classroom', icon: <DesktopOutlined />, label: <Link to="/inspections/unattended-classroom">无机课堂检查</Link> }] : []),
-    ...(canViewType(classroomHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/classroom-hygiene', icon: <BuildOutlined />, label: <Link to="/inspections/classroom-hygiene">教室卫生</Link> }] : []),
-    ...(canViewType(morningContext.data?.inspectionTypeId) ? [{ key: '/inspections/morning-attendance', icon: <SunOutlined />, label: <Link to="/inspections/morning-attendance">早锻炼/早签</Link> }] : []),
-    ...(canViewType(eveningSelfStudyContext.data?.inspectionTypeId) ? [{ key: '/inspections/evening-self-study', icon: <MoonOutlined />, label: <Link to="/inspections/evening-self-study">晚自习</Link> }] : []),
-    ...(canViewType(dormitoryHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/dormitory-hygiene', icon: <ClearOutlined />, label: <Link to="/inspections/dormitory-hygiene">宿舍卫生</Link> }] : []),
-    ...(canViewType(lateReturnContext.data?.inspectionTypeId) ? [{ key: '/inspections/late-return', icon: <Icon icon={clockAlertIcon} />, label: <Link to="/inspections/late-return">晚归</Link> }] : []),
-    ...(canViewType(publicHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/public-dormitory-hygiene', icon: <EnvironmentOutlined />, label: <Link to="/inspections/public-dormitory-hygiene">公共宿舍卫生</Link> }] : []),
+    ...(canAccessType(attendanceContext.data?.inspectionTypeId) ? [{ key: '/inspections/attendance', icon: <TeamOutlined />, label: <Link to="/inspections/attendance">旷课检查</Link> }] : []),
+    ...(canAccessType(unattendedContext.data?.inspectionTypeId) ? [{ key: '/inspections/unattended-classroom', icon: <DesktopOutlined />, label: <Link to="/inspections/unattended-classroom">无机课堂检查</Link> }] : []),
+    ...(canAccessType(classroomHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/classroom-hygiene', icon: <BuildOutlined />, label: <Link to="/inspections/classroom-hygiene">教室卫生</Link> }] : []),
+    ...(canAccessType(morningContext.data?.inspectionTypeId) ? [{ key: '/inspections/morning-attendance', icon: <SunOutlined />, label: <Link to="/inspections/morning-attendance">早锻炼/早签</Link> }] : []),
+    ...(canAccessType(eveningSelfStudyContext.data?.inspectionTypeId) ? [{ key: '/inspections/evening-self-study', icon: <MoonOutlined />, label: <Link to="/inspections/evening-self-study">晚自习</Link> }] : []),
+    ...(canAccessType(dormitoryHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/dormitory-hygiene', icon: <ClearOutlined />, label: <Link to="/inspections/dormitory-hygiene">宿舍卫生</Link> }] : []),
+    ...(canAccessType(lateReturnContext.data?.inspectionTypeId) ? [{ key: '/inspections/late-return', icon: <Icon icon={clockAlertIcon} />, label: <Link to="/inspections/late-return">晚归</Link> }] : []),
+    ...(canAccessType(publicHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/public-dormitory-hygiene', icon: <EnvironmentOutlined />, label: <Link to="/inspections/public-dormitory-hygiene">公共宿舍卫生</Link> }] : []),
   ]
   const reportItems = [
     ...(user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'REPORT_VIEW') ? [

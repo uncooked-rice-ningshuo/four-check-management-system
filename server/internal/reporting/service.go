@@ -687,7 +687,7 @@ func (s *Service) GenerateDraft(ctx context.Context, accountID string, input Gen
 	}
 	input.SemesterID, input.WeekID = semesterID, weekID
 	input.Reason = strings.TrimSpace(input.Reason)
-	if (input.Force && input.Reason == "") || (!input.Force && input.Reason != "") {
+	if input.Force || input.Reason != "" {
 		return ReportDraft{}, ErrInvalidReportRequest
 	}
 	repository, ok := s.repository.(reportWorkflowRepository)
@@ -710,7 +710,6 @@ func (s *Service) GenerateDraft(ctx context.Context, accountID string, input Gen
 		return ReportDraft{}, ErrForbidden
 	}
 	generatePermissions := actionPermissions(effective.Permissions, permission.ActionReportGenerate)
-	forcePermissions := actionPermissions(effective.Permissions, permission.ActionReportForceGenerate)
 	content := ReportVersionContent{
 		Period: summary.Period, StatisticsRuleVersion: "WEEKLY_INDICATORS_V2",
 		Rows: make([]ReportCountRow, 0), IncompleteCells: make([]IncompleteReportCell, 0), Corrections: make([]ReportCorrectionSummary, 0),
@@ -740,31 +739,9 @@ func (s *Service) GenerateDraft(ctx context.Context, accountID string, input Gen
 			InspectionTypeID: row.InspectionTypeID, InspectionTypeCode: row.InspectionTypeCode, InspectionType: row.InspectionTypeName,
 			RecordCount: row.ConfirmedRecordCount, ZeroReceiptCount: row.ZeroRecordConfirmedBatchCount, DataStatus: dataStatus,
 		})
-		if row.IsRequired && row.ConfirmedBatchCount == 0 && row.ZeroRecordConfirmedBatchCount == 0 {
-			content.IncompleteCells = append(content.IncompleteCells, IncompleteReportCell{
-				DepartmentID: row.DepartmentID, DepartmentName: row.DepartmentName, CollegeLevel: row.CollegeLevel,
-				InspectionTypeID: row.InspectionTypeID, InspectionType: row.InspectionTypeName,
-			})
-		}
 	}
 	if len(cells) == 0 {
 		return ReportDraft{}, ErrForbidden
-	}
-	if input.Force && len(content.IncompleteCells) == 0 {
-		return ReportDraft{}, ErrInvalidReportRequest
-	}
-	if !input.Force && len(content.IncompleteCells) > 0 {
-		return ReportDraft{}, &IncompleteReportError{Cells: content.IncompleteCells}
-	}
-	if input.Force && len(content.IncompleteCells) > 0 {
-		for _, incomplete := range content.IncompleteCells {
-			if !permission.AllowsWholeScope(forcePermissions, permission.ActionReportForceGenerate, permission.Scope{
-				AcademicYearID: summary.Period.AcademicYearID, SemesterID: semesterID, WeekID: weekID,
-				InspectionTypeID: incomplete.InspectionTypeID, DepartmentID: incomplete.DepartmentID,
-			}) {
-				return ReportDraft{}, ErrForbidden
-			}
-		}
 	}
 	content.ScopeLimited = reportScopeIsLimited(viewPermissions) || reportScopeIsLimited(generatePermissions)
 	recordSnapshots := make([]ReportRecordSnapshot, 0, content.ConfirmedRecordCount)
@@ -801,7 +778,7 @@ func (s *Service) GenerateDraft(ctx context.Context, accountID string, input Gen
 	return repository.CreateReportDraft(ctx, CreateReportDraftCommand{
 		ReportID: uuid.NewString(), VersionID: uuid.NewString(), ActorID: accountID,
 		ExpectedRowVersion: input.ExpectedRowVersion, Content: content,
-		Records: recordSnapshots, ForceReason: input.Reason, Cells: cells, Metadata: metadata,
+		Records: recordSnapshots, Cells: cells, Metadata: metadata,
 		AllowFinalizedRevision: canReviseFinalizedReport(effective),
 	})
 }

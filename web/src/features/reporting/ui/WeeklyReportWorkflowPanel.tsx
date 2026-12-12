@@ -89,7 +89,6 @@ function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_RESPONSE') return error.message
     if (error.code === 'INVALID_REPORT_CORRECTION') return '修正字段或值无效，请检查后重试。'
-    if (error.code === 'REPORT_INCOMPLETE') return '存在未完成的应交单元，当前不能生成通报。'
     if (error.code === 'REPORT_VERSION_CONFLICT') return '通报已被其他操作更新，请刷新后重试。'
     if (error.code === 'REPORT_SOURCE_CHANGED') return '源记录已变化，请重新生成版本后再提交。'
     if (error.code === 'INVALID_REPORT_ADJUSTMENT') return '该记录已调整或不属于当前可操作范围，请刷新后重试。'

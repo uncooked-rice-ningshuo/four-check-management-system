@@ -176,8 +176,29 @@ func TestInspectionPostgresCRUD(t *testing.T) {
 		if err != nil || page.Total != 1 || page.Items[0].ID != rf("06") {
 			t.Fatal("class options", page, err)
 		}
+		q = inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeUnattended, Purpose: "review", Kind: "semesters", PageSize: 20}
+		perms.rules = []permission.EffectivePermission{{Action: permission.ActionInspectionReview, Effect: permission.EffectAllow,
+			SourceDepartmentID: "10000000-0000-0000-0000-000000000002",
+			Scope:              permission.Scope{InspectionTypeID: types[q.TypeCode], DepartmentID: "10000000-0000-0000-0000-000000000002"}}}
+		page, err = service.ContextOptions(ctx, member, q)
+		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != rf("03") || page.InspectionTypeID != types[q.TypeCode] {
+			t.Fatal("review-only semester metadata", page, err)
+		}
+		q.Kind, q.SemesterID = "weeks", rf("03")
+		page, err = service.ContextOptions(ctx, member, q)
+		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != rf("04") {
+			t.Fatal("review-only week metadata", page, err)
+		}
+		q.Kind, q.SemesterID = "departments", ""
+		page, err = service.ContextOptions(ctx, member, q)
+		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != "10000000-0000-0000-0000-000000000002" {
+			t.Fatal("review-only department metadata", page, err)
+		}
 		q.Kind = "departments"
+		q.Purpose = "view"
+		q.SemesterID = rf("03")
 		q.WeekID = rf("04")
+		perms.rules = []permission.EffectivePermission{{Action: permission.ActionInspectionView, Effect: permission.EffectAllow, Scope: permission.Scope{ClassID: rf("06")}}}
 		page, err = service.ContextOptions(ctx, member, q)
 		if err != nil || page.Total == 0 {
 			t.Fatal("department options", page, err)

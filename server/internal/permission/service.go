@@ -541,6 +541,9 @@ func (s *Service) CreateRule(ctx context.Context, actorID string, rule Rule, met
 		rule.Ranges = []OperationRange{}
 	}
 	rule.Action = strings.TrimSpace(rule.Action)
+	if isRetiredReportAction(rule.Action) {
+		return Rule{}, ErrInvalidRule
+	}
 	if rule.Mode == "" {
 		rule.Mode = "ADD"
 	}
@@ -575,6 +578,9 @@ func (s *Service) UpdateRule(ctx context.Context, rule Rule, metadata ...audit.M
 		rule.Ranges = []OperationRange{}
 	}
 	rule.Action = strings.TrimSpace(rule.Action)
+	if isRetiredReportAction(rule.Action) && rule.Mode != "DISABLE" && rule.Effect != EffectDeny {
+		return Rule{}, ErrInvalidRule
+	}
 	if rule.Mode == "" {
 		rule.Mode = "ADD"
 	}
@@ -612,6 +618,10 @@ func (s *Service) UpdateRule(ctx context.Context, rule Rule, metadata ...audit.M
 		}
 	}
 	return s.repository.UpdateRule(ctx, rule, permissionMutation(metadata, "", rule.ID, before, rule))
+}
+
+func isRetiredReportAction(action string) bool {
+	return action == ActionReportForceGenerate || action == ActionReportObligationManage
 }
 
 func (s *Service) DeleteRule(ctx context.Context, accountID, ruleID string, metadata ...audit.Metadata) error {

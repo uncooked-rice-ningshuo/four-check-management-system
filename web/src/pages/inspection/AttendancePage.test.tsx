@@ -21,6 +21,7 @@ vi.mock('../../features/attendance/hooks/useAttendancePermissions', () => ({
 	useAttendanceFilterOptions: () => filterOptionsQuery(),
   canInspectionAction: (permissions: { action: string; effect: string }[] | undefined, action: string) => permissions?.some(permission => permission.action === action && permission.effect === 'ALLOW') ?? false,
 }))
+vi.mock('../../features/attendance/hooks/useInspectionNavigationContext', () => ({ useInspectionNavigationContext: () => ({ data: { inspectionTypeId: 'type-attendance' }, isLoading: false, isError: false }) }))
 vi.mock('../../features/attendance/hooks/useAttendanceMutations', () => ({ useUpdateAttendance: () => ({ mutateAsync: vi.fn(), isPending: false }) }))
 vi.mock('../../features/attendance/hooks/useCreateAttendance', () => ({ useCreateAttendance: () => ({ mutateAsync: vi.fn(), isPending: false }) }))
 vi.mock('../../app/providers/authContext', () => ({ useAuth: () => ({ user: currentUser }) }))

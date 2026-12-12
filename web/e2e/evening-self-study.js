@@ -105,7 +105,7 @@ async (page) => {
   const confirmResponsePromise = page.waitForResponse(response =>
     response.url().includes(`/api/v1/department-submissions/${batch.id}/confirm`) && response.request().method() === 'POST')
   await reviewBatchRow.getByRole('button', { name: '查看明细' }).click()
-  await reviewDrawer.getByRole('button', { name: '确认', exact: true }).click()
+  await reviewDrawer.getByRole('button', { name: '确认审核', exact: true }).click()
   const confirmBatch = page.getByRole('dialog', { name: '确认该批次？' })
   await confirmBatch.getByRole('button', { name: '确认批次' }).click()
   const confirmResponse = await confirmResponsePromise

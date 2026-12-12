@@ -47,14 +47,17 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 			q.SemesterID, q.WeekID, q.DepartmentID = original.SemesterID, original.WeekID, original.DepartmentID
 		}
 	}
-	// Creation provenance is not the submission route. Only submit options bind grants to the selected department.
-	a.RouteOptions = q.Purpose == "submit"
+	// Review options bind the result to the granting department and never expose records.
+	a.RouteOptions = q.Purpose == "submit" || q.Purpose == "review"
 	if a.RouteOptions {
 		a.TargetDepartmentID = q.DepartmentID
 	}
 	mode := "read"
 	if q.Purpose == "submit" {
 		mode = "submit"
+	}
+	if q.Purpose == "review" {
+		mode = "review"
 	}
 	if q.Purpose == "entry" {
 		mode = "mutate"
@@ -73,16 +76,27 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 		}
 	}
 	args := []any{result.InspectionTypeID, owner}
-	// Candidate creation scopes require enabled calendars, mappings and classes.
-	candidates := `SELECT c.id AS id,c.id AS class_id,g.name AS grade_snapshot,w.semester_id,w.id AS week_id,ds.inspection_type_id,ds.department_id,'DEPARTMENT'::varchar AS attribution_mode,$2::uuid AS created_by,NULL::varchar AS status,NULL::uuid AS submission_id
+	// Review options come only from configured review scopes. They expose calendar
+	// and department metadata needed by the batch drawer without reading records.
+	reviewCandidates := `SELECT c.id AS id,c.id AS class_id,g.name AS grade_snapshot,w.semester_id,w.id AS week_id,ds.inspection_type_id,ds.department_id,'DEPARTMENT'::varchar AS attribution_mode,$2::uuid AS created_by,NULL::varchar AS status,NULL::uuid AS submission_id
+ FROM semester_weeks w JOIN semesters s ON s.id=w.semester_id JOIN academic_years y ON y.id=s.academic_year_id
+ CROSS JOIN classes c JOIN grades g ON g.id=c.grade_id
+ CROSS JOIN department_inspection_scopes ds JOIN departments d ON d.id=ds.department_id
+ WHERE w.enabled AND s.enabled AND y.enabled AND c.enabled AND g.enabled AND d.enabled AND ds.enabled AND ds.can_review AND ds.inspection_type_id=$1::uuid`
+	// Candidate entry scopes require enabled calendars, mappings and classes.
+	entryCandidates := `SELECT c.id AS id,c.id AS class_id,g.name AS grade_snapshot,w.semester_id,w.id AS week_id,ds.inspection_type_id,ds.department_id,'DEPARTMENT'::varchar AS attribution_mode,$2::uuid AS created_by,NULL::varchar AS status,NULL::uuid AS submission_id
  FROM semester_weeks w JOIN semesters s ON s.id=w.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  CROSS JOIN classes c JOIN grades g ON g.id=c.grade_id
  CROSS JOIN department_inspection_scopes ds JOIN departments d ON d.id=ds.department_id
  WHERE w.enabled AND s.enabled AND y.enabled AND c.enabled AND g.enabled AND d.enabled AND ds.enabled AND ds.can_enter AND ds.inspection_type_id=$1::uuid`
-	candidates += ` UNION ALL SELECT c.id,c.id,g.name,w.semester_id,w.id,$1::uuid,NULL::uuid,'COLLEGE'::varchar,$2::uuid,NULL::varchar AS status,NULL::uuid AS submission_id
+	entryCandidates += ` UNION ALL SELECT c.id,c.id,g.name,w.semester_id,w.id,$1::uuid,NULL::uuid,'COLLEGE'::varchar,$2::uuid,NULL::varchar AS status,NULL::uuid AS submission_id
  FROM semester_weeks w JOIN semesters s ON s.id=w.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  CROSS JOIN classes c JOIN grades g ON g.id=c.grade_id
  WHERE w.enabled AND s.enabled AND y.enabled AND c.enabled AND g.enabled`
+	candidates := entryCandidates
+	if q.Purpose == "review" {
+		candidates = reviewCandidates
+	}
 	if q.Purpose == "view" {
 		candidates += ` UNION ALL SELECT id,class_id,grade_snapshot,semester_id,week_id,inspection_type_id,department_id,attribution_mode,created_by,status,submission_id FROM inspection_records WHERE inspection_type_id=$1::uuid AND deleted_at IS NULL AND class_id IS NOT NULL`
 		if q.TypeCode == inspection.InspectionTypeDormitoryHygiene || q.TypeCode == inspection.InspectionTypeClassroomHygiene || q.TypeCode == inspection.InspectionTypePublicDormitoryHygiene {

@@ -47,7 +47,7 @@ func (s *ContextOptionService) ContextOptions(ctx context.Context, a ManualActor
 	if q.TypeCode != InspectionTypeAttendance && q.TypeCode != InspectionTypeUnattended && q.TypeCode != InspectionTypeLateReturn && q.TypeCode != InspectionTypeMorning && q.TypeCode != InspectionTypeDormitoryHygiene && q.TypeCode != InspectionTypeClassroomHygiene && q.TypeCode != InspectionTypePublicDormitoryHygiene && q.TypeCode != InspectionTypeEveningSelfStudy {
 		return ContextOptionPage{}, ErrInspectionRequest
 	}
-	if q.Purpose != "view" && q.Purpose != "entry" && q.Purpose != "submit" {
+	if q.Purpose != "view" && q.Purpose != "entry" && q.Purpose != "submit" && q.Purpose != "review" {
 		return ContextOptionPage{}, ErrInspectionRequest
 	}
 	for _, id := range []*string{&q.SemesterID, &q.WeekID, &q.DepartmentID, &q.RecordID} {
@@ -66,7 +66,7 @@ func (s *ContextOptionService) ContextOptions(ctx context.Context, a ManualActor
 		q.DepartmentID = ""
 		q.CollegeOnly = true
 	}
-	if a.IsMember && q.Purpose != "view" && q.Kind != "departments" {
+	if a.IsMember && (q.Purpose == "entry" || q.Purpose == "submit") && q.Kind != "departments" {
 		department, err := ResolveEntryDepartment(a, q.DepartmentID)
 		if err != nil {
 			return ContextOptionPage{}, err
@@ -92,6 +92,9 @@ func (s *ContextOptionService) ContextOptions(ctx context.Context, a ManualActor
 			return ContextOptionPage{}, ErrInspectionRequest
 		}
 	default:
+		return ContextOptionPage{}, ErrInspectionRequest
+	}
+	if q.Purpose == "review" && q.Kind != "semesters" && q.Kind != "weeks" && q.Kind != "departments" {
 		return ContextOptionPage{}, ErrInspectionRequest
 	}
 	if q.Page < 0 || q.Page > 1000000 || q.PageSize < 0 || q.PageSize > 200 {

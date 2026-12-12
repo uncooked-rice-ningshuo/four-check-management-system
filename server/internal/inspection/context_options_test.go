@@ -24,6 +24,7 @@ func TestContextOptionsValidation(t *testing.T) {
 	for _, change := range []func(*ContextOptionQuery){
 		func(q *ContextOptionQuery) { q.TypeCode = "unknown" },
 		func(q *ContextOptionQuery) { q.Purpose = "manage" },
+		func(q *ContextOptionQuery) { q.Purpose = "review"; q.Kind = "classes" },
 		func(q *ContextOptionQuery) { q.Kind = "students" },
 		func(q *ContextOptionQuery) { q.Grade = strings.Repeat("年", 65) },
 		func(q *ContextOptionQuery) { q.Kind = "weeks" },

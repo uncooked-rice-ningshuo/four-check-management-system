@@ -146,10 +146,19 @@ vi.mock('../../features/work-context/WorkContextBar', () => ({ WorkContextBar: (
 vi.mock('../../features/course-inspection/model/queries', () => ({
  useInspectionContext: (query: {typeCode:string}) => ({data:{inspectionTypeId:query.typeCode,items:[]},isLoading:false}),
 }))
+vi.mock('../../features/attendance/hooks/useInspectionNavigationContext', () => ({
+ useInspectionNavigationContext: (typeCode: string) => ({data:{inspectionTypeId:typeCode,items:[]},isLoading:false}),
+}))
 it('does not expose other inspection types from an attendance-only grant', () => {
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'ATTENDANCE_RATE'},sources:[]}]},isLoading:false})
  renderLayout()
  expect(screen.getByRole('link',{name:'旷课检查'})).toBeInTheDocument()
+ expect(screen.queryByRole('link',{name:'无机课堂检查'})).not.toBeInTheDocument()
+})
+it('exposes the inspection route to a reviewer without granting record view', () => {
+ permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_REVIEW',effect:'ALLOW',scope:{inspectionTypeId:'ATTENDANCE_RATE'},sources:[]}]},isLoading:false})
+ renderLayout()
+ expect(screen.getByRole('link',{name:'旷课检查'})).toHaveAttribute('href','/inspections/attendance')
  expect(screen.queryByRole('link',{name:'无机课堂检查'})).not.toBeInTheDocument()
 })
 it('exposes the independent unattended classroom route to its own grant', () => {

@@ -22,7 +22,7 @@ const submissionColumns = `SELECT ds.id,ds.semester_id,ds.week_id,COALESCE(ds.de
 	 FROM inspection_records ir LEFT JOIN accounts record_creator ON record_creator.id=ir.created_by
 	 LEFT JOIN import_batches ib ON ib.id=ir.import_batch_id LEFT JOIN accounts batch_creator ON batch_creator.id=ib.created_by
 	 WHERE ir.submission_id=ds.id AND ir.deleted_at IS NULL),'[]'::jsonb) END
-	 ,sem.name,w.week_no,COALESCE(d.name, CASE WHEN ds.administrator_channel THEN '管理员' ELSE '历史校级' END),COALESCE(submission_creator.name,''),COALESCE(submission_actor.name,'')`
+	 ,sem.name,w.week_no,COALESCE(d.name, CASE WHEN ds.administrator_channel THEN '管理员' ELSE '历史校级' END),COALESCE(submission_creator.name,''),COALESCE(submission_actor.name,''),ds.zero_receipt_state`
 
 const submissionTables = ` FROM department_submissions ds JOIN department_submission_revisions rev
  ON rev.submission_id=ds.id AND rev.revision_no=ds.revision_no
@@ -150,7 +150,7 @@ func scanSubmission(row pgx.Row, detail bool) (workflow.Submission, error) {
 		&value.Scope.InspectionTypeID, &value.Kind, &value.Status, &value.RevisionNo, &value.RowVersion,
 		&value.CreatedBy, &value.SubmittedBy, &value.ReviewedBy, &value.ReturnReason,
 		&value.CreatedAt, &value.SubmittedAt, &value.ReviewedAt, &value.RecordIDs, &recordsJSON,
-		&value.SemesterName, &value.WeekNo, &value.DepartmentName, &value.CreatedByName, &value.SubmittedByName}
+		&value.SemesterName, &value.WeekNo, &value.DepartmentName, &value.CreatedByName, &value.SubmittedByName, &value.ZeroReceiptState}
 	if detail {
 		fields = append(fields, &value.Revisions)
 	}
@@ -209,6 +209,47 @@ func (p *Postgres) ListDepartmentBatches(ctx context.Context, access workflow.Vi
 		page.Items = append(page.Items, value)
 	}
 	return page, rows.Err()
+}
+
+// ZeroReceiptStatus evaluates records and receipts for the full cell, independently of list pagination.
+func (p *Postgres) ZeroReceiptStatus(ctx context.Context, scope workflow.Scope) (workflow.ZeroReceiptScopeStatus, error) {
+	var result workflow.ZeroReceiptScopeStatus
+	err := p.Pool.QueryRow(ctx, `SELECT
+	EXISTS(SELECT 1 FROM inspection_records record WHERE record.semester_id=$1::uuid AND record.week_id=$2::uuid
+	 AND record.department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND record.inspection_type_id=$4::uuid
+	 AND record.attribution_mode<>'ADMINISTRATOR' AND record.deleted_at IS NULL),
+	EXISTS(SELECT 1 FROM department_submissions receipt WHERE receipt.semester_id=$1::uuid AND receipt.week_id=$2::uuid
+	 AND receipt.department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND receipt.inspection_type_id=$4::uuid
+	 AND receipt.submission_kind='ZERO_RECORD' AND receipt.status='CONFIRMED' AND receipt.zero_receipt_state='ACTIVE'
+	 AND NOT EXISTS(SELECT 1 FROM inspection_records draft WHERE draft.semester_id=receipt.semester_id AND draft.week_id=receipt.week_id
+	   AND draft.department_id IS NOT DISTINCT FROM receipt.department_id AND draft.inspection_type_id=receipt.inspection_type_id
+	   AND draft.attribution_mode<>'ADMINISTRATOR' AND draft.status='DRAFT' AND draft.deleted_at IS NULL AND draft.locked_by_report_id IS NULL)),
+	EXISTS(SELECT 1 FROM department_submissions receipt WHERE receipt.semester_id=$1::uuid AND receipt.week_id=$2::uuid
+	 AND receipt.department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND receipt.inspection_type_id=$4::uuid
+	 AND receipt.submission_kind='ZERO_RECORD' AND receipt.status IN ('PENDING_REVIEW','RETURNED') AND receipt.zero_receipt_state<>'INVALIDATED'),
+	EXISTS(SELECT 1 FROM department_submissions receipt WHERE receipt.semester_id=$1::uuid AND receipt.week_id=$2::uuid
+	 AND receipt.department_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND receipt.inspection_type_id=$4::uuid
+	 AND receipt.submission_kind='ZERO_RECORD' AND receipt.zero_receipt_state='INVALIDATED')`,
+		scope.SemesterID, scope.WeekID, scope.DepartmentID, scope.InspectionTypeID).Scan(
+		&result.HasEffectiveRecords, &result.HasActiveReceipt, &result.HasPendingReceipt, &result.HasInvalidatedReceipt)
+	return result, err
+}
+
+func (p *Postgres) AcademicYearIDForScope(ctx context.Context, scope workflow.Scope) (string, error) {
+	var academicYearID string
+	err := p.Pool.QueryRow(ctx, `SELECT year.id::text FROM semesters sem
+	 JOIN academic_years year ON year.id=sem.academic_year_id
+	 JOIN semester_weeks week ON week.semester_id=sem.id
+	 JOIN departments department ON department.id=$3::uuid
+	 JOIN inspection_types inspection_type ON inspection_type.id=$4::uuid
+	 JOIN department_inspection_scopes scope ON scope.department_id=department.id AND scope.inspection_type_id=inspection_type.id
+	 WHERE sem.id=$1::uuid AND week.id=$2::uuid AND sem.enabled AND week.enabled AND year.enabled
+	 AND department.enabled AND inspection_type.enabled AND scope.enabled AND scope.can_review`,
+		scope.SemesterID, scope.WeekID, scope.DepartmentID, scope.InspectionTypeID).Scan(&academicYearID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", workflow.ErrSubmissionScope
+	}
+	return academicYearID, err
 }
 
 func (p *Postgres) GetDepartmentBatch(ctx context.Context, access workflow.ViewAccess, id string) (workflow.Submission, error) {

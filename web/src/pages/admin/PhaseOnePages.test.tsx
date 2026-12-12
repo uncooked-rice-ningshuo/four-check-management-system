@@ -175,8 +175,14 @@ describe('阶段一管理页面', () => {
     expect(option?.classList.contains('ant-select-item-option-disabled')).toBe(systemRole === 'MEMBER')
   })
 
-  it('强制生成作为单独权限配置日期且不显示数据范围', async () => {
-    vi.mocked(getEffectivePermissions).mockResolvedValue({ accountId: 'office-vice', systemRole: 'MEMBER', permissions: [], defaultPermissions: [], reportGrantableActions: ['REPORT_FORCE_GENERATE'] })
+  it('不再提供逐周应交和强制生成授权选项，已有授权仍以停用标签显示', async () => {
+    vi.mocked(getEffectivePermissions).mockResolvedValue({ accountId: 'office-vice', systemRole: 'MEMBER', permissions: [
+      { action: 'REPORT_FORCE_GENERATE', effect: 'ALLOW', scope: {}, sources: [] },
+      { action: 'REPORT_OBLIGATION_MANAGE', effect: 'ALLOW', scope: {}, sources: [] },
+    ], defaultPermissions: [
+      { action: 'REPORT_FORCE_GENERATE', effect: 'ALLOW', scope: {}, sources: [] },
+      { action: 'REPORT_OBLIGATION_MANAGE', effect: 'ALLOW', scope: {}, sources: [] },
+    ], reportGrantableActions: ['REPORT_FORCE_GENERATE'] })
     vi.mocked(getUsers).mockResolvedValue([{ version: 1, accountId: 'office-vice', loginName: 'office-vice', studentNo: '', name: '办公室副部长', status: 'ACTIVE', systemRole: 'MEMBER', isSuperAdmin: false, mustChangePassword: false, departmentIds: ['office'].filter(Boolean), departmentId: 'office', organizationRoleId: 'vice-minister' }])
     renderPage(<UserManagementPage />)
 
@@ -184,13 +190,10 @@ describe('阶段一管理页面', () => {
     fireEvent.click(await screen.findByRole('button', { name: '新增权限' }))
     const actionSelect = screen.getByRole('combobox', { name: '功能权限' })
     fireEvent.mouseDown(actionSelect)
-    fireEvent.change(actionSelect, { target: { value: '强制生成未完成通报' } })
-
-    expect(await screen.findByText('强制生成未完成通报')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('强制生成未完成通报'))
-    expect(screen.queryByLabelText('操作范围')).not.toBeInTheDocument()
-    expect(screen.getByPlaceholderText('开始日期')).toBeInTheDocument()
-    expect(screen.queryByLabelText('学期')).not.toBeInTheDocument()
+    expect(screen.queryByText('强制生成未完成通报')).not.toBeInTheDocument()
+    expect(screen.queryByText('管理逐周应交范围')).not.toBeInTheDocument()
+    expect(await screen.findByText('强制生成未完成通报（已停用）')).toBeInTheDocument()
+    expect(await screen.findByText('管理逐周应交范围（已停用）')).toBeInTheDocument()
   })
 
   it('权限详情分别展示同一动作对应的检查类型范围', async () => {

@@ -31,3 +31,13 @@ export async function allOptions(path: string, query: InspectionQuery, context: 
  }
  throw badResponse()
 }
+
+/** Resolve only semester metadata for navigation, falling back to review scope without exposing records. */
+export async function navigationContextOptions(typeCode: string): Promise<ContextOptions> {
+ try {
+  return await allOptions('/inspections/context-options', { typeCode, purpose: 'view', kind: 'semesters' }, true)
+ } catch (error) {
+  if (!(error instanceof ApiError) || error.status !== 403) throw error
+  return allOptions('/inspections/context-options', { typeCode, purpose: 'review', kind: 'semesters' }, true)
+ }
+}

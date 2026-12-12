@@ -40,10 +40,10 @@ const (
 // Scope fixes a submission batch to one week and inspection type. An empty
 // DepartmentID denotes an independent college-level batch.
 type Scope struct {
-	SemesterID       string `json:"semesterId"`
-	WeekID           string `json:"weekId"`
-	DepartmentID     string `json:"departmentId"`
-	InspectionTypeID string `json:"inspectionTypeId"`
+	SemesterID       string `json:"semesterId" form:"semesterId"`
+	WeekID           string `json:"weekId" form:"weekId"`
+	DepartmentID     string `json:"departmentId" form:"departmentId"`
+	InspectionTypeID string `json:"inspectionTypeId" form:"inspectionTypeId"`
 }
 
 type VersionedRecord struct {
@@ -60,27 +60,28 @@ type SubmitInput struct {
 }
 
 type Submission struct {
-	Revisions       json.RawMessage    `json:"revisions,omitempty"`
-	ID              string             `json:"id"`
-	Scope           Scope              `json:"scope"`
-	SemesterName    string             `json:"semesterName,omitempty"`
-	WeekNo          int                `json:"weekNo,omitempty"`
-	DepartmentName  string             `json:"departmentName,omitempty"`
-	Status          State              `json:"status"`
-	Kind            SubmissionKind     `json:"kind"`
-	RevisionNo      int                `json:"revisionNo"`
-	RowVersion      int                `json:"rowVersion"`
-	CreatedBy       string             `json:"createdBy"`
-	CreatedByName   string             `json:"createdByName,omitempty"`
-	SubmittedBy     string             `json:"submittedBy"`
-	SubmittedByName string             `json:"submittedByName,omitempty"`
-	ReviewedBy      string             `json:"reviewedBy,omitempty"`
-	ReturnReason    string             `json:"returnReason,omitempty"`
-	CreatedAt       time.Time          `json:"createdAt"`
-	SubmittedAt     time.Time          `json:"submittedAt"`
-	ReviewedAt      *time.Time         `json:"reviewedAt,omitempty"`
-	RecordIDs       []string           `json:"recordIds"`
-	Records         []SubmissionRecord `json:"records"`
+	Revisions        json.RawMessage    `json:"revisions,omitempty"`
+	ID               string             `json:"id"`
+	Scope            Scope              `json:"scope"`
+	SemesterName     string             `json:"semesterName,omitempty"`
+	WeekNo           int                `json:"weekNo,omitempty"`
+	DepartmentName   string             `json:"departmentName,omitempty"`
+	Status           State              `json:"status"`
+	Kind             SubmissionKind     `json:"kind"`
+	ZeroReceiptState string             `json:"zeroReceiptState,omitempty"`
+	RevisionNo       int                `json:"revisionNo"`
+	RowVersion       int                `json:"rowVersion"`
+	CreatedBy        string             `json:"createdBy"`
+	CreatedByName    string             `json:"createdByName,omitempty"`
+	SubmittedBy      string             `json:"submittedBy"`
+	SubmittedByName  string             `json:"submittedByName,omitempty"`
+	ReviewedBy       string             `json:"reviewedBy,omitempty"`
+	ReturnReason     string             `json:"returnReason,omitempty"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	SubmittedAt      time.Time          `json:"submittedAt"`
+	ReviewedAt       *time.Time         `json:"reviewedAt,omitempty"`
+	RecordIDs        []string           `json:"recordIds"`
+	Records          []SubmissionRecord `json:"records"`
 }
 
 type SubmissionRecord struct {
@@ -109,6 +110,14 @@ type Page struct {
 	PageSize int          `json:"pageSize"`
 }
 
+type ZeroReceiptScopeStatus struct {
+	HasEffectiveRecords   bool `json:"hasEffectiveRecords"`
+	HasActiveReceipt      bool `json:"hasActiveReceipt"`
+	HasPendingReceipt     bool `json:"hasPendingReceipt"`
+	HasInvalidatedReceipt bool `json:"hasInvalidatedReceipt"`
+	CanConfirm            bool `json:"canConfirm"`
+}
+
 type ViewAccess struct {
 	ConfirmedOnly      bool
 	ActorID            string
@@ -126,6 +135,7 @@ type Actor struct {
 // SubmitCommand carries validated input and the actor's effective rules to the
 // repository, which applies them inside SQL before locking each record.
 type SubmitCommand struct {
+	DirectConfirm         bool
 	CanRouteOwn           bool
 	CanRouteAdministrator bool
 	ActorID               string
@@ -146,6 +156,14 @@ type Repository interface {
 	ResubmitDepartmentBatch(context.Context, ResubmitCommand) (Submission, error)
 	ListDepartmentBatches(context.Context, ViewAccess, ListQuery) (Page, error)
 	GetDepartmentBatch(context.Context, ViewAccess, string) (Submission, error)
+}
+
+type zeroReceiptStatusRepository interface {
+	ZeroReceiptStatus(context.Context, Scope) (ZeroReceiptScopeStatus, error)
+}
+
+type zeroReceiptPeriodRepository interface {
+	AcademicYearIDForScope(context.Context, Scope) (string, error)
 }
 
 type ResubmitInput struct {
@@ -217,6 +235,9 @@ func (s *Service) Submit(ctx context.Context, actor Actor, input SubmitInput, me
 	if input.Scope.DepartmentID == inspection.CollegeDepartmentOptionID {
 		input.Scope.DepartmentID = ""
 	}
+	if input.Kind == SubmissionKindZeroRecord && input.Scope.DepartmentID == "" {
+		return Submission{}, ErrSubmissionScope
+	}
 	if input.Scope.DepartmentID != "" {
 		id, err := uuid.Parse(input.Scope.DepartmentID)
 		if err != nil {
@@ -268,6 +289,12 @@ func (s *Service) Submit(ctx context.Context, actor Actor, input SubmitInput, me
 		canRouteAdministrator = effective.SystemRole == permission.SystemRoleAdmin
 		canRouteOwn = effective.SystemRole == permission.SystemRoleAdmin || slices.Contains(effective.DepartmentIDs, input.Scope.DepartmentID)
 		permissions = effective.ForDepartment(input.Scope.DepartmentID).Permissions
+		if input.Kind == SubmissionKindZeroRecord && !permission.AllowsWholeScope(permissions, permission.ActionInspectionReview, permission.Scope{
+			SemesterID: input.Scope.SemesterID, WeekID: input.Scope.WeekID,
+			InspectionTypeID: input.Scope.InspectionTypeID, DepartmentID: input.Scope.DepartmentID,
+		}) {
+			return Submission{}, ErrSubmissionScope
+		}
 	}
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%s/%s/%s/%s/%s/%s", input.Kind, input.Scope.SemesterID, input.Scope.WeekID,
@@ -278,7 +305,8 @@ func (s *Service) Submit(ctx context.Context, actor Actor, input SubmitInput, me
 	metadata.ActorID = actor.ID
 	metadata.Reason = input.Explanation
 	return s.repository.SubmitDepartmentBatch(ctx, SubmitCommand{CanRouteAdministrator: canRouteAdministrator, CanRouteOwn: canRouteOwn, ActorID: actor.ID, Unrestricted: actor.IsSuperAdmin,
-		Permissions: permissions, Scope: input.Scope, Kind: input.Kind, Records: records, IdempotencyKey: input.IdempotencyKey,
+		DirectConfirm: input.Kind == SubmissionKindZeroRecord,
+		Permissions:   permissions, Scope: input.Scope, Kind: input.Kind, Records: records, IdempotencyKey: input.IdempotencyKey,
 		Explanation: input.Explanation,
 		Fingerprint: hex.EncodeToString(hash.Sum(nil)), Metadata: metadata})
 }
@@ -391,6 +419,60 @@ func (s *Service) viewAccess(ctx context.Context, actor Actor) (ViewAccess, erro
 		}
 	}
 	return access, nil
+}
+
+// ZeroReceiptStatus checks the entire selected scope and requires full-cell review authority.
+func (s *Service) ZeroReceiptStatus(ctx context.Context, actor Actor, scope Scope) (ZeroReceiptScopeStatus, error) {
+	for _, value := range []string{scope.SemesterID, scope.WeekID, scope.InspectionTypeID} {
+		if _, err := uuid.Parse(value); err != nil {
+			return ZeroReceiptScopeStatus{}, ErrInvalidSubmit
+		}
+	}
+	if scope.DepartmentID == "" {
+		return ZeroReceiptScopeStatus{}, ErrInvalidSubmit
+	}
+	if _, err := uuid.Parse(scope.DepartmentID); err != nil {
+		return ZeroReceiptScopeStatus{}, ErrInvalidSubmit
+	}
+	actorID, err := uuid.Parse(actor.ID)
+	if err != nil {
+		return ZeroReceiptScopeStatus{}, ErrInvalidSubmit
+	}
+	periodRepository, ok := s.repository.(zeroReceiptPeriodRepository)
+	if !ok {
+		return ZeroReceiptScopeStatus{}, ErrSubmissionScope
+	}
+	academicYearID, err := periodRepository.AcademicYearIDForScope(ctx, scope)
+	if err != nil {
+		return ZeroReceiptScopeStatus{}, err
+	}
+	if academicYearID == "" {
+		return ZeroReceiptScopeStatus{}, ErrInvalidSubmit
+	}
+	if !actor.IsSuperAdmin {
+		if s.permissions == nil {
+			return ZeroReceiptScopeStatus{}, ErrSubmissionScope
+		}
+		effective, err := s.permissions.Effective(ctx, actorID.String())
+		if err != nil {
+			return ZeroReceiptScopeStatus{}, err
+		}
+		if !permission.AllowsWholeScope(effective.Permissions, permission.ActionInspectionReview, permission.Scope{
+			AcademicYearID: academicYearID, SemesterID: scope.SemesterID, WeekID: scope.WeekID, DepartmentID: scope.DepartmentID, InspectionTypeID: scope.InspectionTypeID,
+		}) {
+			return ZeroReceiptScopeStatus{}, ErrSubmissionScope
+		}
+	}
+	repository, ok := s.repository.(zeroReceiptStatusRepository)
+	if !ok {
+		return ZeroReceiptScopeStatus{}, ErrSubmissionScope
+	}
+	status, err := repository.ZeroReceiptStatus(ctx, scope)
+	if err != nil {
+		return ZeroReceiptScopeStatus{}, err
+	}
+	status.CanConfirm = !status.HasEffectiveRecords && !status.HasActiveReceipt && !status.HasPendingReceipt
+	return status, nil
 }
 
 // List returns only batches whose entire record set remains visible to the actor.

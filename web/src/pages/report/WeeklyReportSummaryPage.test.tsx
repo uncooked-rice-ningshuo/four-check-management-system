@@ -67,7 +67,7 @@ beforeEach(() => {
 })
 
 describe('周通报汇总缓存状态', () => {
-  it('同一检查类型跨来源只显示一行，同时可核对各单位明细与未完成应交项', async () => {
+  it('同一检查类型跨来源只显示一行，不展示逐周应交缺交提醒', async () => {
     vi.mocked(reportingApi.summary).mockReset().mockResolvedValue({
       ...summary,
       rows: [summary.rows[0], { ...summary.rows[0], departmentId: '', departmentName: '管理员', collegeLevel: true,
@@ -83,7 +83,7 @@ describe('周通报汇总缓存状态', () => {
     const typeTable = typeSection.querySelector('.weekly-report-summary-table')
     expect(typeTable).not.toBeNull()
     expect(within(typeTable as HTMLElement).getAllByRole('row').filter(row => row.textContent?.includes('到课率'))).toHaveLength(1)
-    expect(within(typeSection).getByText('待完成应交项')).toBeVisible()
+    expect(within(typeSection).queryByText('待完成应交项')).not.toBeInTheDocument()
     fireEvent.click(within(typeSection).getByRole('button', { name: '查看提交与记录' }))
     expect(await screen.findByRole('region', { name: '提交情况' })).toBeVisible()
     expect(screen.getAllByText('管理员').length).toBeGreaterThan(0)

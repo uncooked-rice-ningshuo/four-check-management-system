@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { publicDormitoryHygieneApi, type PublicDormitoryHygieneInput, type InspectionQuery } from '../../../shared/api/publicDormitoryHygieneApi'
+import { navigationContextOptions } from '../../../shared/api/inspectionOptionsApi'
 
 /** Read authorized context options separately for viewing and mutation targets. */
 export function useInspectionContext(query: InspectionQuery, enabled=true) {
- return useQuery({queryKey:['public-dormitory-hygienes','context',query],queryFn:()=>publicDormitoryHygieneApi.contextOptions(query),enabled})
+ return useQuery({queryKey:['public-dormitory-hygienes','context',query],queryFn:()=>query.purpose==='view'&&query.kind==='semesters'&&typeof query.typeCode==='string'?navigationContextOptions(query.typeCode):publicDormitoryHygieneApi.contextOptions(query),enabled})
 }
 /** Resolve complete reference choices for an explicit destination scope. */
 export function useInspectionEntryOptions(query: InspectionQuery, enabled=true) {

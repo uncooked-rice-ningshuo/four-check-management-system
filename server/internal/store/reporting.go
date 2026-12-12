@@ -160,6 +160,12 @@ FROM cells c
 CROSS JOIN period
 LEFT JOIN department_submissions ds ON ds.semester_id=period.semester_id AND ds.week_id=period.week_id
  AND ds.department_id IS NOT DISTINCT FROM c.department_id AND ds.inspection_type_id=c.inspection_type_id
+ AND (ds.submission_kind<>'ZERO_RECORD' OR ds.zero_receipt_state<>'INVALIDATED')
+ AND (ds.submission_kind<>'ZERO_RECORD' OR ds.status<>'CONFIRMED' OR (ds.zero_receipt_state='ACTIVE'
+   AND NOT EXISTS (SELECT 1 FROM inspection_records draft WHERE draft.semester_id=ds.semester_id AND draft.week_id=ds.week_id
+     AND draft.department_id IS NOT DISTINCT FROM ds.department_id AND draft.inspection_type_id=ds.inspection_type_id
+     AND draft.status='DRAFT' AND draft.deleted_at IS NULL AND draft.locked_by_report_id IS NULL
+     AND draft.attribution_mode<>'ADMINISTRATOR')))
 LEFT JOIN department_submission_revisions rev ON rev.submission_id=ds.id AND rev.revision_no=ds.revision_no
 GROUP BY period.academic_year_id,period.academic_year_name,period.semester_id,period.semester_name,
          period.week_id,period.week_no,period.start_date,period.end_date,

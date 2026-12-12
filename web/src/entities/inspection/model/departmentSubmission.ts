@@ -17,6 +17,7 @@ export type DepartmentSubmission = {
   departmentName?: string
   status: 'PENDING_REVIEW' | 'RETURNED' | 'CONFIRMED'
   kind?: DepartmentSubmissionKind
+  zeroReceiptState?: 'NONE' | 'ACTIVE' | 'INVALIDATED'
   revisions?: { revision: number; rows: Record<string, string>[] }[]
   revisionNo: number
   rowVersion: number
@@ -34,3 +35,4 @@ export type DepartmentSubmission = {
 }
 
 export type DepartmentSubmissionPage = { items: DepartmentSubmission[]; total: number; page: number; pageSize: number }
+export type ZeroReceiptScopeStatus = { hasEffectiveRecords: boolean; hasActiveReceipt: boolean; hasPendingReceipt: boolean; hasInvalidatedReceipt: boolean; canConfirm: boolean }

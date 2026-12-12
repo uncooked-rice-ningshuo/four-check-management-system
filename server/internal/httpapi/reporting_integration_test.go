@@ -78,7 +78,7 @@ WHERE id='a0000000-0000-0000-0000-000000000014'`); err != nil {
 	collegeReaderID := uuid.NewString()
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts(
 		id,login_name,name,password_hash,status,account_kind,system_role,is_super_admin,must_change_password,primary_department_id)
-		SELECT $1,'reporting-college-reader','校级通报只读用户',password_hash,'ACTIVE','SYSTEM','MEMBER',false,false,NULL
+		SELECT $1,'reporting-college-reader','校级通报只读用户',password_hash,'ACTIVE','SYSTEM','ADMIN',false,false,NULL
 		FROM accounts WHERE id=$2`, collegeReaderID, admin.ID); err != nil {
 		t.Fatal("insert synthetic unassigned report reader:", err)
 	}
@@ -93,7 +93,7 @@ WHERE id='a0000000-0000-0000-0000-000000000014'`); err != nil {
 	}
 
 	const semesterID = "a0000000-0000-0000-0000-000000000003"
-	const academicYearID = "a0000000-0000-0000-0000-000000000002"
+
 	const weekID = "a0000000-0000-0000-0000-000000000004"
 	const departmentID = "10000000-0000-0000-0000-000000000002"
 	const officeDepartmentID = "10000000-0000-0000-0000-000000000001"
@@ -183,7 +183,11 @@ VALUES ('c0000000-0000-0000-0000-000000000002','b0000000-0000-0000-0000-00000000
 	if err := json.Unmarshal(summaryResponse.Body.Bytes(), &summary); err != nil || len(summary.Rows) == 0 || summary.Totals.ConfirmedRecordCount != 3 {
 		t.Fatalf("summary body = %s, decode error = %v", summaryResponse.Body.String(), err)
 	}
-	if summary.Rows[0].DepartmentID != departmentID || summary.Rows[0].ConfirmedRecordCount != 1 {
+	departmentVisible := false
+	for _, row := range summary.Rows {
+		departmentVisible = departmentVisible || (row.DepartmentID == departmentID && row.ConfirmedRecordCount == 1)
+	}
+	if !departmentVisible {
 		t.Fatalf("summary rows = %+v", summary.Rows)
 	}
 	collegeVisible := false
@@ -194,6 +198,7 @@ VALUES ('c0000000-0000-0000-0000-000000000002','b0000000-0000-0000-0000-00000000
 		t.Fatalf("super-admin summary omitted separate college batch: %+v", summary.Rows)
 	}
 
+	const unattendedTypeID = "30000000-0000-0000-0000-000000000002"
 	const collegeOnlyWeekID = "a0000000-0000-0000-0000-000000000015"
 	if _, err := pool.Exec(ctx, `INSERT INTO semester_weeks(id,semester_id,week_no,start_date,end_date)
 VALUES ($1,$2,2,'2026-09-08','2026-09-14')`, collegeOnlyWeekID, semesterID); err != nil {
@@ -288,10 +293,12 @@ FROM accounts WHERE id=$2`, memberID, admin.ID); err != nil {
 		}
 	}
 
+	// Personal grants are scoped by dates and type since migration 062. Only
+	// the administrators below may use independent report grants.
 	ministerID, viceMinisterID, presidiumID, scopedAdminID, mismatchedLeaderID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	_, err = pool.Exec(ctx, `
 INSERT INTO accounts(id,login_name,name,password_hash,status,account_kind,system_role,is_super_admin,must_change_password,primary_department_id)
-SELECT fixture.account_id,fixture.login_name,fixture.display_name,source.password_hash,'ACTIVE','SYSTEM','MEMBER',false,false,fixture.department_id
+SELECT fixture.account_id,fixture.login_name,fixture.display_name,source.password_hash,'ACTIVE','SYSTEM',CASE WHEN fixture.account_id=$4 THEN 'ADMIN' ELSE 'MEMBER' END,false,false,fixture.department_id
 FROM accounts source
 CROSS JOIN (VALUES
  ($1::uuid,'reporting-office-minister','办公室部长',$5::uuid),
@@ -305,20 +312,26 @@ WHERE source.id=$6`, ministerID, viceMinisterID, presidiumID, scopedAdminID, off
 		t.Fatal("insert synthetic report actors:", err)
 	}
 	_, err = pool.Exec(ctx, `
-INSERT INTO user_org_roles(id,account_id,department_id,organization_role_id)
+INSERT INTO user_org_roles(id,account_id,department_id,organization_role_id,start_at,template_version,default_permissions)
 VALUES
- ($1,$2,$5,'20000000-0000-0000-0000-000000000002'),
- ($3,$4,$5,'20000000-0000-0000-0000-000000000003'),
- ($6,$7,$5,'20000000-0000-0000-0000-000000000001'),
- ($8,$9,'10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002')`,
+ ($1,$2,$5,'20000000-0000-0000-0000-000000000002',now(),1,'{"version":1}'::jsonb),
+ ($3,$4,$5,'20000000-0000-0000-0000-000000000003',now(),1,'{"version":1}'::jsonb),
+ ($6,$7,$5,'20000000-0000-0000-0000-000000000001',now(),1,'{"version":1}'::jsonb),
+ ($8,$9,'10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002',now(),1,'{"version":1}'::jsonb)`,
 		uuid.NewString(), ministerID, uuid.NewString(), viceMinisterID, officeDepartmentID, uuid.NewString(), presidiumID, uuid.NewString(), mismatchedLeaderID)
 	if err != nil {
 		t.Fatal("insert synthetic office organization roles:", err)
 	}
 	_, err = pool.Exec(ctx, `
-INSERT INTO user_permission_rules(id,account_id,action,effect,source_type,academic_year_id,semester_id,week_id,inspection_type_id,department_id,note,enabled,created_by)
-VALUES ($1,$2,'REPORT_VIEW','ALLOW','USER_RULE',$3,$4,NULL,$5,$6,'semester-wide department reporting scope',true,$7)`,
-		uuid.NewString(), scopedAdminID, academicYearID, semesterID, inspectionTypeID, departmentID, admin.ID)
+INSERT INTO user_permission_rules(id,account_id,action,effect,source_type,source_department_id,note,enabled,created_by)
+SELECT gen_random_uuid(),account_id,'REPORT_VIEW','ALLOW','USER_RULE',department_id,'office reviewer fixture',true,$1
+FROM user_org_roles WHERE department_id=$2 AND account_id IN ($3,$4)`, admin.ID, officeDepartmentID, ministerID, viceMinisterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO user_permission_rules(id,account_id,action,effect,source_type,inspection_type_id,note,enabled,created_by)
+VALUES ($1,$2,'REPORT_VIEW','ALLOW','USER_RULE',$3,'inspection type reporting scope',true,$4)`,
+		uuid.NewString(), scopedAdminID, unattendedTypeID, admin.ID)
 	if err != nil {
 		t.Fatal("insert synthetic scoped report grant:", err)
 	}
@@ -326,18 +339,16 @@ VALUES ($1,$2,'REPORT_VIEW','ALLOW','USER_RULE',$3,$4,NULL,$5,$6,'semester-wide 
 	denyScopeAccountID := uuid.NewString()
 	if _, err := pool.Exec(ctx, `
 INSERT INTO accounts(id,login_name,name,password_hash,status,account_kind,system_role,is_super_admin,must_change_password)
-SELECT $1,'reporting-user-deny-scope','周期与类型拒绝范围用户',password_hash,'ACTIVE','SYSTEM','MEMBER',false,false
+SELECT $1,'reporting-user-deny-scope','类型拒绝范围用户',password_hash,'ACTIVE','SYSTEM','ADMIN',false,false
 FROM accounts WHERE id=$2`, denyScopeAccountID, admin.ID); err != nil {
 		t.Fatal("insert synthetic report deny-scope account:", err)
 	}
 	if _, err := pool.Exec(ctx, `
-INSERT INTO user_permission_rules(id,account_id,action,effect,source_type,academic_year_id,semester_id,week_id,inspection_type_id,department_id,note,enabled,created_by)
-VALUES
-	($1,$2,'REPORT_VIEW','ALLOW','USER_RULE',$5,$6,NULL,NULL,NULL,'semester report scope',true,$8),
-	($3,$2,'REPORT_VIEW','DENY','USER_RULE',$5,$6,$7,NULL,NULL,'exclude first week',true,$8),
-	($4,$2,'REPORT_VIEW','DENY','USER_RULE',$5,$6,NULL,'30000000-0000-0000-0000-000000000002',NULL,'exclude unattended classroom',true,$8)`,
-		uuid.NewString(), denyScopeAccountID, uuid.NewString(), uuid.NewString(), academicYearID, semesterID, weekID, admin.ID); err != nil {
-		t.Fatal("insert synthetic report week/type denials:", err)
+INSERT INTO user_permission_rules(id,account_id,action,effect,source_type,inspection_type_id,note,enabled,created_by)
+VALUES ($1,$2,'REPORT_VIEW','ALLOW','USER_RULE',NULL,'report scope',true,$4),
+	($3,$2,'REPORT_VIEW','DENY','USER_RULE','30000000-0000-0000-0000-000000000001','exclude truancy',true,$4)`,
+		uuid.NewString(), denyScopeAccountID, uuid.NewString(), admin.ID); err != nil {
+		t.Fatal("insert synthetic report type denials:", err)
 	}
 
 	loginActor := func(loginName string) auth.Tokens {
@@ -383,7 +394,7 @@ VALUES
 	_, err = permissionService.CreateRule(ctx, admin.ID, permission.Rule{
 		AccountID: mismatchedLeaderID, Action: permission.ActionReportForceGenerate, Effect: permission.EffectAllow,
 	})
-	if !errors.Is(err, permission.ErrForceGenerateRoleRequired) {
+	if !errors.Is(err, permission.ErrInvalidRule) {
 		t.Fatalf("force generation grant for mismatched department role should be rejected, got %v", err)
 	}
 
@@ -396,10 +407,10 @@ VALUES
 		} `json:"items"`
 	}
 	if scopedPeriods.Code != http.StatusOK || json.Unmarshal(scopedPeriods.Body.Bytes(), &scopedPeriodPage) != nil || len(scopedPeriodPage.Items) != 1 ||
-		scopedPeriodPage.Items[0].SemesterID != semesterID || scopedPeriodPage.Items[0].WeekID != weekID {
+		scopedPeriodPage.Items[0].SemesterID != semesterID || scopedPeriodPage.Items[0].WeekID != collegeOnlyWeekID {
 		t.Fatalf("scoped administrator periods = %d %s", scopedPeriods.Code, scopedPeriods.Body.String())
 	}
-	scopedSummary := performJSON(router, http.MethodGet, "/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+weekID, nil, scopedTokens.AccessToken)
+	scopedSummary := performJSON(router, http.MethodGet, "/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+collegeOnlyWeekID, nil, scopedTokens.AccessToken)
 	var scopedPayload struct {
 		Rows []struct {
 			DepartmentID     string `json:"departmentId"`
@@ -408,16 +419,32 @@ VALUES
 		} `json:"rows"`
 	}
 	if scopedSummary.Code != http.StatusOK || json.Unmarshal(scopedSummary.Body.Bytes(), &scopedPayload) != nil || len(scopedPayload.Rows) != 1 ||
-		scopedPayload.Rows[0].DepartmentID != departmentID || scopedPayload.Rows[0].CollegeLevel || scopedPayload.Rows[0].InspectionTypeID != inspectionTypeID {
+		scopedPayload.Rows[0].DepartmentID != "" || !scopedPayload.Rows[0].CollegeLevel || scopedPayload.Rows[0].InspectionTypeID != unattendedTypeID {
 		t.Fatalf("scoped administrator summary = %d %s", scopedSummary.Code, scopedSummary.Body.String())
 	}
-	scopedCollegeOnlySummary := performJSON(router, http.MethodGet,
-		"/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+collegeOnlyWeekID, nil, scopedTokens.AccessToken)
-	if scopedCollegeOnlySummary.Code != http.StatusForbidden || !strings.Contains(scopedCollegeOnlySummary.Body.String(), "FORBIDDEN_SCOPE") {
-		t.Fatalf("department-scoped administrator accessed a college-only week: %d %s", scopedCollegeOnlySummary.Code, scopedCollegeOnlySummary.Body.String())
+	forbiddenRecordsURL := "/api/v1/reports/records?semesterId=" + semesterID + "&weekId=" + weekID +
+		"&departmentId=" + departmentID + "&collegeLevel=false&inspectionTypeId=" + inspectionTypeID + "&page=1&pageSize=20"
+	denyScopeTokens := loginActor("reporting-user-deny-scope")
+	// An authorized empty type may still appear in the summary. It must not
+	// reveal the excluded records or their aggregate counts.
+	for _, token := range []string{scopedTokens.AccessToken, denyScopeTokens.AccessToken} {
+		empty := performJSON(router, http.MethodGet, "/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+weekID, nil, token)
+		var filtered reporting.Summary
+		if empty.Code != http.StatusOK || json.Unmarshal(empty.Body.Bytes(), &filtered) != nil || filtered.Totals.ConfirmedRecordCount != 0 {
+			t.Fatal("excluded records affected scoped summary")
+		}
+		for _, row := range filtered.Rows {
+			if row.InspectionTypeID == inspectionTypeID {
+				t.Fatal("excluded type leaked in scoped summary")
+			}
+		}
+	}
+	scopedForbiddenRecords := performJSON(router, http.MethodGet,
+		forbiddenRecordsURL, nil, scopedTokens.AccessToken)
+	if scopedForbiddenRecords.Code != http.StatusForbidden || !strings.Contains(scopedForbiddenRecords.Body.String(), "FORBIDDEN_SCOPE") {
+		t.Fatalf("type-scoped administrator accessed excluded records: %d %s", scopedForbiddenRecords.Code, scopedForbiddenRecords.Body.String())
 	}
 
-	denyScopeTokens := loginActor("reporting-user-deny-scope")
 	denyScopePeriods := performJSON(router, http.MethodGet, "/api/v1/reports/periods", nil, denyScopeTokens.AccessToken)
 	var denyScopePeriodPage struct {
 		Items []struct {
@@ -426,12 +453,12 @@ VALUES
 	}
 	if denyScopePeriods.Code != http.StatusOK || json.Unmarshal(denyScopePeriods.Body.Bytes(), &denyScopePeriodPage) != nil ||
 		len(denyScopePeriodPage.Items) != 1 || denyScopePeriodPage.Items[0].WeekID != collegeOnlyWeekID {
-		t.Fatalf("week/type-denied administrator periods = %d %s", denyScopePeriods.Code, denyScopePeriods.Body.String())
+		t.Fatalf("type-denied administrator periods = %d %s", denyScopePeriods.Code, denyScopePeriods.Body.String())
 	}
-	deniedWeekSummary := performJSON(router, http.MethodGet,
-		"/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+weekID, nil, denyScopeTokens.AccessToken)
-	if deniedWeekSummary.Code != http.StatusForbidden || !strings.Contains(deniedWeekSummary.Body.String(), "FORBIDDEN_SCOPE") {
-		t.Fatalf("week-denied summary should reject instead of returning empty success: %d %s", deniedWeekSummary.Code, deniedWeekSummary.Body.String())
+	deniedRecords := performJSON(router, http.MethodGet,
+		forbiddenRecordsURL, nil, denyScopeTokens.AccessToken)
+	if deniedRecords.Code != http.StatusForbidden || !strings.Contains(deniedRecords.Body.String(), "FORBIDDEN_SCOPE") {
+		t.Fatalf("type-denied records should reject instead of returning empty success: %d %s", deniedRecords.Code, deniedRecords.Body.String())
 	}
 	allowedWeekSummary := performJSON(router, http.MethodGet,
 		"/api/v1/reports/summary?semesterId="+semesterID+"&weekId="+collegeOnlyWeekID, nil, denyScopeTokens.AccessToken)
@@ -442,10 +469,20 @@ VALUES
 			ConfirmedRecordCount int    `json:"confirmedRecordCount"`
 		} `json:"rows"`
 	}
-	if allowedWeekSummary.Code != http.StatusOK || json.Unmarshal(allowedWeekSummary.Body.Bytes(), &denyScopePayload) != nil ||
-		len(denyScopePayload.Rows) != 1 || denyScopePayload.Rows[0].InspectionTypeID != inspectionTypeID ||
-		!denyScopePayload.Rows[0].CollegeLevel || denyScopePayload.Rows[0].ConfirmedRecordCount != 1 {
-		t.Fatalf("week/type-scoped summary exposed a denied type or lost the allowed row: %d %s", allowedWeekSummary.Code, allowedWeekSummary.Body.String())
+	if allowedWeekSummary.Code != http.StatusOK || json.Unmarshal(allowedWeekSummary.Body.Bytes(), &denyScopePayload) != nil {
+		t.Fatal("cannot read scoped summary")
+	}
+	allowedVisible := false
+	for _, row := range denyScopePayload.Rows {
+		if row.InspectionTypeID == inspectionTypeID {
+			t.Fatal("denied type leaked")
+		}
+		if row.InspectionTypeID == unattendedTypeID && row.CollegeLevel && row.ConfirmedRecordCount == 1 {
+			allowedVisible = true
+		}
+	}
+	if !allowedVisible {
+		t.Fatalf("type-scoped summary exposed a denied type or lost the allowed row: %d %s", allowedWeekSummary.Code, allowedWeekSummary.Body.String())
 	}
 
 	scopeTag, err := pool.Exec(ctx, `UPDATE department_inspection_scopes SET enabled=true

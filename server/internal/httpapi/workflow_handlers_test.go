@@ -21,6 +21,12 @@ type workflowHTTPStub struct {
 	metadata audit.Metadata
 }
 
+func (s *workflowHTTPStub) ZeroReceiptStatus(_ context.Context, actor workflow.Actor, scope workflow.Scope) (workflow.ZeroReceiptScopeStatus, error) {
+	s.calls++
+	s.actor = actor
+	return workflow.ZeroReceiptScopeStatus{HasActiveReceipt: true, CanConfirm: false}, s.err
+}
+
 func (s *workflowHTTPStub) Decide(_ context.Context, actor workflow.Actor, id string, action workflow.Action, input workflow.DecisionInput, metadata audit.Metadata) (workflow.Submission, error) {
 	s.calls++
 	s.actor, s.metadata = actor, metadata
@@ -254,5 +260,42 @@ func TestDepartmentReadHTTPContracts(t *testing.T) {
 	response := performJSON(router, "GET", "/api/v1/department-submissions?page=bad", nil, tokens.AccessToken)
 	if response.Code != 400 {
 		t.Fatalf("invalid query: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestZeroReceiptScopeStatusHTTPContract(t *testing.T) {
+	repo := &accounts{values: map[string]auth.Account{}}
+	service := auth.NewService(repo, &sessions{values: map[string]auth.RefreshSession{}}, []byte("01234567890123456789012345678901"), time.Minute, time.Hour)
+	_, err := service.Register(context.Background(), auth.RegisterInput{StudentNo: "receipt-reviewer", Name: "reviewer", Password: "Password123", RequestedDepartmentID: "department", RequestedOrgRoleID: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := repo.values["receipt-reviewer"]
+	account.PrimaryDepartmentID = uuid.NewString()
+	account.DepartmentIDs = []string{account.PrimaryDepartmentID}
+	account.Status = auth.StatusActive
+	repo.values[account.LoginName] = account
+	tokens, err := service.Login(context.Background(), account.LoginName, "Password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &workflowHTTPStub{}
+	router := NewRouter(service, false, AdminServices{Workflow: stub})
+	path := "/api/v1/department-submissions/zero-receipt-status?semesterId=" + uuid.NewString() + "&weekId=" + uuid.NewString() + "&departmentId=" + account.PrimaryDepartmentID + "&inspectionTypeId=" + uuid.NewString()
+	if response := performJSON(router, "GET", path, nil, ""); response.Code != 401 || stub.calls != 0 {
+		t.Fatalf("unauthenticated status: %d calls=%d", response.Code, stub.calls)
+	}
+	response := performJSON(router, "GET", path, nil, tokens.AccessToken)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"hasActiveReceipt":true`) || !strings.Contains(response.Body.String(), `"canConfirm":false`) || stub.actor.ID != account.ID {
+		t.Fatalf("scope status response: %d %s", response.Code, response.Body.String())
+	}
+	response = performJSON(router, "GET", "/api/v1/department-submissions/zero-receipt-status?semesterId=bad", nil, tokens.AccessToken)
+	if response.Code != 400 {
+		t.Fatalf("invalid scope status query: %d %s", response.Code, response.Body.String())
+	}
+	emptyDepartmentPath := "/api/v1/department-submissions/zero-receipt-status?semesterId=" + uuid.NewString() + "&weekId=" + uuid.NewString() + "&inspectionTypeId=" + uuid.NewString()
+	response = performJSON(router, "GET", emptyDepartmentPath, nil, tokens.AccessToken)
+	if response.Code != 400 {
+		t.Fatalf("college-level zero receipt status should be rejected: %d %s", response.Code, response.Body.String())
 	}
 }

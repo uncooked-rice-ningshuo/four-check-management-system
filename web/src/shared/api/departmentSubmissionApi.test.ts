@@ -44,3 +44,9 @@ it('sends an explicit zero-record receipt with its optional explanation', async 
     scope, kind: 'ZERO_RECORD', records: [], idempotencyKey: 'zero-key', explanation: '本周已完成检查，没有异常',
   })
 })
+
+it('retains permanent zero-receipt invalidation in batch history', async () => {
+  request.mockResolvedValueOnce({ items: [{ ...batch, kind: 'ZERO_RECORD', recordIds: [], records: [], status: 'CONFIRMED', zeroReceiptState: 'INVALIDATED' }], total: 1, page: 1, pageSize: 10 })
+  const result = await departmentSubmissionApi.list({ page: 1, pageSize: 10 })
+  expect(result.items[0].zeroReceiptState).toBe('INVALIDATED')
+})

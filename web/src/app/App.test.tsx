@@ -51,6 +51,9 @@ vi.mock('../features/work-context/WorkContextBar', () => ({ WorkContextBar: () =
 vi.mock('../features/course-inspection/model/queries', () => ({
  useInspectionContext: (query: {typeCode:string}) => ({data:{inspectionTypeId:query.typeCode,items:[]},isLoading:false}),
 }))
+vi.mock('../features/attendance/hooks/useInspectionNavigationContext', () => ({
+ useInspectionNavigationContext: (typeCode: string) => ({data:{inspectionTypeId:typeCode,items:[]},isLoading:false}),
+}))
 
 it('protects a direct unattended URL from an attendance-only grant',()=>{
  permissionsQuery.mockReturnValue({data:{permissions:[{action:'INSPECTION_VIEW',effect:'ALLOW',scope:{inspectionTypeId:'ATTENDANCE_RATE'},sources:[]}]},isLoading:false})

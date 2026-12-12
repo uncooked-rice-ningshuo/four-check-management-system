@@ -19,9 +19,15 @@ export function DisciplineDocumentPage(){
   const [preview, setPreview] = useState<DisciplineTemplate>()
   const [plainPreview,setPlainPreview]=useState(false)
   const [reuse, setReuse] = useState(false)
+  const [reuseModalOpen, setReuseModalOpen] = useState(false)
+  const [reuseSource, setReuseSource] = useState<DisciplineTemplate>()
+  const [editorKey, setEditorKey] = useState(0)
   const items = query.data?.items ?? []
-  const sources = items.filter(item => item.templateId && item.document &&
-    (item.groupKey !== target?.groupKey || item.tierCode !== target?.tierCode))
+  const listOtherSources = (current?: DisciplineTemplate) =>
+    items.filter(item => item.templateId && item.document &&
+      (item.groupKey !== current?.groupKey || item.tierCode !== current?.tierCode))
+  const sources = listOtherSources(target)
+  const draftSources = listOtherSources(draft)
   const groups = new Map<string, DisciplineTemplate[]>()
   for (const item of items) {
     const key = JSON.stringify([item.ruleId, item.groupKey])
@@ -29,22 +35,39 @@ export function DisciplineDocumentPage(){
     if (tiers) tiers.push(item)
     else groups.set(key, [item])
   }
-  const needsEdit = !!source && templateSignature(draft?.document) === templateSignature(source.document)
-  const save = useMutation({mutationFn:disciplineDocumentApi.save,onSuccess:async()=>{
+  function closeEditor() {
     setDraft(undefined)
+    setReuseModalOpen(false)
+    setReuseSource(undefined)
+  }
+  const save = useMutation({mutationFn:disciplineDocumentApi.save,onSuccess:async()=>{
+    closeEditor()
     await client.invalidateQueries({queryKey:['discipline-document-templates']})
   }})
   function configure(item: DisciplineTemplate) {
     save.reset()
     setSource(undefined)
     setReuse(false)
-    if (item.revision) setDraft({...item, sourceTemplateId:undefined})
-    else setTarget(item)
+    setReuseSource(undefined)
+    setReuseModalOpen(false)
+    if (item.revision) {
+      setEditorKey(k => k + 1)
+      setDraft({...item, sourceTemplateId:undefined})
+    } else setTarget(item)
   }
   function startEditor() {
     if (!target || (reuse && !source?.document)) return
-    setDraft({...target, sourceTemplateId:source?.templateId, document:structuredClone(source?.document ?? blank)})
+    setEditorKey(k => k + 1)
+    setDraft({...target, sourceTemplateId:reuse ? source?.templateId : undefined, document:structuredClone(reuse ? source!.document! : blank)})
     setTarget(undefined)
+  }
+  function applyReuse() {
+    if (!draft || !reuseSource?.document) return
+    save.reset()
+    setEditorKey(k => k + 1)
+    setDraft({...draft, sourceTemplateId:reuseSource.templateId, document:structuredClone(reuseSource.document)})
+    setReuseModalOpen(false)
+    setReuseSource(undefined)
   }
 
   return <section className="admin-page organization-config-page">
@@ -90,6 +113,17 @@ export function DisciplineDocumentPage(){
           onChange={id=>setSource(sources.find(item=>item.templateId===id))}/>}
       </Space>
     </Modal>
+    <Modal title="复用其他模板" open={reuseModalOpen} onCancel={()=>{setReuseModalOpen(false);setReuseSource(undefined)}}
+      okText="载入模板" cancelText="取消" okButtonProps={{disabled:!reuseSource}} onOk={applyReuse}>
+      <Space orientation="vertical" size="middle" style={{width:'100%'}}>
+        <Typography.Text>{[draft?.name,draft?.tierName].filter(Boolean).join(' · ')}</Typography.Text>
+        <Typography.Text type="secondary">载入后将替换当前编辑区内容，点击“保存并启用”后才会保存为本档新版本。</Typography.Text>
+        <Select aria-label="选择要复用的模板" placeholder="选择已配置的累计项和档位" style={{width:'100%'}}
+          showSearch optionFilterProp="label" value={reuseSource?.templateId}
+          options={draftSources.map(item=>({value:item.templateId,label:[item.name,item.tierName,'第 '+item.revision+' 版'].filter(Boolean).join(' · ')}))}
+          onChange={id=>setReuseSource(draftSources.find(item=>item.templateId===id))}/>
+      </Space>
+    </Modal>
     <ExpandableDrawer className="report-intro-drawer word-preview-drawer" size={1100} title={[preview?.name,preview?.tierName,'模板预览'].filter(Boolean).join(' · ')}
       open={!!preview} destroyOnHidden onClose={()=>setPreview(undefined)}>
       {preview && (preview.revision && !preview.document ? <Alert type="error" title="当前版本缺少模板正文"/> :
@@ -101,20 +135,9 @@ export function DisciplineDocumentPage(){
           <WordTemplateEditor key={JSON.stringify([preview.ruleId,preview.groupKey,preview.tierCode])} readOnly types={[]} context="discipline" value={disciplineTemplatePreview(preview)} onChange={()=>{}}/>
         </section>)}
     </ExpandableDrawer>
-    <ExpandableDrawer className="report-intro-drawer" size={1100} destroyOnHidden title={[draft?.name,draft?.tierName,'处分文件模板'].filter(Boolean).join(' · ')} open={!!draft} onClose={()=>setDraft(undefined)} extra={<Popconfirm okText="启用" cancelText="取消" title="保存并启用此版模板？" description="该档位后续出文将使用新版式" onConfirm={()=>draft && !needsEdit && save.mutate({...draft,document:draft.document??blank})}><Button type="primary" disabled={needsEdit} loading={save.isPending}>保存并启用</Button></Popconfirm>}>
+    <ExpandableDrawer className="report-intro-drawer" size={1100} destroyOnHidden title={[draft?.name,draft?.tierName,'处分文件模板'].filter(Boolean).join(' · ')} open={!!draft} onClose={closeEditor} extra={<><Button disabled={!draftSources.length} onClick={()=>{setReuseSource(undefined);setReuseModalOpen(true)}}>复用其他模板</Button><Popconfirm okText="启用" cancelText="取消" title="保存并启用此版模板？" description="该档位后续出文将使用新版式" onConfirm={()=>draft && save.mutate({...draft,document:draft.document??blank})}><Button type="primary" loading={save.isPending}>保存并启用</Button></Popconfirm></>}>
       {save.isError&&<Alert type="error" title={save.error.message}/>}
-      {needsEdit && <Alert type="info" role="status" title="请先修改正文、字段或版式，再启用本档模板"/>}
-      {draft&&<WordTemplateEditor key={JSON.stringify([draft.ruleId,draft.groupKey,draft.tierCode])} types={[]} context="discipline" value={draft.document??blank} onChange={document=>setDraft({...draft,document})}/>}
+      {draft&&<WordTemplateEditor key={JSON.stringify([draft.ruleId,draft.groupKey,draft.tierCode,editorKey])} types={[]} context="discipline" value={draft.document??blank} onChange={document=>setDraft({...draft,document})}/>}
     </ExpandableDrawer>
   </section>
-}
-
-// Tiptap materializes paragraph defaults on the first transaction. They do not count as edits.
-function templateSignature(doc?:WordTemplateDocument) {
-  if(!doc)return ''
-  const defaults={letterhead:false,style:'body',textAlign:'left',indent:0,spaceBefore:0,spaceAfter:0,lineSpacing:0,lineSpacingMode:'fixed',border:null}
-  return JSON.stringify({...doc,orientation:doc.orientation??'portrait',content:doc.content.map(n=>
-    n.type==='paragraph'?{...n,attrs:{...defaults,...n.attrs,lineSpacingMode:!n.attrs?.lineSpacing && (!n.attrs?.lineSpacingMode || n.attrs.lineSpacingMode==='fixed')?'single':n.attrs?.lineSpacingMode??'fixed'},content:n.content??[]}:n
-  )},(_key,value)=>value && typeof value==='object' && !Array.isArray(value)
-    ?Object.fromEntries(Object.entries(value).filter(([,entry])=>entry!=null).sort(([a],[b])=>a.localeCompare(b))):value)
 }

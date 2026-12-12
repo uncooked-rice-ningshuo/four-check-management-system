@@ -462,11 +462,13 @@ test('处分模板只提供事项字段，保存时确认累计项',async({page}
 
 })
 
-test('复用模板须修改，撤销回原版后不能启用', async ({page})=>{
+test('复用模板可直接启用，已配置档位支持复用其他模板覆盖', async ({page})=>{
   const ruleId='d674838d-e3b8-4287-b05a-fae1bfc9afef'
   const templateId='4de74637-ea3e-4069-ae48-5e864302d02b'
+  const updatedTemplateId='7e2b9104-6f4a-4b02-9a91-1f8e704c2a11'
   const source={ruleId,groupKey:'test',name:'示例累计项',tierCode:'A',tierName:'第一档',revision:1,templateId,document:{type:'doc',schemaVersion:2,orientation:'portrait',content:[{type:'paragraph',content:[{type:'text',text:'示例办公室印发'},{type:'templateField',attrs:{key:'discipline.studentName'}}]},{type:'paragraph',attrs:{style:'body'}}]}}
-  const target={ruleId,groupKey:'test',name:'示例累计项',tierCode:'B',tierName:'第二档',authorityNumber:'示例〔2026〕9号',clauseReference:'第二章第四条',revision:0}
+  const target:Record<string,unknown>={ruleId,groupKey:'test',name:'示例累计项',tierCode:'B',tierName:'第二档',authorityNumber:'示例〔2026〕9号',clauseReference:'第二章第四条',revision:0}
+  const savedPayloads:Record<string,unknown>[]=[]
   await page.route('**/api/v1/**',async route=>{
     const path=new URL(route.request().url()).pathname
     if(path.endsWith('/auth/refresh'))return route.fulfill({json:{accessToken:'fixture'}})
@@ -474,13 +476,15 @@ test('复用模板须修改，撤销回原版后不能启用', async ({page})=>{
     if(path.endsWith('/discipline/document-templates')){
       if(route.request().method()==='PUT'){
         const payload=route.request().postDataJSON()
-        expect(payload.sourceTemplateId).toBe(templateId)
-        expect(payload.tierCode).toBe('B')
-        expect(payload.document.content[0].attrs.border).toBe('topBottom')
-        Object.assign(target,payload,{revision:1})
+        savedPayloads.push(payload)
+        if(payload.tierCode==='A'){
+          Object.assign(source,payload,{revision:source.revision+1,templateId:updatedTemplateId})
+        } else {
+          Object.assign(target,payload,{revision:Number(target.revision)+1,templateId:'b-template-'+Number(target.revision+1)})
+        }
         return route.fulfill({json:{saved:true}})
       }
-      return route.fulfill({json:{sources:[{...source,revision:7,tierName:"已停用历史档位"}],items:[source,target,{...target,tierCode:'C',tierName:'第三档'},{...target,tierCode:'D',tierName:'第四档'},{...target,groupKey:'attendance',name:'到课率累计',tierName:'到课率第一档'}]}})
+      return route.fulfill({json:{sources:[{...source,revision:7,tierName:"已停用历史档位"}],items:[source,target,{...target,tierCode:'C',tierName:'第三档',revision:0,templateId:undefined,document:undefined},{...target,tierCode:'D',tierName:'第四档',revision:0,templateId:undefined,document:undefined},{...target,groupKey:'attendance',name:'到课率累计',tierName:'到课率第一档',revision:0,templateId:undefined,document:undefined}]}})
     }
     return route.fulfill({json:{items:[],permissions:[]}})
   })
@@ -539,7 +543,13 @@ test('复用模板须修改，撤销回原版后不能启用', async ({page})=>{
   await page.screenshot({path:test.info().outputPath('template-source.png'), animations:'disabled'})
   await page.getByRole('button',{name:'进入编辑'}).click()
   const activate=page.getByRole('button',{name:'保存并启用'})
-  await expect(activate).toBeDisabled()
+  await expect(activate).toBeEnabled()
+  await activate.click()
+  await page.getByRole('button',{name:/^启\s*用$/}).click()
+  await expect(page.getByRole('row').filter({hasText:'第二档'})).toContainText('第 1 版')
+  expect(savedPayloads[0]).toMatchObject({tierCode:'B',sourceTemplateId:templateId,revision:0})
+
+  await page.getByRole('row').filter({hasText:'第一档'}).getByRole('button',{name:'编辑模板'}).click()
   const paper=page.getByLabel('文件模板正文')
   await paper.locator('p').filter({hasText:'示例办公室印发'}).click()
   const border=page.getByRole('combobox',{name:'段落边框'})
@@ -547,12 +557,22 @@ test('复用模板须修改，撤销回原版后不能启用', async ({page})=>{
   await page.getByText('下方双线',{exact:true}).click()
   await expect(paper.locator('p').filter({hasText:'示例办公室印发'})).toHaveCSS('border-bottom-style','double')
   await page.getByRole('button',{name:'撤销',exact:true}).click()
-  await expect(activate).toBeDisabled()
   await border.click()
   await page.getByText('上下单线',{exact:true}).click()
   await expect(paper.locator('p').filter({hasText:'示例办公室印发'})).toHaveCSS('border-top-style','solid')
-  await page.waitForTimeout(1200)
   await activate.click()
   await page.getByRole('button',{name:/^启\s*用$/}).click()
-  await expect(page.getByRole('row').filter({hasText:'第二档'})).toContainText('第 1 版')
+  await expect(page.getByRole('row').filter({hasText:'第一档'})).toContainText('第 2 版')
+
+  await page.getByRole('row').filter({hasText:'第二档'}).getByRole('button',{name:'编辑模板'}).click()
+  await page.getByRole('button',{name:'复用其他模板'}).click()
+  await expect(page.getByRole('button',{name:'载入模板'})).toBeDisabled()
+  await page.getByRole('combobox',{name:'选择要复用的模板'}).click()
+  await page.getByText('示例累计项 · 第一档 · 第 2 版',{exact:true}).click()
+  await page.getByRole('button',{name:'载入模板'}).click()
+  await expect(page.getByLabel('文件模板正文').locator('p').filter({hasText:'示例办公室印发'})).toHaveCSS('border-top-style','solid')
+  await activate.click()
+  await page.getByRole('button',{name:/^启\s*用$/}).click()
+  await expect(page.getByRole('row').filter({hasText:'第二档'})).toContainText('第 2 版')
+  expect(savedPayloads[2]).toMatchObject({tierCode:'B',sourceTemplateId:updatedTemplateId,revision:1})
 })

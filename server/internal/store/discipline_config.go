@@ -120,7 +120,7 @@ func scanDisciplineVersion(row rowScanner) (disciplineconfig.Version, error) {
 	return v, nil
 }
 func (p *Postgres) readDisciplineGroups(ctx context.Context, versionID string) ([]disciplineconfig.Group, error) {
-	rows, err := p.Pool.Query(ctx, `SELECT id::text,group_key,name,result_unit,violation_name FROM discipline_rule_groups WHERE version_id=$1 ORDER BY sort_order,id`, versionID)
+	rows, err := p.Pool.Query(ctx, `SELECT id::text,group_key,name,result_unit FROM discipline_rule_groups WHERE version_id=$1 ORDER BY sort_order,id`, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (p *Postgres) readDisciplineGroups(ctx context.Context, versionID string) (
 	for rows.Next() {
 		var g disciplineconfig.Group
 		var id string
-		if err := rows.Scan(&id, &g.Key, &g.Name, &g.Unit, &g.ViolationName); err != nil {
+		if err := rows.Scan(&id, &g.Key, &g.Name, &g.Unit); err != nil {
 			return nil, err
 		}
 		g.Terms = []disciplineconfig.Term{}
@@ -217,7 +217,7 @@ func (p *Postgres) CreateDraft(ctx context.Context, actor string) (disciplinecon
 	if has {
 		for groupIndex, g := range base.Groups {
 			gid := uuid.NewString()
-			_, err = tx.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order,violation_name) VALUES($1,$2,$3,$4,$5,$6,$7)`, gid, id, g.Key, g.Name, g.Unit, groupIndex, g.ViolationName)
+			_, err = tx.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order) VALUES($1,$2,$3,$4,$5,$6)`, gid, id, g.Key, g.Name, g.Unit, groupIndex)
 			if err != nil {
 				return base, err
 			}
@@ -271,7 +271,7 @@ func (p *Postgres) SaveDraft(ctx context.Context, v disciplineconfig.Version, ex
 	}
 	for gi, g := range v.Groups {
 		gid := uuid.NewString()
-		if _, err = tx.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order,violation_name) VALUES($1,$2,$3,$4,$5,$6,$7)`, gid, v.ID, g.Key, g.Name, g.Unit, gi, g.ViolationName); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order) VALUES($1,$2,$3,$4,$5,$6)`, gid, v.ID, g.Key, g.Name, g.Unit, gi); err != nil {
 			return v, err
 		}
 		for i, t := range g.Terms {

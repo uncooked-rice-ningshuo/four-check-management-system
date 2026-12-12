@@ -10,7 +10,7 @@ import alignBottom from '@iconify-icons/lucide/align-vertical-justify-end'
 import ruler from '@iconify-icons/lucide/ruler'
 import { applyCellLayout, readCellLayout, type CellLayout, newTable, tableForEditor, tableForStorage, wordCell, wordRow, wordTable } from '../model/wordTable'
 import {addColumnAfter,addRowAfter,deleteColumn,deleteRow,deleteTable,setCellAttr} from '@tiptap/pm/tables'
-import { disciplineFields } from '../model/disciplineFields'
+import { disciplineFields, disciplineInsertFields } from '../model/disciplineFields'
 import { Icon } from '@iconify/react'
 import minus from '@iconify-icons/lucide/minus'
 import pageBreak from '@iconify-icons/lucide/separator-horizontal'
@@ -84,6 +84,7 @@ export function WordTemplateEditor({value,onChange,types,context="report",readOn
   const [layout,setLayout]=useState<CellLayout>()
   const [zoom,setZoom]=useState(initialZoom)
   const fields:Record<string,string> = context==="report" ? reportFields : disciplineFields
+  const insertFields:Record<string,string> = context==="report" ? reportFields : disciplineInsertFields
   const fieldSamples: Record<string,string>={'report.semesterName':period?.semesterName??'示例学期','report.weekNo':String(period?.weekNo??9),'report.weekNoChinese':chineseReportNumber(period?.weekNo??9),
     'report.reportDate':period ? period.issueDate.replace(/^(\d+)-0?(\d+)-0?(\d+)$/,'$1年$2月$3日') : '通报日期'}
   const current=useRef({value,onChange})
@@ -170,7 +171,7 @@ export function WordTemplateEditor({value,onChange,types,context="report",readOn
       {context==='discipline' && <Button size="small" aria-pressed={!!section?.letterhead} disabled={!editor || section?.inTable} type={section?.letterhead?'primary':'default'} onClick={()=>editor?.chain().focus().updateAttributes('paragraph',{letterhead:!section?.letterhead}).run()}>红头行</Button>}
       <WordFormattingControls discipline={context==='discipline'} editor={editor} characterTools={<CharacterTools editor={editor} color={section?.color}/>}/>
       <div className="word-toolbar-group" role="group" aria-label="插入与表格">
-      <Dropdown classNames={{root:"word-control-popup"}} trigger={['click']} menu={{items:Object.entries(fields).map(([key,label])=>({key,label})),onClick:({key})=>insert({type:'templateField',attrs:{key}})}}><Button type="text" className="report-intro-tool" aria-label="插入字段" title="插入字段" icon={<Icon icon={braces}/>}></Button></Dropdown>
+      <Dropdown classNames={{root:"word-control-popup"}} trigger={['click']} menu={{items:Object.entries(insertFields).map(([key,label])=>({key,label})),onClick:({key})=>insert({type:'templateField',attrs:{key}})}}><Button type="text" className="report-intro-tool" aria-label="插入字段" title="插入字段" icon={<Icon icon={braces}/>}></Button></Dropdown>
       <Dropdown classNames={{root:'word-control-popup word-table-menu'}} trigger={['click']} menu={{items:[
         {key:'insert',icon:<Icon icon={table}/>,label:'插入表格',children:[1,2,3,4].map(rows=>({key:'row'+rows,label:rows+' 行',children:[1,2,3,4,5,6].map(cols=>({key:`insert-${rows}-${cols}`,label:cols+' 列'}))}))},
         {key:'layout',icon:<Icon icon={ruler}/>,label:'尺寸与边线',disabled:!section?.inTable},

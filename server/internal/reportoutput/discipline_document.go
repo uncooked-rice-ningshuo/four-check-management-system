@@ -18,7 +18,6 @@ import (
 
 // DisciplineTemplate lists published groups including those awaiting their first template.
 type DisciplineTemplate struct {
-	ViolationName    string          `json:"violationName,omitempty"`
 	Unit             string          `json:"unit,omitempty"`
 	AuthorityNumber  string          `json:"authorityNumber"`
 	ClauseReference  string          `json:"clauseReference"`
@@ -54,6 +53,7 @@ type DocumentPreview struct {
 	Missing    []string          `json:"missing"`
 }
 
+// "violationName" is retained as a legacy alias of "group" so existing templates keep rendering.
 var DisciplineFields = []string{"studentName", "studentNumber", "class", "group", "amount", "unit", "tier", "decidedAt", "decisionDate", "issuedDate", "issueNumber", "sex", "enrollmentYear", "major", "classNumber", "schoolYear", "semester", "violationCount", "violationName", "authorityNumber", "clauseReference"}
 
 func (p *DocumentPreview) Fill(input DocumentRequest, now time.Time) error {
@@ -257,41 +257,6 @@ func renderDisciplineVariant(raw json.RawMessage, fields map[string]string, now 
 var ErrRetiredClauseField = errors.New("retired discipline clause template field")
 
 var ErrDisciplineBasisRetired = errors.New("discipline rule predates the authority field cutover")
-
-var ErrTemplateUnchanged = errors.New("source document requires a substantive edit")
-
-// CheckTemplateAdaptation compares the printable content, with unique values for
-// each field. Editor defaults and JSON serialization alone cannot enable a copy.
-func CheckTemplateAdaptation(source, target json.RawMessage) error {
-	fields := map[string]string{}
-	for _, key := range DisciplineFields {
-		fields["discipline."+key] = "⟦discipline." + key + "⟧"
-	}
-	epoch := time.Unix(0, 0)
-	a, err := RenderDisciplineDocument(source, fields, epoch)
-	if err != nil {
-		return err
-	}
-	b, err := RenderDisciplineDocument(target, fields, epoch)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(a, b) {
-		a, err = renderDisciplineVariant(source, fields, epoch, true)
-		if err != nil {
-			return err
-		}
-		b, err = renderDisciplineVariant(target, fields, epoch, true)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(a, b) {
-			return nil
-		}
-		return ErrTemplateUnchanged
-	}
-	return nil
-}
 
 // HasDisciplineLetterhead reports whether the template defines a removable letterhead.
 func HasDisciplineLetterhead(raw json.RawMessage) bool {

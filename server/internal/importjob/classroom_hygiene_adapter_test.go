@@ -44,3 +44,19 @@ func TestClassroomHygieneAdapterUsesOneStudentAndRoomDayKey(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+// 一个教室同一天可以由多名责任人分别打扫：同教室同日不同学生必须各自成立，
+// 重复判定只对「同一教室 + 同一天 + 同一责任人」成立。
+func TestClassroomHygieneAdapterAllowsSeveralStudentsForSameRoomAndDay(t *testing.T) {
+	repo := classroomHygieneRepository()
+	repo.references.StudentsByNo["000002"] = AttendanceStudentReference{ID: "c0000000-0000-0000-0000-000000000009", StudentNo: "000002", Name: "虚构学生二", ClassID: "c0000000-0000-0000-0000-000000000002", ClassName: "示例班", Grade: "2026级"}
+	first, second := classroomHygieneRow(5), classroomHygieneRow(6)
+	second.Values["responsible_student_no"] = "000002"
+	result, err := NewClassroomHygieneAdapter(repo).Validate(context.Background(), classroomHygieneScope(), []ParsedRow{first, second})
+	if err != nil || result.ValidCount != 2 || result.InvalidCount != 0 {
+		t.Fatal(result, err)
+	}
+	if result.Rows[0].Record.DedupKey == "" || result.Rows[0].Record.DedupKey == result.Rows[1].Record.DedupKey {
+		t.Fatalf("责任学生必须参与记录身份：%q / %q", result.Rows[0].Record.DedupKey, result.Rows[1].Record.DedupKey)
+	}
+}

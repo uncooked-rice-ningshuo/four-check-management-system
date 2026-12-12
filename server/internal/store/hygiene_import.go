@@ -103,7 +103,7 @@ WHERE CASE $6
     WHEN 'LATE_RETURN' THEN r.dedup_class_id=c.class_id AND r.dedup_student_id=c.student_id
     WHEN 'EVENING_SELF_STUDY' THEN r.dedup_class_id=c.class_id AND r.dedup_student_id=c.student_id
     WHEN 'DORMITORY_HYGIENE' THEN r.dedup_object_id=c.object_id
-    WHEN 'CLASSROOM_HYGIENE' THEN r.dedup_object_id=c.object_id
+    WHEN 'CLASSROOM_HYGIENE' THEN r.dedup_object_id=c.object_id AND r.dedup_student_id=c.student_id
     WHEN 'PUBLIC_DORMITORY_HYGIENE' THEN r.dedup_object_id=c.object_id
     ELSE false
 END

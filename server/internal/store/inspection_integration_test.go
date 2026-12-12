@@ -988,13 +988,13 @@ func TestInspectionPostgresCRUD(t *testing.T) {
 			}
 		})
 	}
-	t.Run("hygiene cannot be re-inspected by assigning another student", func(t *testing.T) {
+	t.Run("hygiene re-inspection rules by object", func(t *testing.T) {
+		// 宿舍与公共宿舍仍是一个对象一天一条，换责任学生也算重复。
 		for _, scenario := range []struct {
 			code     string
 			location map[string]any
 		}{
 			{inspection.InspectionTypeDormitoryHygiene, map[string]any{"dormitoryId": rf("12")}},
-			{inspection.InspectionTypeClassroomHygiene, map[string]any{"classroomId": rf("09")}},
 			{inspection.InspectionTypePublicDormitoryHygiene, map[string]any{"responsibleDormitoryIds": []string{rf("12")}}},
 		} {
 			firstExtra := map[string]any{"date": "2026-09-05"}
@@ -1013,6 +1013,25 @@ func TestInspectionPostgresCRUD(t *testing.T) {
 				t.Fatalf("same object/date accepted with another responsible student (%s): %v", scenario.code, err)
 			}
 			if err = svc.Delete(ctx, admin, inspection.DeleteAttendanceInput{Items: []inspection.VersionedRecord{{ID: first.ID, Version: first.RowVersion}}, Reason: "fixture cleanup"}, audit.Metadata{}); err != nil {
+				t.Fatal("cleanup", err)
+			}
+		}
+		// 教室卫生改为「教室 + 责任人」每日唯一：同一教室同一天不同责任学生必须各自成立。
+		room := map[string]any{"date": "2026-09-05", "classroomId": rf("09")}
+		first, err := departmentSvc.Create(ctx, departmentActor, makeInput(inspection.InspectionTypeClassroomHygiene, room), audit.Metadata{})
+		if err != nil {
+			t.Fatal("classroom hygiene first inspection", err)
+		}
+		secondRoom := map[string]any{"date": "2026-09-05", "classroomId": rf("09"), "responsibleClassIds": []string{rf("16")}, "responsibleStudentIds": []string{rf("23")}}
+		second, err := departmentSvc.Create(ctx, departmentActor, makeInput(inspection.InspectionTypeClassroomHygiene, secondRoom), audit.Metadata{})
+		if err != nil {
+			t.Fatalf("same classroom/date with another responsible student must be accepted: %v", err)
+		}
+		if _, err = departmentSvc.Create(ctx, departmentActor, makeInput(inspection.InspectionTypeClassroomHygiene, map[string]any{"date": "2026-09-05", "classroomId": rf("09")}), audit.Metadata{}); !errors.Is(err, inspection.ErrAttendanceDuplicate) {
+			t.Fatalf("same classroom/date/responsible student accepted twice: %v", err)
+		}
+		for _, record := range []inspection.InspectionRecord{first, second} {
+			if err = svc.Delete(ctx, admin, inspection.DeleteAttendanceInput{Items: []inspection.VersionedRecord{{ID: record.ID, Version: record.RowVersion}}, Reason: "fixture cleanup"}, audit.Metadata{}); err != nil {
 				t.Fatal("cleanup", err)
 			}
 		}

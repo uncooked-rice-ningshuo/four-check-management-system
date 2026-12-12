@@ -75,7 +75,11 @@ func validateHygieneImport(ctx context.Context, repository HygieneImportReposito
 	for i := range result.Rows {
 		row := &result.Rows[i]
 		if _, found := existing[row.Record.DedupKey]; found && row.Record.DedupKey != "" {
-			row.Errors = append(row.Errors, validationError(ErrorRecordAlreadyExists, "inspection_date", "该对象当天已有卫生记录，不支持复查", "核对已有记录，不要重复录入"))
+			message := "该对象当天已有卫生记录，不支持复查"
+			if scope.TypeCode == inspection.InspectionTypeClassroomHygiene {
+				message = "该教室当天已有该责任学生的卫生记录"
+			}
+			row.Errors = append(row.Errors, validationError(ErrorRecordAlreadyExists, "inspection_date", message, "核对已有记录，不要重复录入"))
 		}
 		if len(row.Errors) == 0 {
 			result.ValidCount++

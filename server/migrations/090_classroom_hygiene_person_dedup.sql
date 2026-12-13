@@ -9,6 +9,9 @@
 --   3 检查对象 + 日期（宿舍卫生、公共宿舍卫生）
 --   4 检查对象 + 责任人 + 日期（教室卫生，本次新增）
 
+-- 编号说明：本迁移原为 089，与上游 089_zero_receipt_lifecycle.sql 重号，2026-12-13 改号为 090。
+-- 本地库已按旧文件名应用过同一份 DDL，改号时同步把账本行改为 090，未重复执行。
+--
 -- 回滚提示：把教室卫生记录改回 dedup_policy = 3 之前，必须先处理同教室同日的多条记录，
 -- 否则旧索引 uq_inspection_records_daily_hygiene 无法重建，回滚不是无损操作。
 
@@ -93,7 +96,7 @@ BEGIN
       AND (SELECT count(*) FROM inspection_responsibility_students rs WHERE rs.record_id = r.id) <> 1;
 
     IF conflicts > 0 THEN
-        RAISE EXCEPTION 'migration 089 stopped: % classroom hygiene records do not have exactly one responsible student; resolve them in a reviewed data correction before retrying', conflicts;
+        RAISE EXCEPTION 'migration 090 stopped: % classroom hygiene records do not have exactly one responsible student; resolve them in a reviewed data correction before retrying', conflicts;
     END IF;
 END;
 $$;

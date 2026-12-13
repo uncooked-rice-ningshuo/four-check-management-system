@@ -2,7 +2,7 @@
 
 - 日期：2026-12-12
 - 分支：`feat/classroom-hygiene-person-dedup`（基于 `origin/feat-0.4`，提交 `07e2fe0`）
-- 涉及迁移：`089_classroom_hygiene_person_dedup.sql`
+- 涉及迁移：`090_classroom_hygiene_person_dedup.sql`（2026-12-13 由 089 改号，原号与上游 `089_zero_receipt_lifecycle.sql` 冲突）
 - 部署状态：本地 8088 栈与 8089 测试环境均已生效；**现网未动**
 
 ## 1. 一句话结论
@@ -33,7 +33,7 @@
 
 ## 4. 改动清单
 
-**数据库（迁移 089）**
+**数据库（迁移 090，原 089）**
 
 - `dedup_policy` 取值放开到 `0..4`
 - `check_inspection_record_shape`：教室卫生映射为 4；policy 4 且责任学生为空时抛 `23514`（失败关闭，不写入无法去重的记录）
@@ -82,7 +82,7 @@ npx tsc -b && npx vitest run src/features/classroom-hygiene src/pages/inspection
 
 已实际验证的结果：
 
-- 本地库迁移 089 成功，5 条存量教室记录完成回填，`dedup_key` 与迁移中的重算公式逐条一致
+- 本地库迁移 090（当时文件名为 089）成功，5 条存量教室记录完成回填，`dedup_key` 与迁移中的重算公式逐条一致
 - 事务内插入实验：同教室同日不同学生后该教室活跃记录为 2 条；同学生重复被 `uq_inspection_records_daily_hygiene_person` 拒绝
 - 干净库跑 `TestInspectionPostgresCRUD`，教室卫生用例通过
 - 前端 14 个相关用例通过
@@ -92,10 +92,10 @@ npx tsc -b && npx vitest run src/features/classroom-hygiene src/pages/inspection
 ## 7. 部署记录（8089）
 
 - 镜像：`four-check-api:vmware-test-20261212-hygiene`、`four-check-web:vmware-test-20261212-hygiene`（revision `07e2fe0`）
-- 顺序：停 api/web → `pg_dump` 备份 → `docker load` → compose 切换镜像标签 → `up -d`（由 migrate 服务自动应用 089）
+- 顺序：停 api/web → `pg_dump` 备份 → `docker load` → compose 切换镜像标签 → `up -d`（由 migrate 服务自动应用该迁移，当时编号 089）
 - 备份：`/opt/four-check/test-backups/before-hygiene-dedup-20261212-205327/`（含 `database.dump` 与改动前的 `compose.yaml`）
-- 终态：迁移账本 `089`、两个卫生索引与责任人触发器就位、api/web healthy、8089 首页 200
-- 8089 库当时教室卫生记录为 0，089 的「责任学生数必须为 1」预检无冲突
+- 终态：迁移账本 `089`（旧文件名的账本行，改号后需同步改名为 `090_classroom_hygiene_person_dedup.sql`）、两个卫生索引与责任人触发器就位、api/web healthy、8089 首页 200
+- 8089 库当时教室卫生记录为 0，该迁移的「责任学生数必须为 1」预检无冲突
 
 页面级验收建议（需管理员登录）：
 
@@ -108,9 +108,15 @@ npx tsc -b && npx vitest run src/features/classroom-hygiene src/pages/inspection
 
 - **迁移不可无损回退**：一旦存在同教室同日多条，把 `dedup_policy` 改回 3 会让旧索引重建失败。回滚需先导出并清理这些记录，或直接以备份 `database.dump` 恢复。
 - **历史数据**：只回填已有教室卫生记录，不新增、不删改业务内容；`dedup_key` 重算是确定性的，可重复执行校验。
-- **发布到现网**：尚未执行。现网还缺 089，需按现网发布流程单独走一次（离线包 + 迁移），并注意现网 web 与测试环境的构建模式差异。
+- **发布到现网**：尚未执行。现网还缺这一迁移（现编号 090），需按现网发布流程单独走一次（离线包 + 迁移），并注意现网 web 与测试环境的构建模式差异。
+- **编号变更的账本影响（2026-12-13）**：原文件 `089_classroom_hygiene_person_dedup.sql` 与上游 `089_zero_receipt_lifecycle.sql` 重号，已改名为 `090_classroom_hygiene_person_dedup.sql`。迁移器按文件名记账，**已按旧名应用过的库（本地 8088、VMware 8089）必须同步改账本行**，否则下次 migrate 会把 090 当成未应用而重复执行，并在 `CREATE CONSTRAINT TRIGGER` 处报「触发器已存在」失败：
+
+```sql
+UPDATE schema_migrations SET version='090_classroom_hygiene_person_dedup.sql'
+WHERE version='089_classroom_hygiene_person_dedup.sql';
+```
 
 ## 9. 待确认
 
 - 是否把该分支推到远端并开 PR 到 `feat-0.4`
-- 现网是否随下一次更新包一起带上 089
+- 现网是否随下一次更新包一起带上 090

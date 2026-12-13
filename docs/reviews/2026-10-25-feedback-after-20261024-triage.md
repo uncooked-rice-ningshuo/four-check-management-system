@@ -30,9 +30,9 @@ P0：阻断本期必需业务、造成错误数据或越权且无可靠替代路
 
 ## 证据与限制
 
-- 原因：[宿舍表单](../../web/src/features/dormitory-hygiene/ui/DormitoryHygieneDrawer.tsx)、[原因选项查询](../../server/internal/store/inspection_options.go)。
+- 原因：[宿舍表单](../../apps/web/src/features/dormitory-hygiene/ui/DormitoryHygieneDrawer.tsx)、[原因选项查询](../../server/internal/store/inspection_options.go)。
 - 模板：[基础数据示例](../../server/internal/masterdataimport/template.go)、[到课率字段](../../server/internal/importjob/xlsx_parser.go)、[宿舍字段](../../server/internal/importjob/dormitory_hygiene_template.go)。
-- 展示：[顶栏](../../web/src/app/layouts/AppLayout.tsx)、[年级选项](../../server/internal/store/inspection_options.go)。
+- 展示：[顶栏](../../apps/web/src/app/layouts/AppLayout.tsx)、[年级选项](../../server/internal/store/inspection_options.go)。
 - 所有“已实现”均指当前工作区代码；目标环境未由本轮应用迁移或重启服务，实际加载状态待核对。目标业务账号、角色实操和已发布模板下载仍待复验。仓库原有未提交改动保留。
 
 ## 第 1 项预置原因明细

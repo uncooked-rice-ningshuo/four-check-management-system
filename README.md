@@ -56,6 +56,8 @@ docker compose up --build
 
 ## 开发与检查
 
+从旧目录升级前，请先将本地的 `web/.env.midscene.local` 等未跟踪配置备份到仓库外，切换后按需恢复到 `apps/web/`。浏览器回归脚本直接使用 `apps/web/`，报告保存在根目录的 `output/`。
+
 前端使用仓库声明的 `pnpm@11.7.0`。执行前先核对本机 Node.js 和 pnpm 版本；版本不一致时先定位工具链，再安装依赖或运行检查。后端使用 Go 1.25 或更新版本。
 
 ```bash
@@ -65,22 +67,22 @@ docker compose up --build
 ```bash
 node --version
 pnpm --version
-(cd web && pnpm install --frozen-lockfile)
-(cd web && pnpm lint && pnpm test && pnpm build)
+pnpm install --frozen-lockfile
+pnpm lint:web && pnpm test:web && pnpm build:web
 ```
 
 需要数据库或 MinIO 的集成验证时，只能连接一次性测试资源。相关测试可能执行全部迁移并写入数据；不要指向生产库、共享数据库或日常业务环境。前端和后端的详细开发约定见 [AGENTS.md](AGENTS.md)。
 
 ### 隔离真实服务浏览器回归
 
-在 `web/` 执行 `pnpm test:browser`。脚本需要 Python 3、Go、Node.js 24、MinIO 服务端、mc 和 Google Chrome，默认通过 Docker 启动一次性 PostgreSQL 16。使用本机 PostgreSQL 工具时可设 `BROWSER_DB_MODE=native`。按业务选择用例，例如 `BROWSER_SUITE=evening-self-study pnpm test:browser` 验证晚自习录入、部门审核和周通报链路。脱敏结果保存在 `output/playwright/`。
+在根目录执行 `pnpm test:browser`。脚本需要 Python 3、Go、Node.js 24、MinIO 服务端、mc 和 Google Chrome，默认通过 Docker 启动一次性 PostgreSQL 16。使用本机 PostgreSQL 工具时可设 `BROWSER_DB_MODE=native`。按业务选择用例，例如 `BROWSER_SUITE=evening-self-study pnpm test:browser` 验证晚自习录入、部门审核和周通报链路。脱敏结果保存在 `output/playwright/`。
 
 ### Midscene 可视化回归
 
-Midscene 通过截图定位控件并操作页面，独立于现有的隔离 Playwright CLI 套件。使用 Node.js 22.12+、仓库指定的 pnpm 和已安装的 Google Chrome；示例已预配 OpenAI GPT-6 Luna 与 Responses API，在 `web/` 安装依赖后复制 `.env.midscene.example` 为 `.env.midscene.local`，只需填写 `MIDSCENE_MODEL_API_KEY`。只读登录表单冒烟默认启动本地 Vite，报告保存在 `web/midscene_run/report/`，失败跟踪保存在被 Git 忽略的 `output/midscene/`。
+Midscene 通过截图定位控件并操作页面，独立于现有的隔离 Playwright CLI 套件。使用 Node.js 22.12+、仓库指定的 pnpm 和已安装的 Google Chrome；示例已预配 OpenAI GPT-6 Luna 与 Responses API，在 `apps/web/` 安装依赖后复制 `.env.midscene.example` 为 `.env.midscene.local`，只需填写 `MIDSCENE_MODEL_API_KEY`。只读登录表单冒烟默认启动本地 Vite，报告保存在 `apps/web/midscene_run/report/`，失败跟踪保存在被 Git 忽略的 `output/midscene/`。
 
 ```bash
-cd web
+cd apps/web
 test -f .env.midscene.local || cp .env.midscene.example .env.midscene.local
 corepack pnpm@11.7.0 test:midscene login-visual.spec.ts
 ```
@@ -106,7 +108,7 @@ CODEGRAPH_TELEMETRY=0 npx --yes --package=@colbymchenry/codegraph@1.6.2 codegrap
 ## 仓库结构
 
 ```text
-web/                  React 前端
+apps/web/             React 前端
 server/cmd/api/       Go API 入口
 server/internal/      认证、权限、检查、通报和存储等业务模块
 server/migrations/    只追加的数据库迁移
@@ -136,9 +138,9 @@ compose.yaml          本地 Docker Compose 配置
 学校网关会把模块入口包装为经典脚本。为该环境构建前端镜像时，在仓库根目录执行以下命令，再在学校部署配置中选择该镜像标签。
 
 ```bash
-docker build --build-arg WEB_BUILD_MODE=webvpn -f web/Dockerfile -t four-check-web:webvpn .
+docker build --build-arg WEB_BUILD_MODE=webvpn -f apps/web/Dockerfile -t four-check-web:webvpn .
 ```
 
-离线试运行环境使用 `deploy/ip-trial/Dockerfile.web` 时可传入相同参数，并使用独立的发布标签。默认构建模式为 `production`。本地可在 `web/` 执行 `pnpm build:webvpn`，生成目录与 `pnpm build` 相同，均为 `dist/`。兼容模式将脚本合并为单个入口，构建时检查其经典脚本语法。部署后使用有效的学校 WebVPN 会话验证登录、登录后导航及深层页面刷新。
+离线试运行环境使用 `deploy/ip-trial/Dockerfile.web` 时可传入相同参数，并使用独立的发布标签。默认构建模式为 `production`。本地可在 `apps/web/` 执行 `pnpm build:webvpn`，生成目录与 `pnpm build` 相同，均为 `dist/`。兼容模式将脚本合并为单个入口，构建时检查其经典脚本语法。部署后使用有效的学校 WebVPN 会话验证登录、登录后导航及深层页面刷新。
 
-使用根目录 Compose 时，执行 `WEB_BUILD_MODE=webvpn docker compose build web`。本地构建后可在 `web/` 运行 `node scripts/verify-build.mjs webvpn` 或 `node scripts/verify-build.mjs production` 检查对应产物。
+使用根目录 Compose 时，执行 `WEB_BUILD_MODE=webvpn docker compose build web`。本地构建后可在 `apps/web/` 运行 `node scripts/verify-build.mjs webvpn` 或 `node scripts/verify-build.mjs production` 检查对应产物。

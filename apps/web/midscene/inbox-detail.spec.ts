@@ -6,7 +6,7 @@ import { records, setCategory, batchAlert } from './inbox-protable-helpers'
 
 // 隔离真实 API + 一次性 PostgreSQL 的慢速录像。断言只读 DOM/网络，不调用远端视觉服务。
 // 截图固定写到独立目录，避免被 playwright --output 在下次运行时清空。
-const shotDir = fileURLToPath(new URL('../../output/midscene/inbox-detail-shots/', import.meta.url))
+const shotDir = fileURLToPath(new URL('../../../output/midscene/inbox-detail-shots/', import.meta.url))
 mkdirSync(shotDir, { recursive: true })
 
 test.use({

@@ -6,7 +6,7 @@ import { records, setReadStatus } from './inbox-protable-helpers'
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
-const shots = fileURLToPath(new URL('../../output/midscene/inbox-protable-shots/', import.meta.url))
+const shots = fileURLToPath(new URL('../../../output/midscene/inbox-protable-shots/', import.meta.url))
 mkdirSync(shots, { recursive: true })
 
 test('消息中心末页回退：读掉仅看未读末项后回到有效页', async ({ page, aiAssert, recordToReport }) => {

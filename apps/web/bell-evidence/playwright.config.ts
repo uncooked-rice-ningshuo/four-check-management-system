@@ -6,7 +6,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 export default defineConfig({
   testDir: here,
   testMatch: '**/*.playwright.ts',
-  outputDir: `${here}../output/bell-evidence-tmp`,
+  outputDir: `${here}../../output/bell-evidence-tmp`,
   use: {
     baseURL: 'http://127.0.0.1:5199',
     viewport: { width: 1440, height: 900 },

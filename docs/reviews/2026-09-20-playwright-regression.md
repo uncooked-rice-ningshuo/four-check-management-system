@@ -48,7 +48,7 @@ GOTOOLCHAIN=go1.25.0 python3 server/scripts/verify-browser.py
 前置条件：Docker、本地 `postgres:16-alpine` 镜像、Go、Node 24、Python 3、MinIO、mc、Google Chrome、已安装的前端依赖。默认 npx 使用固定 `@playwright/cli@0.1.21`，首次需联网；可用 `PLAYWRIGHT_CLI_JS` 指定已有官方 CLI 的绝对路径。无须为生产工程增加 `@playwright/test`。
 
 - 启动与清理：[verify-browser.py](../../server/scripts/verify-browser.py)。
-- 浏览器操作及断言：[calendar-regression.js](../../web/e2e/calendar-regression.js)。
+- 浏览器操作及断言：[calendar-regression.js](../../apps/web/e2e/calendar-regression.js)。
 - 最终复验：`pnpm test:browser` 退出码 0；运行编号 `9285c66f8b`。报告见 [summary.json](../../output/playwright/9285c66f8b/summary.json)，截图见 [保存后页面](../../output/playwright/9285c66f8b/calendar-passed.png) 和 [真实冲突提示](../../output/playwright/9285c66f8b/calendar-conflict.png)。这些是本机忽略提交的产物，其他检出应重新运行生成。
 - 脚本打印 `output/playwright/<run-id>/`：其中 `summary.json` 是状态及范围，`calendar-result.txt` 是实际 JSON 返回，截图和快照用于复核。目录由 Git 忽略。
 - 不保存认证期间的 trace、storageState、请求 Cookie 或令牌。临时密码不写入仓库；错误诊断脱敏，测试结果不包含凭据。

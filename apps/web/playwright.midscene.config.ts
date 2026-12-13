@@ -19,7 +19,7 @@ export default defineConfig({
     ['list'],
     ['@midscene/web/playwright-reporter', { type: 'merged', outputFormat: 'single-html' }],
   ],
-  outputDir: '../output/midscene/playwright',
+  outputDir: '../../output/midscene/playwright',
   use: {
     baseURL: targetBaseURL,
     browserName: 'chromium',

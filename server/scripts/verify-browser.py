@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+WEB_ROOT = ROOT / 'apps' / 'web'
 RUN_ID = secrets.token_hex(5)
 OUTPUT = ROOT / 'output' / 'playwright' / RUN_ID
 OUTPUT.mkdir(parents=True)
@@ -300,8 +301,8 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
         start([str(temp / 'api')], 'api')
         wait_url(f'http://127.0.0.1:{api_port}/health/ready')
         vite = temp / 'vite.mjs'
-        vite.write_text('import { createServer } from ' + json.dumps((ROOT / 'web/node_modules/vite/dist/node/index.js').as_uri()) + ';\nconst server=await createServer(' + json.dumps({'configFile': str(ROOT / 'web/vite.config.ts'), 'root': str(ROOT / 'web'), 'server': {'host': '127.0.0.1', 'port': web_port, 'strictPort': True, 'proxy': {'/api': f'http://127.0.0.1:{api_port}'}}}) + '); await server.listen();\n')
-        start(['node', str(vite)], 'vite', ROOT / 'web')
+        vite.write_text('import { createServer } from ' + json.dumps((WEB_ROOT / 'node_modules/vite/dist/node/index.js').as_uri()) + ';\nconst server=await createServer(' + json.dumps({'configFile': str(WEB_ROOT / 'vite.config.ts'), 'root': str(WEB_ROOT), 'server': {'host': '127.0.0.1', 'port': web_port, 'strictPort': True, 'proxy': {'/api': f'http://127.0.0.1:{api_port}'}}}) + '); await server.listen();\n')
+        start(['node', str(vite)], 'vite', WEB_ROOT)
         wait_url(f'http://127.0.0.1:{web_port}/login')
         if template_suite:
             cmd = sql_command('-v', 'ON_ERROR_STOP=1')
@@ -324,8 +325,8 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
             accumulated_amount,evidence,status,decision_source,decided_at-interval '1 day'
             FROM discipline_cases CROSS JOIN generate_series(1,3) i WHERE student_number='APPROVED';""")
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'document-template-live.spec.ts', '--workers=1', '--trace=off', '--output', '../output/midscene/document-template-live'],
-                           cwd=ROOT / 'web', env=dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
+                            'document-template-live.spec.ts', '--workers=1', '--trace=off', '--output', str(ROOT / 'output/midscene/document-template-live')],
+                           cwd=WEB_ROOT, env=dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
                            TEMPLATE_GUI_PASSWORD=password), check=True)
             report.update(status='passed', cases=['真实服务逐档模板读取、示例预览、编辑保存与重新加载'])
             raise SystemExit(0)
@@ -336,8 +337,8 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
                 must_change_password=false WHERE login_name IN ('discipline-teacher-in','discipline-teacher-out',
                 'discipline-member-in','discipline-member-out','discipline-member-revoke-in','notify-admin');""")
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'phase4-roles.spec.ts', '--workers=1', '--trace=off', '--output', '../output/midscene/phase4-roles'],
-                           cwd=ROOT / 'web', env=dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
+                            'phase4-roles.spec.ts', '--workers=1', '--trace=off', '--output', str(ROOT / 'output/midscene/phase4-roles')],
+                           cwd=WEB_ROOT, env=dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
                            PHASE4_TEST_PASSWORD=password), check=True)
             report.update(status='passed', cases=['规则替换及定稿纠偏', '班级内外模板和个人授权通知与审批'])
             raise SystemExit(0)
@@ -364,8 +365,8 @@ SELECT id,'NOTICE','通报批评',1,'测试条款','测试〔2026〕1号',true,1
 """.encode())
             browser_env = dict(ENV, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}', RULE_TEST_PASSWORD=password)
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'rule-access.spec.ts', '--workers=1', '--trace=off', '--output', '../output/rule-access'],
-                           cwd=ROOT / 'web', env=browser_env, check=True)
+                            'rule-access.spec.ts', '--workers=1', '--trace=off', '--output', str(ROOT / 'output/rule-access')],
+                           cwd=WEB_ROOT, env=browser_env, check=True)
             report.update(status='passed', cases=['办公室三个角色的查看、修改、发布及无授权'])
             raise SystemExit(0)
         if ENV.get('BROWSER_SUITE') == 'midscene-discipline-permissions':
@@ -378,8 +379,8 @@ FROM accounts WHERE login_name='browser-admin';
             browser_env = dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}', MATRIX_TEST_PASSWORD=password, MATRIX_MEMBER_ID=member_id, MATRIX_GRADE_ID=ids['grade'])
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
                             'discipline-permissions.spec.ts', '--grep', '真实服务', '--output',
-                            '../output/midscene/discipline-matrix-live', '--trace=off'],
-                           cwd=ROOT / 'web', env=browser_env, check=True)
+                            str(ROOT / 'output/midscene/discipline-matrix-live'), '--trace=off'],
+                           cwd=WEB_ROOT, env=browser_env, check=True)
             report.update(status='passed', cases=['部门处分职责、角色矩阵、重载与归档鉴权'])
             raise SystemExit(0)
         if ENV.get('BROWSER_SUITE') == 'midscene-inbox':
@@ -392,8 +393,8 @@ FROM accounts WHERE login_name='browser-admin';
             browser_env = dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
                                INBOX_ACCOUNT=recipient, INBOX_PASSWORD=password)
             subprocess.run(['node_modules/.bin/playwright','test','-c','playwright.midscene.config.ts',
-                            'inbox-live.spec.ts','--output','../output/midscene/inbox-live','--trace=off'],
-                           cwd=ROOT / 'web',env=browser_env,check=True)
+                            'inbox-live.spec.ts','--output',str(ROOT / 'output/midscene/inbox-live'),'--trace=off'],
+                           cwd=WEB_ROOT,env=browser_env,check=True)
             report.update(status='passed',cases=['真实账号角色变更、版本冲突与消息收件隔离'])
             raise SystemExit(0)
         if ENV.get('BROWSER_SUITE') == 'midscene-inbox-enhanced':
@@ -418,8 +419,8 @@ INSERT INTO account_notifications(account_id,category,body,created_at,read_at) V
                                INBOX_ACCOUNT=recipient, INBOX_PASSWORD=password,
                                INBOX_FOREIGN_ACCOUNT=foreign)
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'inbox-enhanced.spec.ts', '--output', '../output/midscene/inbox-enhanced', '--trace=off'],
-                           cwd=ROOT / 'web', env=browser_env, check=True)
+                            'inbox-enhanced.spec.ts', '--output', str(ROOT / 'output/midscene/inbox-enhanced'), '--trace=off'],
+                           cwd=WEB_ROOT, env=browser_env, check=True)
             report.update(status='passed', cases=['顶栏铃铛悬停/触屏/Escape、日期与类型筛选、排序分页、批量已读越权原子失败与幂等'])
             raise SystemExit(0)
         if ENV.get('BROWSER_SUITE') == 'midscene-inbox-detail':
@@ -448,8 +449,8 @@ FROM generate_series(1,25) n;
                                INBOX_ACCOUNT=recipient, INBOX_PASSWORD=password,
                                INBOX_FOREIGN_ACCOUNT=foreign)
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'inbox-detail.spec.ts', '--output', '../output/midscene/inbox-detail', '--trace=off'],
-                           cwd=ROOT / 'web', env=browser_env, check=True)
+                            'inbox-detail.spec.ts', '--output', str(ROOT / 'output/midscene/inbox-detail'), '--trace=off'],
+                           cwd=WEB_ROOT, env=browser_env, check=True)
             report.update(status='passed', cases=['808/390px 分栏详情、读写分离、键盘与批量互不干扰、筛选翻页不串旧记录、越权与失败重试'])
             raise SystemExit(0)
         if ENV.get('BROWSER_SUITE') == 'midscene-cross-department':
@@ -495,7 +496,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             run_env = dict(os.environ, MIDSCENE_BASE_URL=f'http://127.0.0.1:{web_port}',
                            CROSS_DEPT_FIXTURE=json.dumps(fixture), CROSS_DEPT_PASSWORD=password)
             subprocess.run(['node_modules/.bin/playwright', 'test', '-c', 'playwright.midscene.config.ts',
-                            'cross-department.spec.ts', '--trace=off'], cwd=ROOT / 'web', env=run_env, check=True)
+                            'cross-department.spec.ts', '--trace=off'], cwd=WEB_ROOT, env=run_env, check=True)
             report.update(status='passed', cases=['Midscene cross-department submission and review'])
             raise SystemExit(0)
         config = temp / 'cli.json'
@@ -541,7 +542,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
         report['cases'].append('真实登录、首次改密、重新登录')
         print('PASS: login and password change', flush=True)
         if ENV.get('BROWSER_SUITE') == 'header-responsive':
-            payload = json.loads(cli('--raw', 'run-code', '--filename', str(ROOT / 'web/e2e/header-responsive.js')))
+            payload = json.loads(cli('--raw', 'run-code', '--filename', str(WEB_ROOT / 'e2e/header-responsive.js')))
             report['cases'] += payload['cases']
             report.update(status='passed', browserVersion=payload['browserVersion'])
             raise SystemExit(0)
@@ -550,7 +551,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             outside_class = str(uuid.uuid4())
             outside_grade = str(uuid.uuid4())
             run(sql_command('-v','ON_ERROR_STOP=1'), input=f"INSERT INTO grades(id,name) VALUES('{outside_grade}','2025级'); INSERT INTO classes(id,name,grade_id,faculty_id,major_id) VALUES('{outside_class}','范围外班级','{outside_grade}','{ids['faculty']}','{ids['major']}');".encode())
-            script.write_text((ROOT / 'web/e2e/fixed-grade-template.js').read_text().replace('__FIXTURE__',json.dumps(dict(fixture, authPassword=changed_password, outsideClass=outside_class))))
+            script.write_text((WEB_ROOT / 'e2e/fixed-grade-template.js').read_text().replace('__FIXTURE__',json.dumps(dict(fixture, authPassword=changed_password, outsideClass=outside_class))))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(script)))
             report.update(status='passed', browserVersion=payload['browserVersion'], cases=payload['cases'])
             print(payload, flush=True)
@@ -561,7 +562,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             run(sql_command('-v', 'ON_ERROR_STOP=1'), input="INSERT INTO accounts(id,student_no,login_name,name,password_hash,status,system_role) VALUES('d0000000-0000-0000-0000-000000000099','pending-browser','pending-browser','验收待授予账号','test-only','ACTIVE','MEMBER'); INSERT INTO user_org_roles(id,account_id,department_id,organization_role_id) SELECT 'd0000000-0000-0000-0000-000000000098','d0000000-0000-0000-0000-000000000099',d.id,r.id FROM departments d CROSS JOIN organization_roles r WHERE d.code='STUDY' AND r.code='TEACHER';".encode())
             teacher_fixture = dict(fixture, authPassword=changed_password, outputDir=str(OUTPUT))
             script = temp / 'teacher-adaptation.js'
-            script.write_text((ROOT / 'web/e2e/teacher-adaptation.js').read_text().replace('__FIXTURE__', json.dumps(teacher_fixture, ensure_ascii=False)))
+            script.write_text((WEB_ROOT / 'e2e/teacher-adaptation.js').read_text().replace('__FIXTURE__', json.dumps(teacher_fixture, ensure_ascii=False)))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(script)))
             (OUTPUT / 'teacher-adaptation.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2))
             report['suites'] = {'teacher-adaptation': payload}
@@ -579,7 +580,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             write_academic_week_import_workbook(fixture['invalidAcademicWeekImportFile'], 0, fixture['importDate'], fixture['importDate'])
             write_academic_week_import_workbook(fixture['validAcademicWeekImportFile'], 1, fixture['importDate'], fixture['importDate'])
             suite = temp / 'academic-week-import.js'
-            suite.write_text((ROOT / 'web/e2e/academic-week-import.js').read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)))
+            suite.write_text((WEB_ROOT / 'e2e/academic-week-import.js').read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(suite)))
             (OUTPUT / 'academic-week-import.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2))
             report['suites'] = {'academic-week-import': payload}
@@ -607,7 +608,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             fixture.update(authPassword=changed_password, matrixPassword=secrets.token_hex(20))
             PRIVATE_VALUES.append(fixture['matrixPassword'])
             suite = temp / (suite_name + '.js')
-            suite.write_text((ROOT / 'web/e2e' / (suite_name + '.js')).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)).replace('__OUTPUT__', json.dumps(str(OUTPUT))))
+            suite.write_text((WEB_ROOT / 'e2e' / (suite_name + '.js')).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)).replace('__OUTPUT__', json.dumps(str(OUTPUT))))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(suite)))
             (OUTPUT / (suite_name + '.json')).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
             report['suites'] = {suite_name: payload}
@@ -625,7 +626,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             fixture['studentNo'] = 'AUTO' + RUN_ID.upper()
             write_student_import_workbook(fixture['studentImportFile'], fixture['studentNo'])
             suite = temp / 'master-data-import.js'
-            suite.write_text((ROOT / 'web/e2e/master-data-import.js').read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)))
+            suite.write_text((WEB_ROOT / 'e2e/master-data-import.js').read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(suite)))
             (OUTPUT / 'master-data-import.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2))
             report['suites'] = {'master-data-import': payload}
@@ -646,7 +647,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
         if ENV.get('AUTH_NAVIGATION_DIAGNOSTIC') == '1':
             auth_fixture = dict(fixture, authPassword=changed_password)
             diagnostic = temp / 'auth-navigation.js'
-            diagnostic.write_text((ROOT / 'web/e2e/auth-navigation-diagnostic.js').read_text().replace('__FIXTURE__', json.dumps(auth_fixture)))
+            diagnostic.write_text((WEB_ROOT / 'e2e/auth-navigation-diagnostic.js').read_text().replace('__FIXTURE__', json.dumps(auth_fixture)))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(diagnostic)))
             report['authNavigation'] = payload
             report['browserVersion'] = payload['browserVersion']
@@ -656,7 +657,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
             report['sessionCountsActiveRevoked'] = counts
             report['status'] = 'diagnostic-complete'
             raise SystemExit(0)
-        source = (ROOT / 'web/e2e/calendar-regression.js').read_text()
+        source = (WEB_ROOT / 'e2e/calendar-regression.js').read_text()
         script = temp / 'calendar.js'
         script.write_text(source.replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)).replace('__OUTPUT__', json.dumps(str(OUTPUT))))
         result = cli('--raw', 'run-code', '--filename', str(script))
@@ -675,7 +676,7 @@ AND action IN ('INSPECTION_MANAGE','INSPECTION_ENTER');
         print('PASS: calendar browser regression', flush=True)
         def browser_suite(name):
             script = temp / (name + '.js')
-            script.write_text((ROOT / ('web/e2e/' + name + '.js')).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)).replace('__OUTPUT__', json.dumps(str(OUTPUT))))
+            script.write_text((WEB_ROOT / 'e2e' / (name + '.js')).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False)).replace('__OUTPUT__', json.dumps(str(OUTPUT))))
             payload = json.loads(cli('--raw', 'run-code', '--filename', str(script)))
             (OUTPUT / (name + '.json')).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
             report.setdefault('suites', {})[name] = payload

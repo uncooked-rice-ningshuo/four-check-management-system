@@ -107,7 +107,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: web/Dockerfile
+      dockerfile: apps/web/Dockerfile
       args:
         WEB_BUILD_MODE: ${WEB_BUILD_MODE:-production}
     ports:

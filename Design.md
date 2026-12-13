@@ -18,7 +18,7 @@ colors:
 
 ## 视觉基线
 
-Ant Design 控件继承[应用主题](web/src/app/providers/AppProviders.tsx)。页面沿用[全局样式](web/src/shared/styles/global.css)中的对应容器：普通管理页使用 `.admin-page` 和 `.page-heading`，工作台使用 `.workbench-page`。新增局部样式时限定到当前页面。
+Ant Design 控件继承[应用主题](apps/web/src/app/providers/AppProviders.tsx)。页面沿用[全局样式](apps/web/src/shared/styles/global.css)中的对应容器：普通管理页使用 `.admin-page` 和 `.page-heading`，工作台使用 `.workbench-page`。新增局部样式时限定到当前页面。
 
 
 | 元素 | 取值与使用位置 |

@@ -93,7 +93,7 @@
 
 沿用项目 Tiptap 3、现有通用工具和 Go DOCX 输出。周通报与处分配置使用同一个编辑组件，各自传入可用内容目录、样例数据和保存回调。保留项目已支持的字体、字号、段落样式、对齐等能力，盘点既有菜单、快捷键、签发落款与往返保存行为并作为回归基线。
 
-现有引言编辑器已经有行内原子节点 templateVariable，但保存转换只识别少数通报变量，未知变量还可能落为学期名称。先抽出通用工具和转换器，再引入带格式版本的文档结构：段落内允许文本和字段，文档顶层允许段落、标题和固定业务表。字段保存稳定 key，表保存检查类型 code；文档保存节点顺序和受支持的格式。服务端按模板用途校验节点、属性、嵌套、长度与数量，拒绝未知 key 和越界格式，前端保留未保存输入。正文不执行脚本或任意表达式。[引言编辑器](../../web/src/features/reporting/ui/ReportIntroductionEditor.tsx) · [落款编辑器](../../web/src/features/reporting/ui/ReportFooterEditor.tsx)
+现有引言编辑器已经有行内原子节点 templateVariable，但保存转换只识别少数通报变量，未知变量还可能落为学期名称。先抽出通用工具和转换器，再引入带格式版本的文档结构：段落内允许文本和字段，文档顶层允许段落、标题和固定业务表。字段保存稳定 key，表保存检查类型 code；文档保存节点顺序和受支持的格式。服务端按模板用途校验节点、属性、嵌套、长度与数量，拒绝未知 key 和越界格式，前端保留未保存输入。正文不执行脚本或任意表达式。[引言编辑器](../../apps/web/src/features/reporting/ui/ReportIntroductionEditor.tsx) · [落款编辑器](../../apps/web/src/features/reporting/ui/ReportFooterEditor.tsx)
 
 Tiptap Node View 负责编辑态表块；Go 将模板和业务快照解析成有序的段落、文字片段与表格，再分别交给预览和 DOCX 渲染。每次预览或导出显式传入模板版本与业务版本，权限、可用状态和字段值在服务端读取。浏览器预览核对内容、顺序与格式，精确分页以下载文件在 Word 中的排版为准。[Tiptap React Node View 示例](https://tiptap.dev/docs/editor/extensions/custom-extensions/node-views/react) · [Word 内容控件](https://learn.microsoft.com/en-us/office/client-developer/word/content-controls-in-word)
 
@@ -119,7 +119,7 @@ Tiptap Node View 负责编辑态表块；Go 将模板和业务快照解析成有
 - **处分配置 → 处分文件配置**。与处分规则配置同级。先选择已确定的累计项，再逐档展示模板与适用版本。模板列表沿用项目的 ProTable 查询、工具栏和历史版本入口。进入编辑后复用周通报编辑器的工具栏与纸面，增加“插入字段”；周通报编辑场景另显示“插入通报表”。菜单展示中文名和样例值，键盘选择后回到原光标位置。
 - **编辑与预览**。编辑态用有文字标签的字段和只读表块表现可插入内容；预览态隐藏选择框、块操作和字段标签。模板维护者用虚构样例预览，避免因编辑权限读到学生数据。窄屏把插入菜单收起、表格滚动限制在表块内部；支持键盘插入、整块删除、撤销和返回正文。
 - **处分归档 → 生成文书**。从具体已确定记录发起，匹配该累计项与档位的模板，确认文书日期、预览实际内容、下载 Word。作废记录保留历史追溯；正式出文前再检查当前记录状态。失败时保留模板选择，重试沿用同一请求标识。记录事项、规则与模板版本、经办人、生成时间；成功以文件完成校验为准，下载/打印不改变处分审批状态。
-- 界面基线采用项目 Design.md、现有周通报工具栏和处分归档抽屉。参考 Word 内容控件的“正文中嵌入受控区域”，以及 Docxtemplater 的“作者排版、生成时填值”。首版复用现有依赖。[设计规范](../../Design.md) · [处分归档页](../../web/src/pages/discipline/DisciplineArchivePage.tsx) · [Docxtemplater](https://github.com/open-xml-templating/docxtemplater)
+- 界面基线采用项目 Design.md、现有周通报工具栏和处分归档抽屉。参考 Word 内容控件的“正文中嵌入受控区域”，以及 Docxtemplater 的“作者排版、生成时填值”。首版复用现有依赖。[设计规范](../../Design.md) · [处分归档页](../../apps/web/src/pages/discipline/DisciplineArchivePage.tsx) · [Docxtemplater](https://github.com/open-xml-templating/docxtemplater)
 
 ## 四、两项独立权限（后续实现）
 

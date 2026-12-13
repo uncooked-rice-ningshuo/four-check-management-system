@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import serverCatalog from '../../../../../server/internal/inspection/catalog.json'
+import serverCatalog from '../../../../../../server/internal/inspection/catalog.json'
 import { getInspectionDefinitions, getInspectionDefinition } from './types'
 
 describe('inspection field catalog', () => {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const finalDir = fileURLToPath(new URL('../../output/bell-evidence-final/', import.meta.url))
+const finalDir = fileURLToPath(new URL('../../../output/bell-evidence-final/', import.meta.url))
 mkdirSync(finalDir, { recursive: true })
 
 type Metrics = Record<string, { height: number; lineHeight: string; fontSize: string } | null | string>

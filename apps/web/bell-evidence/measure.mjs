@@ -3,7 +3,7 @@ import { chromium } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const root = fileURLToPath(new URL('../../output/bell-evidence/', import.meta.url))
+const root = fileURLToPath(new URL('../../../output/bell-evidence/', import.meta.url))
 mkdirSync(root, { recursive: true })
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })

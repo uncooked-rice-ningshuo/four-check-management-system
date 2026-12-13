@@ -28,6 +28,6 @@ test('处分消息可筛选和阅读，打开详情不提交审批', async ({ pa
   await expect(detail.getByText(body, { exact: true })).toBeVisible()
   await expect(detail.getByRole('button', { name: '标为已读' })).toBeEnabled()
   await page.waitForTimeout(2000)
-  await page.screenshot({ path: '../output/midscene/discipline-inbox-detail.png' })
+  await page.screenshot({ path: '../../output/midscene/discipline-inbox-detail.png' })
   expect(writes).toEqual([])
 })

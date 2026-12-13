@@ -9,7 +9,7 @@
     "build:webvpn": "tsc -b && vite build --mode webvpn",
     "test": "vitest run",
     "lint": "eslint .",
-    "test:browser": "python3 ../server/scripts/verify-browser.py",
+    "test:browser": "python3 ../../server/scripts/verify-browser.py",
     "test:midscene": "playwright test --config playwright.midscene.config.ts"
   },
   "dependencies": {

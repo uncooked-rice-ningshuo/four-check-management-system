@@ -13,7 +13,7 @@
 ## 1. 现状与依据
 
 - [基础数据导入方案](2026-10-24-master-data-excel-import.md)只覆盖 11 类基础资料，采用只新增、预览后整批确认，不支持覆盖、批量删除或批次回滚；学期周次不在该范围内。
-- 学年、学期、周次由[校历页面](../../web/src/pages/admin/AcademicCalendarPage.tsx)维护。现有校历 API 路由位于超级管理员路由组；基础资料导入使用 `MASTER_DATA_MANAGE`，两者权限边界不同。
+- 学年、学期、周次由[校历页面](../../apps/web/src/pages/admin/AcademicCalendarPage.tsx)维护。现有校历 API 路由位于超级管理员路由组；基础资料导入使用 `MASTER_DATA_MANAGE`，两者权限边界不同。
 - `semester_weeks` 已有 `(semester_id, week_no)` 唯一约束、周次号 1–60 检查及 `start_date <= end_date` 检查。应用服务还会拒绝与其他启用周次重叠的日期区间。当前服务没有检查周次日期是否落在所属学期内；此处是现有校历校验缺口，不能把它误写成已存在约束。
 - 当前日期与启用的学年、学期、周次相匹配时会自动形成系统工作周。导入覆盖今天的日期区间可能改变自动工作周；有效的临时工作周覆盖仍优先。
 - 周次 `attendance_penalty_multiplier` 目前必须为 1 或 2，普通周为 1，明确的教学礼拜周为 2。倍率影响新记录口径，历史记录已有独立快照。

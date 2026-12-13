@@ -32,14 +32,14 @@
 ## 3. 本次代码发现的未闭合点
 
 1. [router.go](../../server/internal/httpapi/router.go) 的 `writeDomainError` 对未匹配错误仍返回 400/INVALID_REQUEST；基础数据、校历等沿用此出口。注册审核的专用 500 处理并未解决通用路径。需要保留合法 400 的同时为内部异常提供稳定、安全的 5xx 与诊断证据。
-2. [AcademicCalendarPage.tsx](../../web/src/pages/admin/AcademicCalendarPage.tsx) 的 save 只有成功回调，只失效 academic-calendar；[AppProviders.tsx](../../web/src/app/providers/AppProviders.tsx) 未配置全局 mutation 错误反馈。可确定代码缺口，但实际失败提示/跨页更新表现仍需浏览器复现。
-3. [App.tsx](../../web/src/app/App.tsx) 只有到课率检查路由；[records.go](../../server/internal/inspection/records.go) 和 [inspection.go](../../server/internal/store/inspection.go) 已支持七类 CRUD。因此“七类后端完成”和“七类业务交付”必须分开。
+2. [AcademicCalendarPage.tsx](../../apps/web/src/pages/admin/AcademicCalendarPage.tsx) 的 save 只有成功回调，只失效 academic-calendar；[AppProviders.tsx](../../apps/web/src/app/providers/AppProviders.tsx) 未配置全局 mutation 错误反馈。可确定代码缺口，但实际失败提示/跨页更新表现仍需浏览器复现。
+3. [App.tsx](../../apps/web/src/app/App.tsx) 只有到课率检查路由；[records.go](../../server/internal/inspection/records.go) 和 [inspection.go](../../server/internal/store/inspection.go) 已支持七类 CRUD。因此“七类后端完成”和“七类业务交付”必须分开。
 4. [012 迁移](../../server/migrations/012_phase_two_inspection_extensions.sql) 创建卫生区域、责任关联；仓储要求有效区域和责任对象。[masterdata/service.go](../../server/internal/masterdata/service.go) 仅十二种类型，没有卫生区域管理能力。除了六类表单，还缺它们依赖的配置/选项路径。
 5. [importjob/service.go](../../server/internal/importjob/service.go) 仍使用 AttendanceRowValidator 和 ConfirmAttendanceImport，路由仅有到课率模板/上传；通用框架不能代替六类适配器。启动与迁移流程未提供完整的模板对象及发布初始化交付，测试夹具不等于业务库模板。
 6. [compose.yaml](../../compose.yaml) 的 API 健康条件检查 live；[postgres.go](../../server/internal/store/postgres.go) 的 Ready 已加强 schema 检查，但 live 通过仍不能证明依赖或模板可用。
-7. [web/package.json](../../web/package.json) 指定 pnpm@11.7.0，09-20 实际命令为 10.26.0；Node 为 v22.23.0，Docker 构建为 Node 24。记录差异，不据此断言测试挂起根因，不自动升级或重装依赖。
+7. [web/package.json](../../apps/web/package.json) 指定 pnpm@11.7.0，09-20 实际命令为 10.26.0；Node 为 v22.23.0，Docker 构建为 Node 24。记录差异，不据此断言测试挂起根因，不自动升级或重装依赖。
 8. [二阶段计划](../plans/2026-08-30-phase-two-completion-implementation.md) 原有七张表、错误 typeCode、过时路径和“Task 5 全部完成才做退回流程”的依赖歧义，本轮按实际目录/已确认决策校正；增加 Task 10A/10B 把原范围中遗漏的前端与配置工作显式化。
-9. [inspection_handlers.go](../../server/internal/httpapi/inspection_handlers.go) 的 DetailsValidationError 返回 `{error:{code,message,details}}`，其他分支大多为顶层 `{code,message}`；[httpClient.ts](../../web/src/shared/api/httpClient.ts) 只读取顶层。接入新六类页面前必须处理这个已存在的跨端差异，否则字段错误会丢失并降为 REQUEST_FAILED；本轮未修代码。
+9. [inspection_handlers.go](../../server/internal/httpapi/inspection_handlers.go) 的 DetailsValidationError 返回 `{error:{code,message,details}}`，其他分支大多为顶层 `{code,message}`；[httpClient.ts](../../apps/web/src/shared/api/httpClient.ts) 只读取顶层。接入新六类页面前必须处理这个已存在的跨端差异，否则字段错误会丢失并降为 REQUEST_FAILED；本轮未修代码。
 
 ## 4. 本地只读验证及限制
 

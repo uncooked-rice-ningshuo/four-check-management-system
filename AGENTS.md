@@ -36,7 +36,7 @@ Agent 启动时须阅读[项目界面设计规范](Design.md)。实现或修改 
 
 只运行与改动范围匹配的检查；运行失败时修复后重新执行。不得把未运行的命令写成“已通过”。
 
-### 前端（`web/`）
+### 前端（`apps/web/`）
 
 ```bash
 pnpm dev                         # 启动开发服务器
@@ -50,7 +50,7 @@ pnpm build                       # TypeScript 检查和生产构建
 
 前端运行时代码有改动时，交付前至少运行 `pnpm lint && pnpm test && pnpm build`。
 
-执行前核对 `node --version`、`pnpm --version`、`web/package.json` 的 `packageManager` 与锁文件；不一致时先记录并定位工具链，不擅自换包管理器、安装依赖或重写锁文件。聚焦命令必须从实际输出确认命中了目标文件；未结束、中断、超时、SKIP 和缓存命中分别说明，不把“没有看到失败”当作通过。
+执行前核对 `node --version`、`pnpm --version`、`apps/web/package.json` 的 `packageManager` 与锁文件；不一致时先记录并定位工具链，不擅自换包管理器、安装依赖或重写锁文件。聚焦命令必须从实际输出确认命中了目标文件；未结束、中断、超时、SKIP 和缓存命中分别说明，不把“没有看到失败”当作通过。
 
 ### 后端（`server/`）
 
@@ -82,7 +82,7 @@ go test -race ./...              # 涉及并发时执行
 ## 3. 仓库地图
 
 ```text
-web/                         React + TypeScript 前端
+apps/web/                    React + TypeScript 前端
   src/app/                   应用装配、全局 Provider 和路由守卫
   src/pages/                 路由级页面与页面编排
   src/features/              可复用业务用例和规则，按业务能力分目录

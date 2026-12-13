@@ -7,7 +7,7 @@ import { records, searchForm } from './inbox-protable-helpers'
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
 // 新截图写入独立目录，保留旧卡片布局截图用于对照。
-const shots = fileURLToPath(new URL('../../output/midscene/inbox-protable-shots/', import.meta.url))
+const shots = fileURLToPath(new URL('../../../output/midscene/inbox-protable-shots/', import.meta.url))
 mkdirSync(shots, { recursive: true })
 
 test('消息中心 ProTable 宽窄屏、806px 卡宽与键盘焦点', async ({ page, aiAssert }) => {

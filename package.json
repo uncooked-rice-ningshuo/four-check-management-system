@@ -1,0 +1,13 @@
+{
+  "name": "four-check-management-system",
+  "private": true,
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "dev:web": "pnpm --filter four-check-management-web dev",
+    "test:web": "pnpm --filter four-check-management-web test",
+    "lint:web": "pnpm --filter four-check-management-web lint",
+    "build:web": "pnpm --filter four-check-management-web build",
+    "build:webvpn": "pnpm --filter four-check-management-web build:webvpn",
+    "test:browser": "pnpm --filter four-check-management-web test:browser"
+  }
+}

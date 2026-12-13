@@ -1,13 +1,14 @@
 .DS_Store
 .env
 .env.save
-web/node_modules/
-web/dist/
-web/*.tsbuildinfo
-web/.env.midscene.local
-web/midscene_run/
-web/vite.config.js
-web/vite.config.d.ts
+apps/web/node_modules/
+apps/web/dist/
+apps/web/*.tsbuildinfo
+apps/web/.env.midscene.local
+apps/web/midscene_run/
+apps/web/vite.config.js
+apps/web/vite.config.d.ts
+/node_modules/
 server/bin/
 coverage/
 

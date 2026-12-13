@@ -6,7 +6,7 @@ import { records, resetSearch, setCategory, setReadStatus } from './inbox-protab
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
-const shots = fileURLToPath(new URL('../../output/midscene/inbox-protable-shots/', import.meta.url))
+const shots = fileURLToPath(new URL('../../../output/midscene/inbox-protable-shots/', import.meta.url))
 mkdirSync(shots, { recursive: true })
 
 test('消息中心正向：加载提示、日期区分、原生筛选与全部已读确认', async ({ page, aiAssert, recordToReport }) => {

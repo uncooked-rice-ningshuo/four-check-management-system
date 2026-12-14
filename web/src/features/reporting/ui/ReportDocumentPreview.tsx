@@ -3,7 +3,7 @@ import { footerTemplate } from '../model/reportFooter'
 import { chineseReportNumber, reportWordTitle } from '../model/reportNumber'
 import { FooterLines } from './FooterLines'
 
-const fontStacks: Record<string, string> = { 仿宋: "FangSong, '仿宋', serif", 宋体: "SimSun, '宋体', serif", 黑体: "SimHei, '黑体', sans-serif", 楷体: "KaiTi, '楷体', serif", 微软雅黑: "'Microsoft YaHei', '微软雅黑', sans-serif", 华文新魏: "STXinwei, '华文新魏', serif" }
+const fontStacks: Record<string, string> = { 仿宋: "FangSong, '仿宋', serif", 宋体: "SimSun, '宋体', serif", 黑体: "SimHei, '黑体', sans-serif", 楷体: "KaiTi, '楷体', serif", 微软雅黑: "'Microsoft YaHei', '微软雅黑', sans-serif", 华文新魏: "STXinwei, '华文新魏', serif", 方正小标宋简体: "FZXiaoBiaoSong, '方正小标宋简体', 'FZXiaoBiaoSong-B05S', SimSun, '宋体', serif" }
 
 type PreviewPeriod = { semesterName: string; weekNo: number; issueDate: string }
 type PreviewProps = { document: IntroductionDocument; types: ReportOutputType[]; compact?: boolean; period?: PreviewPeriod }

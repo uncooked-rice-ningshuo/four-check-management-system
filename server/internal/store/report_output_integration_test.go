@@ -416,4 +416,46 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		}
 
 	})
+	t.Run("superseded rule case falls back to current rule template and reports unconfigured tier", func(t *testing.T) {
+		oldRuleID := uuid.NewString()
+		oldGroupID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_versions(id,version,status,created_by,published_by,published_at) VALUES($1,99,'SUPERSEDED',$2,$2,now()-interval '2 days')`, oldRuleID, actorID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order) VALUES($1,$2,'evening','晚自习累计','次',1)`, oldGroupID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,teacher_confirmation_required,sort_order,authority_number,clause_reference) VALUES($1,'FIRST','通报批评',1,false,1,'旧版文号','旧版条款'),($1,'UNCONFIGURED','未配档位',5,false,2,'旧版文号','旧版条款')`, oldGroupID); err != nil {
+			t.Fatal(err)
+		}
+		// Fallback case: old rule has no template binding, current rule has one for ('evening', 'FIRST').
+		fallbackID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+            VALUES($1,$2,'fallback-student','evening','FIRST',$3,$4,3,'{"student":{"name":"回退学生"},"tier":{"authority_number":"旧版文号","clause_reference":"旧版条款"}}','APPROVED','RULE',timestamptz '2026-03-25 10:00+08')`, fallbackID, semesterID, versionID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		meta := audit.Metadata{ActorID: actorID}
+		if count, err := store.IssueDisciplineNumbers(ctx, false, []string{fallbackID}, meta); err != nil || count != 1 {
+			t.Fatalf("issue fallback case: %d %v", count, err)
+		}
+		preview, data, err := store.ProcessDisciplineDocument(ctx, fallbackID, reportoutput.DocumentRequest{}, meta, true)
+		if err != nil {
+			t.Fatalf("fallback preview/export failed: %v", err)
+		}
+		if preview.TemplateID == "" || len(preview.Editions) == 0 || preview.Fields["discipline.authorityNumber"] != "旧版文号" {
+			t.Fatalf("unexpected fallback preview: %+v", preview)
+		}
+		if err := reportoutput.ValidateGeneratedFile("WORD", data); err != nil {
+			t.Fatalf("fallback word invalid: %v", err)
+		}
+		// Unconfigured tier: neither old rule nor current rule has a binding.
+		missingID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+            VALUES($1,$2,'missing-template-student','evening','UNCONFIGURED',$3,$4,5,'{"student":{"name":"缺模板学生"},"tier":{"authority_number":"旧版文号","clause_reference":"旧版条款"}}','APPROVED','RULE',timestamptz '2026-03-25 11:00+08')`, missingID, semesterID, versionID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.ProcessDisciplineDocument(ctx, missingID, reportoutput.DocumentRequest{}, meta, false); !errors.Is(err, reportoutput.ErrDisciplineTemplateNotConfigured) {
+			t.Fatalf("expected ErrDisciplineTemplateNotConfigured, got: %v", err)
+		}
+	})
 }

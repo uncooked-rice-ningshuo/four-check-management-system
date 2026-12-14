@@ -258,6 +258,8 @@ var ErrRetiredClauseField = errors.New("retired discipline clause template field
 
 var ErrDisciplineBasisRetired = errors.New("discipline rule predates the authority field cutover")
 
+var ErrDisciplineTemplateNotConfigured = errors.New("discipline document template is not configured")
+
 // HasDisciplineLetterhead reports whether the template defines a removable letterhead.
 func HasDisciplineLetterhead(raw json.RawMessage) bool {
 	doc, err := decodeTemplate(raw, true)

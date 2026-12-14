@@ -36,3 +36,15 @@ func TestReportOutputMissingWeekDateHasStableError(t *testing.T) {
 		t.Fatalf("unexpected output error: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+func TestDisciplineDocumentTemplateNotConfiguredError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	response := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(response)
+	context.Request = httptest.NewRequest(http.MethodPost, "/api/v1/discipline/archive/00000000-0000-0000-0000-000000000001/document/preview", nil)
+	(&handler{}).writeOutputError(context, reportoutput.ErrDisciplineTemplateNotConfigured)
+	body := response.Body.String()
+	if response.Code != http.StatusConflict || !strings.Contains(body, `"DISCIPLINE_TEMPLATE_NOT_CONFIGURED"`) || !strings.Contains(body, "尚未配置文书模板") {
+		t.Fatalf("unexpected discipline template error: status=%d body=%s", response.Code, body)
+	}
+}

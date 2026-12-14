@@ -36,7 +36,7 @@ func (p *Postgres) ProcessDisciplineBatch(ctx context.Context, input reportoutpu
 		if len(item.Missing) == 0 {
 			preview, _, err := processDocumentTx(ctx, tx, id, req, meta, false)
 			switch {
-			case errors.Is(err, reportoutput.ErrNotFound):
+			case errors.Is(err, reportoutput.ErrNotFound), errors.Is(err, reportoutput.ErrDisciplineTemplateNotConfigured):
 				item.Missing = append(item.Missing, "缺少适用模板")
 			case errors.Is(err, reportoutput.ErrDisciplineBasisRetired):
 				item.Missing = append(item.Missing, "处分依据已退役")

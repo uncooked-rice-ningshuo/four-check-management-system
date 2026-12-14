@@ -6,7 +6,7 @@ import "four-check-management-system/server/internal/inspection"
 // Other catalog types remain unavailable until their import path is verified.
 func InspectionTemplate(typeCode string) (CourseTemplateDefinition, error) {
 	if typeCode == inspection.InspectionTypeClassroomHygiene {
-		return CourseTemplateDefinition{TypeCode: typeCode, Code: "CLASSROOM_HYGIENE_IMPORT", Name: "教室卫生导入模板", Sheet: "教室卫生导入", Filename: "classroom-hygiene-v2.xlsx"}, nil
+		return CourseTemplateDefinition{TypeCode: typeCode, Code: "CLASSROOM_HYGIENE_IMPORT", Name: "教室卫生导入模板", Sheet: "教室卫生导入", Filename: "classroom-hygiene-v3.xlsx"}, nil
 	}
 	if typeCode == inspection.InspectionTypePublicDormitoryHygiene {
 		return CourseTemplateDefinition{TypeCode: typeCode, Code: "PUBLIC_DORMITORY_HYGIENE_IMPORT", Name: "公共宿舍卫生导入模板", Sheet: "公共宿舍卫生导入", Filename: "public-dormitory-hygiene-v2.xlsx"}, nil
@@ -36,6 +36,9 @@ func InspectionTemplateVersion(typeCode string) (int, error) {
 	}
 	if typeCode == inspection.InspectionTypeUnattended {
 		return UnattendedTemplateVersion, nil
+	}
+	if typeCode == inspection.InspectionTypeClassroomHygiene {
+		return ClassroomHygieneTemplateVersion, nil
 	}
 	return CurrentTemplateVersion, nil
 }

@@ -227,6 +227,9 @@ func renderDisciplineVariant(raw json.RawMessage, fields map[string]string, now 
 			}
 			doc.Content[i].Content[j] = IntroductionText{Type: "text", Text: value, Marks: r.Marks}
 		}
+		if plain && p.Attrs.Seal != nil {
+			doc.Content[i].Attrs.Seal = nil
+		}
 		if plain && p.Attrs.Letterhead {
 			line := &doc.Content[i]
 			line.Attrs.blankLetterhead = true
@@ -267,7 +270,7 @@ func HasDisciplineLetterhead(raw json.RawMessage) bool {
 		return false
 	}
 	for _, p := range doc.Content {
-		if p.Attrs.Letterhead {
+		if p.Attrs.Letterhead || p.Attrs.Seal != nil {
 			return true
 		}
 	}

@@ -18,7 +18,7 @@ export function ArchiveDocumentDrawer({id,onClose}:{id:string;onClose:()=>void})
   const result = preview.data
   const [selection,setSelection]=useState<DocumentVariant>('letterhead')
   const [pairPreview,setPairPreview]=useState<'letterhead'|'plain'>('letterhead')
-  const marked=result?.document.content.some(node=>node.attrs?.letterhead)
+  const marked=result?.document.content.some(node=>node.attrs?.letterhead || node.attrs?.seal)
   const variant=marked?selection:undefined
   const plainPreview=variant==='plain' || (variant==='both' && pairPreview==='plain')
   const filenames={both:'处分决定书（两种版本）.zip',letterhead:'处分决定书（带红头版）.docx',plain:'处分决定书（无红头版）.docx'}

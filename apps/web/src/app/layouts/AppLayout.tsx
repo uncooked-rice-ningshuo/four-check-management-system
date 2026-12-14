@@ -116,8 +116,11 @@ export function AppLayout() {
   if (user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'DISCIPLINE_ARCHIVE_VIEW')) {
     disciplineItems.push({ key: '/discipline/archive', icon: <SafetyCertificateOutlined />, label: <Link to="/discipline/archive">处分归档</Link> })
   }
-  const navItems = [workbenchItem, ...basicItems, ...configurationItems, ...visibleInspectionItems, ...reportItems, ...disciplineItems]
+  const studentItems = user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'STUDENT_ACCOUNT_VIEW')
+    ? [{ key: '/admin/student-accounts', icon: <IdcardOutlined />, label: <Link to="/admin/student-accounts">学生账号管理</Link> }] : []
+  const navItems = [workbenchItem, ...studentItems, ...basicItems, ...configurationItems, ...visibleInspectionItems, ...reportItems, ...disciplineItems]
   const menuItems: NonNullable<MenuProps['items']> = [workbenchItem]
+  if (studentItems.length) menuItems.push({ key: 'student-management', icon: <IdcardOutlined />, label: '系统管理', children: studentItems })
   if (basicItems.length === 1) menuItems.push(basicItems[0])
   if (basicItems.length > 1) menuItems.push({ key: 'basic', icon: <AppstoreOutlined />, label: '基础功能', children: basicItems })
   if (configurationItems.length === 1) menuItems.push(configurationItems[0])
@@ -129,7 +132,8 @@ export function AppLayout() {
   const selectedKey = location.pathname === '/'
     ? '/'
     : navItems.find(item => item.key !== '/' && location.pathname.startsWith(item.key))?.key
-  const selectedParent = basicItems.length > 1 && basicItems.some(item => item.key === selectedKey) ? 'basic'
+  const selectedParent = studentItems.some(item => item.key === selectedKey) ? 'student-management'
+    : basicItems.length > 1 && basicItems.some(item => item.key === selectedKey) ? 'basic'
     : configurationItems.length > 1 && configurationItems.some(item => item.key === selectedKey) ? 'configuration'
       : visibleInspectionItems.length > 1 && visibleInspectionItems.some(item => item.key === selectedKey) ? 'inspections'
         : reportItems.some(item => item.key === selectedKey) ? 'reports' : disciplineItems.some(item => item.key === selectedKey) ? 'discipline' : undefined

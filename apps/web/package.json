@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
-    "build:webvpn": "tsc -b && vite build --mode webvpn",
+    "build": "tsc -b && tsc -p ../../packages/utils/tsconfig.json && vite build",
+    "build:webvpn": "tsc -b && tsc -p ../../packages/utils/tsconfig.json && vite build --mode webvpn",
     "test": "vitest run",
-    "lint": "eslint .",
+    "lint": "cd ../.. && eslint apps/web packages --config apps/web/eslint.config.js",
     "test:browser": "python3 ../../server/scripts/verify-browser.py",
     "test:midscene": "playwright test --config playwright.midscene.config.ts"
   },
@@ -29,7 +29,11 @@
     "dayjs": "^1.11.21",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router-dom": "^7.12.0"
+    "react-router-dom": "^7.12.0",
+    "@four-check/utils": "workspace:*",
+    "@four-check/contracts": "workspace:*",
+    "@four-check/http-client": "workspace:*",
+    "@four-check/design-tokens": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

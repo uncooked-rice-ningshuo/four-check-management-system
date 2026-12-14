@@ -29,11 +29,14 @@ import (
 	"four-check-management-system/server/internal/reporting"
 	"four-check-management-system/server/internal/reportoutput"
 	"four-check-management-system/server/internal/storage"
+	"four-check-management-system/server/internal/studentauth"
 	"four-check-management-system/server/internal/workflow"
 	"github.com/gin-gonic/gin"
 )
 
 type AdminServices struct {
+	StudentAdmin             *studentauth.AdminService
+	StudentAuth              *studentauth.Service
 	Inbox                    *inbox.Service
 	Organization             *organization.Service
 	Academic                 *academic.Service
@@ -137,6 +140,7 @@ type readinessChecker interface {
 }
 
 type handler struct {
+	studentAdmin               *studentauth.AdminService
 	inbox                      *inbox.Service
 	auth                       *auth.Service
 	organization               *organization.Service
@@ -178,6 +182,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	r.Use(requestMetadataMiddleware(), requestLogMiddleware(), gin.Recovery())
 	h := &handler{auth: authService, secureCookie: secureCookie}
 	if len(dependencies) > 0 {
+		h.studentAdmin = dependencies[0].StudentAdmin
 		h.organization, h.academic, h.permission = dependencies[0].Organization, dependencies[0].Academic, dependencies[0].Permission
 		h.reportGrades = dependencies[0].ReportGrades
 		h.academicWeekImports = dependencies[0].AcademicWeekImports
@@ -207,6 +212,9 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	r.GET("/health/ready", h.readiness)
 
 	v1 := r.Group("/api/v1")
+	if len(dependencies) > 0 {
+		registerStudentRoutes(v1, dependencies[0].StudentAuth, secureCookie)
+	}
 	v1.GET("/public/registration-options", h.registrationOptions)
 	v1.GET("/notifications", h.notifications)
 	v1.POST("/notifications/read", h.notifications)
@@ -222,6 +230,11 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	admin.GET("/registration-requests", h.listRegistrationRequests)
 	admin.POST("/registration-requests/:id/review", h.reviewRegistration)
 	admin.GET("/catalogs", h.listCatalogs)
+	v1.GET("/admin/student-accounts", h.requireAction(permission.ActionStudentAccountView), h.listStudentAccounts)
+	v1.POST("/admin/student-accounts/search", h.requireAction(permission.ActionStudentAccountView), h.searchStudentAccounts)
+	v1.GET("/admin/student-account-options", h.requireAction(permission.ActionStudentAccountView), h.studentAccountOptions)
+	v1.POST("/admin/student-accounts/status", h.requireAction(permission.ActionStudentAccountManage), h.updateStudentAccounts)
+	v1.POST("/admin/student-accounts/:id/reset-password", h.requireAction(permission.ActionStudentAccountResetPassword), h.resetStudentAccount)
 	configAdmin := v1.Group("/admin")
 	v1.POST("/discipline/ledger/export", h.requireAction(permission.ActionLedgerView), h.requireAction(permission.ActionLedgerExport), h.exportSemesterLedger)
 	v1.POST("/discipline/ledger/search", h.requireAction(permission.ActionLedgerView), h.semesterLedger)

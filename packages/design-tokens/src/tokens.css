@@ -1,0 +1,10 @@
+:root {
+  --brand-primary: #2563eb;
+  --brand-light: #60a5fa;
+  --brand-mist: #dbeafe;
+  --brand-accent: #f59e0b;
+  --surface-base: #f8fafc;
+  --brand-deep: #142d56;
+  --brand-ink: #17345e;
+  --brand-font: "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+}

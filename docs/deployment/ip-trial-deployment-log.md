@@ -1,5 +1,17 @@
 # 腾讯云 IP 试运行部署与迁移记录
 
+## 2026-12-14 r8 学生端已开放
+
+用户设置服务端配置后，仅重建 API。内部就绪通过、匿名刷新 401。确认配置差异仅为关闭规则后，恢复发行版 nginx.conf，nginx -t 及热加载通过。学生首页、登录、激活、个人中心深链和管理端登录及账号管理深链均可达，同源匿名刷新 401。公网 Chrome 从 /student/ 正常进入 /student/login。未使用真实学生账号激活、登录或操作数据。测试入口为 HTTP。已通知指定群，消息 ID 为 `om_x100b7eda646a20a4cec065a0c1e7a3c`。Wiki 用户身份仍缺少授权，待补录。
+
+
+## 2026-12-14 腾讯云 r8 管理端部署时学生入口暂时关闭（历史）
+
+- 现场确认 r7 的 API、Web 和 MinIO 停止，PostgreSQL 健康。通过本机 Chrome 1Panel 上传 linux/amd64 更新包，SHA-256 为 `349769b770ebda3b401344158fbe908004b62d4b7adbec6f6c8d8d52af2c7a4d`。备份目录 `/opt/four-check/backups/before-r8-20261214-020159`，数据库和对象归档校验通过。未清库。
+- API/Web 更新至 `ip-trial-20261214-r8`，050～090 已应用，账本 91 条。Web、API、数据库、MinIO 健康，live、ready、登录、管理深链和 JS/CSS 均 200，匿名管理身份接口 401。
+- 学生静态文件已就位。按用户要求保留关闭状态，学生入口及 API 均 503。已预留 Compose 环境变量，未配置重置密码。后续由用户设置后重建 API，验证后使用本次发行包的原版 nginx.conf 替换含关闭规则的配置并重建 Web。
+- 真实角色、业务流程、模板适配、学生端启用及真机访问待验收。已核对指定群并以机器人发送，消息 ID 为 `om_x100b7eda492d64a0cf27e22f52aa35f`。机器人无群历史读取权限，使用唯一幂等键。已用机器人核对[发布更新记录](https://acna9bso0eml.feishu.cn/wiki/UrU3wf8uPiW9ZzkK89gcal99n4c)标题，用户身份 token_missing，待重新授权后仅补录 Wiki 并回读。
+
 ## 2026-11-09 r7 原地更新与测试业务数据清理（已完成技术核验）
 
 - **目标和版本**：更新本对话既有腾讯云试运行服务器 `/opt/four-check/ip-trial`（Compose 项目 `four-check-ip-trial`），从 r6 切换至 r7；不是新建服务器。数据库迁移 038–049 已应用。

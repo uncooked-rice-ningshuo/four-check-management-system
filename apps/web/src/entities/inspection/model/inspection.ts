@@ -1,3 +1,4 @@
+import type { PageResponse } from '@four-check/contracts'
 export type InspectionContext = {
   semesterId: string
   weekId: string
@@ -42,7 +43,7 @@ export type AttendanceRecord = {
   rowVersion: number
 }
 
-export type Page<T> = { items: T[]; total: number; page: number; pageSize: number }
+export type Page<T> = PageResponse<T>
 
 export type AttendanceFilters = InspectionContext & {
   keyword?: string

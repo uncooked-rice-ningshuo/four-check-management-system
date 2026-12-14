@@ -11,6 +11,7 @@ import { SemesterLedgerPage } from '../pages/discipline/SemesterLedgerPage'
 import { DisciplineConfigPage } from '../pages/admin/DisciplineConfigPage'
 import { OrganizationConfigPage } from '../pages/admin/OrganizationConfigPage'
 import { RegistrationReviewPage } from '../pages/admin/RegistrationReviewPage'
+import { StudentAccountsPage } from '../pages/admin/StudentAccountsPage'
 import { UserManagementPage } from '../pages/admin/UserManagementPage'
 import { MasterDataPage } from '../pages/admin/MasterDataPage'
 import { DictionaryPage } from '../pages/admin/DictionaryPage'
@@ -75,6 +76,7 @@ export default function App() {
 				<Route index element={adminOrSystemAdmin(<Navigate to="/" replace />)} />
 				<Route path="registrations" element={superAdminOnly(<RegistrationReviewPage />)} />
 				<Route path="users" element={superAdminOnly(<UserManagementPage />)} />
+        <Route path="student-accounts" element={<EffectivePermissionRoute action="STUDENT_ACCOUNT_VIEW"><StudentAccountsPage /></EffectivePermissionRoute>} />
 				<Route path="organization" element={superAdminOnly(<OrganizationConfigPage />)} />
 				<Route path="academic" element={<EffectivePermissionRoute action="MORNING_SCHEDULE_MANAGE"><AcademicCalendarPage /></EffectivePermissionRoute>} />
 				<Route path="master-data" element={adminOrSystemAdmin(<MasterDataPage />)} />

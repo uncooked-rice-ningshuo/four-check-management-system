@@ -134,7 +134,8 @@ services:
     environment:
       DATABASE_URL: postgres://four_check:${POSTGRES_PASSWORD:?请先运行 init-env.py}@postgres:5432/four_check?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:?请先运行 init-env.py}
-      COOKIE_SECURE: 'false'
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      STUDENT_DEFAULT_PASSWORD:
       BOOTSTRAP_ADMIN_LOGIN: ${BOOTSTRAP_ADMIN_LOGIN:-admin}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-系统管理员}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?请在 .env 中设置初始管理员密码}

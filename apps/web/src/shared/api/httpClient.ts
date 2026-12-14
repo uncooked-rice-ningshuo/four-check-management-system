@@ -1,3 +1,7 @@
+import { ApiError, send as sendTransport, readResponse, readDownload } from '@four-check/http-client'
+export { ApiError } from '@four-check/http-client'
+export type { ApiErrorBody, ApiErrorDetail } from '@four-check/contracts'
+
 // Access Token 只保存在内存中，避免使用 localStorage 扩大脚本注入后的令牌暴露窗口。
 let accessToken: string | null = null
 // A session boundary prevents an old request from being replayed as a different account.
@@ -5,32 +9,8 @@ let sessionGeneration = 0
 let refreshInFlight: { generation: number; promise: Promise<void> } | null = null
 const sessionExpiredListeners = new Set<(reason: 'expired' | 'evicted') => void>()
 
-// ApiErrorBody 对应 Go API 返回的稳定错误结构。
-export type ApiErrorDetail = { path: string; code: string; message: string }
-export type ApiErrorBody = { code?: string; message?: string; details?: ApiErrorDetail[] }
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-function isDetail(value: unknown): value is ApiErrorDetail {
-  return isObject(value) && typeof value.path === 'string' && typeof value.code === 'string' && typeof value.message === 'string'
-}
-function errorBody(value: unknown): ApiErrorBody {
-  if (!isObject(value)) return {}
-  // 兼容旧服务的嵌套错误，避免前后端滚动更新时丢失字段提示。
-  const body = isObject(value.error) ? value.error : value
-  return {
-    code: typeof body.code === 'string' && body.code.trim() ? body.code : undefined,
-    message: typeof body.message === 'string' && body.message.trim() ? body.message : undefined,
-    details: Array.isArray(body.details) ? body.details.filter(isDetail) : [],
-  }
-}
-
-// ApiError 保留机器可读错误码，同时避免页面直接依赖底层传输细节。
-export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message: string, public readonly details: ApiErrorDetail[] = []) {
-    super(message)
-  }
 }
 
 // setAccessToken 在登录、改密或退出后更新凭证，并建立新的会话边界。
@@ -57,23 +37,8 @@ function expireSession(generation: number, reason: 'expired' | 'evicted' = 'expi
 
 // apiRequest 是前端唯一的 HTTP 传输入口，负责附加内存令牌，
 // 并允许浏览器在认证请求中携带 HttpOnly 刷新 Cookie。
-async function send(path: string, init: RequestInit, token: string | null) {
-	const headers = new Headers(init.headers)
-	if (!(init.body instanceof FormData) && init.body !== undefined && !headers.has('Content-Type')) {
-		headers.set('Content-Type', 'application/json')
-	}
-	if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`/api/v1${path}`, {
-    ...init,
-    credentials: 'include',
-		headers,
-  })
-
-  if (!response.ok) {
-    const body = errorBody(await response.json().catch(() => ({})))
-    throw new ApiError(response.status, body.code ?? 'REQUEST_FAILED', body.message ?? '请求失败', body.details)
-  }
-	return response
+function send(path: string, init: RequestInit, token: string | null) {
+  return sendTransport(`/api/v1${path}`, init, token)
 }
 
 // refreshAccessToken is shared by startup recovery and long-lived requests.
@@ -137,12 +102,17 @@ async function request(path: string, init: RequestInit) {
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}, responseType: 'json' | 'blob' = 'json'): Promise<T> {
-	const response = await request(path, init)
-	if (response.status === 204) return undefined as T
-	return (responseType === 'blob' ? response.blob() : response.json()) as Promise<T>
+  const generation = sessionGeneration
+  const response = await request(path, init)
+  const result = await readResponse<T>(response, responseType)
+  assertSameSession(generation)
+  return result
 }
 
 export async function apiDownload(path: string) {
-	const response = await request(path, {})
-	return { blob: await response.blob(), headers: response.headers }
+  const generation = sessionGeneration
+  const response = await request(path, {})
+  const result = await readDownload(response)
+  assertSameSession(generation)
+  return result
 }

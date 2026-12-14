@@ -1,0 +1,66 @@
+.field {
+  margin-bottom: 4px;
+}
+
+.control input {
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 15px 12px 49px;
+  color: var(--brand-ink);
+  background: #f6f9ff;
+  border: 1px solid #a6b8d3;
+  border-radius: var(--mobile-radius-control);
+  transition: background-color 0.15s;
+}
+
+.control input::placeholder {
+  color: #63728a;
+}
+
+.control input:focus {
+  background: white;
+}
+
+.control:focus-within {
+  color: var(--brand-primary);
+}
+
+.control input[data-invalid] {
+  border-color: #c32920;
+  box-shadow: inset 0 0 0 1px #c32920;
+}
+
+.visibility,
+.submit {
+  touch-action: manipulation;
+}
+
+.submit:focus-visible,
+.visibility:focus-visible {
+  outline: 3px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 880px) {
+  .field {
+    margin-bottom: 0;
+  }
+
+  :global(.login) .field {
+    margin-bottom: 5px;
+  }
+  .control input {
+    min-height: 50px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(.login) .field {
+    margin-bottom: 5px;
+  }
+  .control input {
+    transition: none;
+  }
+}

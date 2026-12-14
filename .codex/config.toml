@@ -2,3 +2,6 @@
 command = "npx"
 args = ["--yes", "--package=@colbymchenry/codegraph@1.6.2", "codegraph", "serve", "--mcp"]
 env = { CODEGRAPH_TELEMETRY = "0" }
+
+[mcp_servers.refero]
+url = "https://api.refero.design/mcp"

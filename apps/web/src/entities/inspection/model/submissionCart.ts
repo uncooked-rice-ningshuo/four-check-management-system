@@ -1,3 +1,4 @@
+import type { PageResponse } from '@four-check/contracts'
 export type SubmissionCartRecord = {
   id: string
   semesterId: string
@@ -45,4 +46,4 @@ export type SubmissionCartBatch = {
 }
 
 export type SubmissionCartBatchRecord = { record: SubmissionCartRecord; selectable: boolean; unavailableReason?: string }
-export type SubmissionCartPage<T> = { items: T[]; total: number; page: number; pageSize: number }
+export type SubmissionCartPage<T> = PageResponse<T>

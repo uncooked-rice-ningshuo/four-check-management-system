@@ -1,3 +1,5 @@
+@import '@four-check/design-tokens/tokens.css';
+
 /* Word families have different local names across Windows and macOS. */
 @font-face {
   font-family: FangSong;
@@ -9,15 +11,6 @@
 @font-face { font-family: SimHei; src: local("SimHei"), local("黑体"), local("Heiti SC"); }
 @font-face { font-family: KaiTi; src: local("KaiTi"), local("楷体"), local("Kaiti SC"), local("STKaiti"); }
 
-:root {
-  --brand-primary: #2563eb;
-  --brand-light: #60a5fa;
-  --brand-mist: #dbeafe;
-  --brand-accent: #f59e0b;
-  --surface-base: #f8fafc;
-  --brand-deep: #142d56;
-  --brand-ink: #17345e;
-}
 * {
   box-sizing: border-box;
 }
@@ -25,7 +18,7 @@ body {
   margin: 0;
   color: #101828;
   background: var(--surface-base);
-  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--brand-font);
 }
 .auth-page {
   min-height: 100vh;

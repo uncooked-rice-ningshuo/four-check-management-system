@@ -5,7 +5,7 @@ async (page) => {
   const errors = [], cases = [], httpFailures = []
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   page.on('pageerror', error => errors.push(error.message))
-  let expireRequests = false, failRefresh = false, renewals = 0, rejected = 0
+  let expireRequests = false, failRefresh = false, renewals = 0, failedRenewals = 0, rejected = 0
   let releaseConcurrent
   let concurrentGate = null
   await page.route('**/api/v1/**', async route => {
@@ -15,6 +15,7 @@ async (page) => {
       renewals++
       if (concurrentGate) await concurrentGate
       if (failRefresh) {
+        failedRenewals++
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'AUTH_SERVICE_UNAVAILABLE', message: '认证服务暂时不可用，请稍后重试' }) })
         return
       }
@@ -76,15 +77,24 @@ async (page) => {
   await page.clock.runFor(31_000)
   await failed
   // Allow TanStack Query's one configured retry to settle before using the visible retry button.
-  const failedAgain = page.waitForResponse(response => response.url().endsWith('/auth/refresh') && response.status() === 500)
-  await page.clock.runFor(2_000)
-  await failedAgain
+  // Advance in steps because the retry timer is scheduled only after the first
+  // asynchronous response has been consumed by the query.
+  for (let step = 0; step < 10 && failedRenewals < 2; step++) {
+    await page.clock.runFor(1_000)
+    await page.waitForTimeout(50)
+  }
+  check(failedRenewals === 2, 'Expected initial refresh failure and one query retry')
   await page.getByText('读取工作周次失败', { exact: true }).waitFor()
   check(await note.inputValue() === '静默续期期间未保存的输入', 'Temporary refresh failure erased form')
   failRefresh = false
   const recovered = page.waitForResponse(response => response.url().endsWith('/work-context') && response.status() === 200)
   // The work-context action is behind the open modal; close it as a user would before retrying.
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
+  const discard = page.getByRole('dialog', { name: '放弃未保存的配置？' })
+  await discard.getByRole('button', { name: '放弃修改' }).click()
+  await page.clock.runFor(1_000)
+  await discard.waitFor({ state: 'hidden' })
+  await dialog.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await recovered
   await page.getByRole('group', { name: '当前工作上下文' }).waitFor()

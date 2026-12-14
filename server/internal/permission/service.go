@@ -24,32 +24,35 @@ const (
 	SourceDepartmentMap    = "DEPARTMENT_MAPPING"
 	SourceUserRule         = "USER_RULE"
 
-	ActionUserManage                 = "USER_MANAGE"
-	ActionPermissionManage           = "PERMISSION_MANAGE"
-	ActionLedgerExport               = "DISCIPLINE_LEDGER_EXPORT"
-	ActionDisciplineConfirm          = "DISCIPLINE_CASE_CONFIRM"
-	ActionLedgerView                 = "DISCIPLINE_LEDGER_VIEW"
-	ActionMasterDataManage           = "MASTER_DATA_MANAGE"
-	ActionDictionaryManage           = "DICTIONARY_MANAGE"
-	ActionConfigurationView          = "CONFIGURATION_VIEW"
-	ActionInspectionManage           = "INSPECTION_MANAGE"
-	ActionInspectionEnter            = "INSPECTION_ENTER"
-	ActionInspectionView             = "INSPECTION_VIEW"
-	ActionInspectionReview           = "INSPECTION_REVIEW"
-	ActionInspectionExport           = "INSPECTION_EXPORT"
-	ActionMorningScheduleManage      = "MORNING_SCHEDULE_MANAGE"
-	ActionReportView                 = "REPORT_VIEW"
-	ActionReportGenerate             = "REPORT_GENERATE"
-	ActionReportFileOutput           = "REPORT_FILE_OUTPUT"
-	ActionReportCorrect              = "REPORT_CORRECT"
-	ActionReportForceGenerate        = "REPORT_FORCE_GENERATE"
-	ActionReportObligationManage     = "REPORT_OBLIGATION_MANAGE"
-	ActionReportOutputSettingsManage = "REPORT_OUTPUT_SETTINGS_MANAGE"
-	ActionReportReview               = "REPORT_REVIEW"
-	ActionReportReturn               = "REPORT_RETURN"
-	ActionReportFinalize             = "REPORT_FINALIZE"
-	ActionReportPublish              = "REPORT_PUBLISH"
-	ActionArchiveView                = "ARCHIVE_VIEW"
+	ActionStudentAccountView          = "STUDENT_ACCOUNT_VIEW"
+	ActionStudentAccountManage        = "STUDENT_ACCOUNT_MANAGE"
+	ActionStudentAccountResetPassword = "STUDENT_ACCOUNT_RESET_PASSWORD"
+	ActionUserManage                  = "USER_MANAGE"
+	ActionPermissionManage            = "PERMISSION_MANAGE"
+	ActionLedgerExport                = "DISCIPLINE_LEDGER_EXPORT"
+	ActionDisciplineConfirm           = "DISCIPLINE_CASE_CONFIRM"
+	ActionLedgerView                  = "DISCIPLINE_LEDGER_VIEW"
+	ActionMasterDataManage            = "MASTER_DATA_MANAGE"
+	ActionDictionaryManage            = "DICTIONARY_MANAGE"
+	ActionConfigurationView           = "CONFIGURATION_VIEW"
+	ActionInspectionManage            = "INSPECTION_MANAGE"
+	ActionInspectionEnter             = "INSPECTION_ENTER"
+	ActionInspectionView              = "INSPECTION_VIEW"
+	ActionInspectionReview            = "INSPECTION_REVIEW"
+	ActionInspectionExport            = "INSPECTION_EXPORT"
+	ActionMorningScheduleManage       = "MORNING_SCHEDULE_MANAGE"
+	ActionReportView                  = "REPORT_VIEW"
+	ActionReportGenerate              = "REPORT_GENERATE"
+	ActionReportFileOutput            = "REPORT_FILE_OUTPUT"
+	ActionReportCorrect               = "REPORT_CORRECT"
+	ActionReportForceGenerate         = "REPORT_FORCE_GENERATE"
+	ActionReportObligationManage      = "REPORT_OBLIGATION_MANAGE"
+	ActionReportOutputSettingsManage  = "REPORT_OUTPUT_SETTINGS_MANAGE"
+	ActionReportReview                = "REPORT_REVIEW"
+	ActionReportReturn                = "REPORT_RETURN"
+	ActionReportFinalize              = "REPORT_FINALIZE"
+	ActionReportPublish               = "REPORT_PUBLISH"
+	ActionArchiveView                 = "ARCHIVE_VIEW"
 )
 
 var ErrInvalidRule = errors.New("invalid permission rule")
@@ -63,7 +66,7 @@ var disciplineActions = []string{"DISCIPLINE_RULE_VIEW", "DISCIPLINE_RULE_EDIT",
 func IsDisciplineAction(action string) bool { return slices.Contains(disciplineActions, action) }
 
 var allActions = append([]string{
-	ActionUserManage, ActionPermissionManage, ActionMasterDataManage, ActionDictionaryManage, ActionConfigurationView,
+	ActionUserManage, ActionPermissionManage, ActionMasterDataManage, ActionDictionaryManage, ActionConfigurationView, ActionStudentAccountView, ActionStudentAccountManage, ActionStudentAccountResetPassword,
 	ActionInspectionEnter, ActionInspectionManage, ActionInspectionView, ActionInspectionReview, ActionInspectionExport, ActionMorningScheduleManage,
 	ActionReportView, ActionReportGenerate, ActionReportFileOutput, ActionReportCorrect, ActionReportForceGenerate, ActionReportObligationManage, ActionReportOutputSettingsManage, ActionReportReview, ActionReportReturn, ActionReportFinalize, ActionReportPublish, ActionArchiveView,
 }, disciplineActions...)
@@ -749,7 +752,7 @@ func validRule(rule Rule) bool {
 	if rule.Action == ActionInspectionExport {
 		return false
 	}
-	if rule.Action == ActionReportOutputSettingsManage && !isGlobalScope(rule.Scope) {
+	if (rule.Action == ActionReportOutputSettingsManage || rule.Action == ActionStudentAccountView || rule.Action == ActionStudentAccountManage || rule.Action == ActionStudentAccountResetPassword) && !isGlobalScope(rule.Scope) {
 		return false
 	}
 	for _, action := range allActions {

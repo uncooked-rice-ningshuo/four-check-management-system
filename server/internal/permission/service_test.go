@@ -659,3 +659,18 @@ func TestDisciplineTemplateRespectsDepartmentScopeForAnyOrganizationRole(t *test
 		t.Fatal("disabled department must not grant archive access")
 	}
 }
+
+func TestStudentAccountActionsDefaultToSuperAdmin(t *testing.T) {
+	actions := []string{ActionStudentAccountView, ActionStudentAccountManage, ActionStudentAccountResetPassword}
+	for _, action := range actions {
+		if !EvaluateProfile(AccessProfile{SystemRole: SystemRoleSuperAdmin}).Allowed(action, Scope{}) {
+			t.Fatalf("super admin missing %s", action)
+		}
+		if EvaluateProfile(AccessProfile{SystemRole: SystemRoleAdmin}).Allowed(action, Scope{}) {
+			t.Fatalf("administrator unexpectedly granted %s", action)
+		}
+		if !validRule(Rule{AccountID: "fixture", Action: action, Effect: EffectAllow, StartsAt: time.Now()}) {
+			t.Fatalf("cannot delegate %s", action)
+		}
+	}
+}

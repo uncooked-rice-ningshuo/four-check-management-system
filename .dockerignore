@@ -2,6 +2,7 @@
 .DS_Store
 .env
 node_modules
+packages/*/node_modules
 apps/web/node_modules
 apps/web/dist
 apps/web/.env.midscene.local
@@ -11,6 +12,10 @@ apps/web/vite.config.js
 apps/web/vite.config.d.ts
 apps/web/output
 apps/web/bell-evidence/output
+apps/student/node_modules
+apps/student/dist
+apps/student/*.tsbuildinfo
+apps/student/.env*
 参考文件
 docs
 *.md

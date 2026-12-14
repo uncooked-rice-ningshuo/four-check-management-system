@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"fmt"
 	"four-check-management-system/server/internal/inbox"
 	"log"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"four-check-management-system/server/internal/academic"
 	"four-check-management-system/server/internal/academicimport"
@@ -27,6 +30,7 @@ import (
 	"four-check-management-system/server/internal/reportoutput"
 	"four-check-management-system/server/internal/storage"
 	"four-check-management-system/server/internal/store"
+	"four-check-management-system/server/internal/studentauth"
 	"four-check-management-system/server/internal/workflow"
 )
 
@@ -55,11 +59,32 @@ func main() {
 		log.Fatal("invalid MinIO configuration")
 	}
 	storageService := storage.NewService(db, objectStorage, storageConfig.MaxFileSize)
-	svc := auth.NewService(db, db, []byte(mustEnv("JWT_SECRET")), 15*time.Minute, 7*24*time.Hour)
+	jwtSecret := []byte(mustEnv("JWT_SECRET"))
+	svc := auth.NewService(db, db, jwtSecret, 15*time.Minute, 7*24*time.Hour)
+	var studentService *studentauth.Service
+	studentDefault, configured := os.LookupEnv("STUDENT_DEFAULT_PASSWORD")
+	if configured {
+		if utf8.RuneCountInString(studentDefault) < 12 || len(studentDefault) > 72 {
+			log.Fatal("invalid STUDENT_DEFAULT_PASSWORD length")
+		}
+		var modelReady bool
+		if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('public.student_accounts') IS NOT NULL AND to_regclass('public.student_sessions') IS NOT NULL AND to_regclass('public.student_refresh_history') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='audit_logs' AND column_name='student_actor_id') AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.students') AND tgname='student_eligibility_revoke_sessions' AND NOT tgisinternal)`).Scan(&modelReady); err != nil || !modelReady {
+			log.Fatal("student account schema is not ready; apply migration 090")
+		}
+		mac := hmac.New(sha256.New, jwtSecret)
+		_, _ = mac.Write([]byte("four-check-student-session-v1"))
+		studentService = studentauth.New(store.StudentAuthStore{DB: db}, mac.Sum(nil), 15*time.Minute, 7*24*time.Hour, studentDefault)
+	} else {
+		log.Print("student account capability disabled: STUDENT_DEFAULT_PASSWORD is not configured")
+	}
 	if _, err := svc.BootstrapAdmin(ctx, envOr("BOOTSTRAP_ADMIN_LOGIN", "admin"), envOr("BOOTSTRAP_ADMIN_NAME", "系统管理员"), mustEnv("BOOTSTRAP_ADMIN_PASSWORD")); err != nil {
 		log.Fatal(err)
 	}
 	services := newApplicationServices(db, storageService, storageConfig.MaxFileSize)
+	services.StudentAuth = studentService
+	if studentService != nil {
+		services.StudentAdmin = studentauth.NewAdmin(store.StudentAuthStore{DB: db}, studentDefault)
+	}
 	services.PostgresReady = db
 	services.ObjectStorageReady = objectStorage
 	r := httpapi.NewRouter(svc, os.Getenv("COOKIE_SECURE") == "true", services)

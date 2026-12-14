@@ -1,5 +1,10 @@
 # 腾讯云 IP 试运行部署
 
+### 双端镜像升级
+
+使用当前发行包的 Compose 和 nginx.conf，并同步更新 API、090 迁移和 Web 镜像。旧更新器只更换镜像时不会同步挂载配置。通过运行环境提供 STUDENT_DEFAULT_PASSWORD，HTTPS 入口设 COOKIE_SECURE=true。检查 /student/、/student/me、管理端原深链和匿名刷新。需暂停学生端时只读挂载发行包内 student-off.conf 至 Web 容器的 /etc/nginx/student-switch/off.conf，重建 Web 后确认学生路径和学生 API 返回 503。再移除学生密码配置、重建 API，保留数据和审计。
+
+
 适用：Ubuntu 22.04 x86_64、Docker 27 / Compose 2.32、直接访问 HTTP 8088。
 这是虚构数据试运行配置，不是生产 HTTPS 配置；Cookie Secure 关闭，MinIO 仅在容器内部使用 HTTP。
 保留已有 MySQL、PostgreSQL、OpenResty，不绑定它们的宿主机端口。

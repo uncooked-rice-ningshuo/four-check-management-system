@@ -79,8 +79,9 @@ services:
     build: ./server
     environment:
       DATABASE_URL: postgres://four_check:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/four_check?sslmode=disable
+      STUDENT_DEFAULT_PASSWORD:
       JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-before-production-1234}
-      COOKIE_SECURE: "false"
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       BOOTSTRAP_ADMIN_LOGIN: ${BOOTSTRAP_ADMIN_LOGIN:-admin}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-系统管理员}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?请在 .env 中设置初始管理员密码}

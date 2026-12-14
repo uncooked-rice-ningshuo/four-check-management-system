@@ -15,7 +15,7 @@ fi
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
   -f deploy/ip-trial/Dockerfile.api -t four-check-api:ip-trial-20260922 .
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
-  -f deploy/ip-trial/Dockerfile.web -t four-check-web:ip-trial-20260922 .
+  --build-arg "WEB_BUILD_MODE=${WEB_BUILD_MODE:-production}" -f deploy/ip-trial/Dockerfile.web -t four-check-web:ip-trial-20260922 .
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
   -f deploy/ip-trial/Dockerfile.minio -t four-check-minio:RELEASE.2025-10-15T17-29-55Z .
 docker pull --platform linux/amd64 registry-1.docker.io/library/postgres:16-alpine
@@ -37,6 +37,7 @@ done
 mkdir -p "$root/output/releases"
 stage="$(mktemp -d "$root/output/releases/ip-trial-XXXXXXXX")"
 cp deploy/ip-trial/{compose.yaml,nginx.conf,init-env.py,preflight.py,README.md} "$stage/"
+cp deploy/student-off.conf "$stage/"
 cp -R server/migrations "$stage/migrations"
 cp server/scripts/migrate.sh server/minio/app-policy.json "$stage/"
 git rev-parse HEAD > "$stage/source-commit.txt"

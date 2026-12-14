@@ -54,9 +54,44 @@ docker compose up --build
 
 全新 Compose 环境不会自动发布 Excel 导入模板；需在对应环境单独发布模板。
 
+### 学生账号本地联调
+
+先在隔离库执行到 `090_student_accounts.sql`，再通过服务端进程环境注入 `STUDENT_DEFAULT_PASSWORD` 并启动 API。设置值至少 12 个字符且 UTF-8 编码不超过 72 字节，不放入前端环境、源码或日志。未设置时管理端仍可启动，学生认证接口返回 503。显式配置无效或缺少对应表时 API 拒绝启动。
+
+学生从启用且在读的档案自主激活，初始密码由学生设置。统一默认密码仅供管理员线下核验后单人重置使用。重置保留禁用状态，撤销所有已有会话，下次登录必须改密。统一密码存在被他人抢先使用的风险。学生端仅返回脱敏身份和账号状态。详见[学生账号方案](docs/plans/2026-12-13-phase-5-1-foundations.md)。
+
+**区分宿主机与 Compose 启动。** 直接执行 `go run ./cmd/api` 不会自动加载根目录的 `.env`。在保留现有数据库、JWT、MinIO 等配置的启动终端或 IDE 中，将 `STUDENT_DEFAULT_PASSWORD` 作为环境变量传入，再重新启动 API。使用 Compose 时在本地 `.env` 设置该变量，重新创建 api 容器后生效。仅修改文件不会改变已运行进程。无需启用学生账号时省略该变量，不能将其置空。
+
+学生端首次访问会尝试恢复会话。未携带学生刷新 Cookie 时返回 401 是正常匿名状态。若返回 503 且错误码为 `STUDENT_AUTH_UNAVAILABLE`，表示当前 API 没启用学生认证，检查上面的启动配置及代理目标。`/health/ready` 成功不能单独证明这项可选能力已启用。以下命令从本地 5174 学生开发入口验证，不发送凭据，端口应替换为实际端口。
+
+```bash
+curl --noproxy '*' -i -X POST -H 'Origin: http://localhost:5174' http://localhost:5174/api/v1/student/auth/refresh
+```
+
+在仓库根目录运行 `pnpm dev:student`，打开开发服务器下的 `/student/login`。本地开发代理保留浏览器 Host，转发到本机 API。运行 `pnpm lint:student && pnpm test:student && pnpm build:student` 检查学生端。同域入口及回退见下文。
+
+### 管理端与学生端同域部署
+
+两套 Web 镜像都包含管理端和学生端。管理端保留根路径，学生端使用 `/student/`，访问 `/student` 时保留查询参数并补尾斜杠。两端静态资源分别位于 `/assets/` 和 `/student/assets/`。普通模式执行 `pnpm build:student`，学校网关执行 `pnpm build:student:webvpn`，并用 `node apps/web/scripts/verify-build.mjs webvpn student` 检查经典脚本入口。普通模式将命令的 webvpn 换成 production。
+
+在项目根目录使用本地镜像运行隔离检查，不读取业务库。以下命令使用临时请求头回显服务验证路由、资源 404、端口和回退，实际认证另测。
+
+```bash
+docker build -f apps/web/Dockerfile -t four-check-local:production .
+python3 deploy/verify-frontends.py four-check-local:production production
+docker build -f deploy/ip-trial/Dockerfile.web --build-arg WEB_BUILD_MODE=webvpn -t four-check-local:ip-webvpn .
+python3 deploy/verify-frontends.py four-check-local:ip-webvpn webvpn --ip-trial
+```
+
+- HTTPS 生产入口配置 `COOKIE_SECURE=true`，保持外部 Host 和 Origin 一致。普通 Compose 默认不信任转发头，API 可能按同一个代理地址限流。多人试用前给 Web 代理分配稳定地址，并将 `TRUSTED_PROXY_CIDRS` 限定为该代理的 /32，核验实际来源，禁止信任所有客户端地址。IP 试用已有固定代理地址。经过额外网关时另行核对可信代理链。
+- IP 试用升级同时更新匹配版本的 API、迁移、Web 镜像、Compose 和挂载的 nginx.conf。单换镜像不会更新宿主机挂载。首访检查匿名刷新 401、无学生服务配置时 503，以及双身份登录与独立退出。
+- 紧急回退时将 [student-off.conf](deploy/student-off.conf) 只读挂载到 Web 容器的 `/etc/nginx/student-switch/off.conf`，重建 Web 容器，确认学生入口及学生 API 返回 503、管理端仍可访问。再移除 API 进程的学生重置密码配置并重建 API，确认直接请求学生认证也返回 503。保留 090、账号及审计，不回滚数据。恢复时先确认 API 可用，再撤销挂载并重建 Web。
+
 ## 开发与检查
 
 从旧目录升级前，请先将本地的 `web/.env.midscene.local` 等未跟踪配置备份到仓库外，切换后按需恢复到 `apps/web/`。浏览器回归脚本直接使用 `apps/web/`，报告保存在根目录的 `output/`。
+
+共享基础能力位于 `packages/`：utils、contracts、http-client 和 design-tokens 通过公开入口供管理端使用；认证会话仍由管理端持有。在根目录执行 `pnpm lint:web` 和 `pnpm test:web` 可同时检查共享包。品牌色和字体以 `packages/design-tokens/src/tokens.css` 为准，Web 通过 Vite 的 `?raw` 导入向主题提供同一组值。
 
 前端使用仓库声明的 `pnpm@11.7.0`。执行前先核对本机 Node.js 和 pnpm 版本；版本不一致时先定位工具链，再安装依赖或运行检查。后端使用 Go 1.25 或更新版本。
 
@@ -105,10 +140,18 @@ CODEGRAPH_TELEMETRY=0 npx --yes --package=@colbymchenry/codegraph@1.6.2 codegrap
 CODEGRAPH_TELEMETRY=0 npx --yes --package=@colbymchenry/codegraph@1.6.2 codegraph status
 ```
 
+## Refero 设计参考
+
+项目的 `.codex/config.toml` 已登记 [Refero MCP](https://refero.design/mcp)。在信任本仓库的 Codex 中重新加载项目或新开会话，运行 `codex mcp get refero` 核对配置。首次连接按浏览器提示完成 OAuth，必要时运行 `codex mcp login refero`。凭据保留在本机。以能检索通用任务、打开参考并取得画面为实际连通标准。参考[官方接入说明](https://github.com/referodesign/refero_skill)及[三端设计规范](Design.md#refero-参考与三端规范)。
+
+该连接仅供开发阶段设计研究。前端构建、生产部署、学生登录及未来办公 Agent 均独立于该连接。
+
 ## 仓库结构
 
 ```text
-apps/web/             React 前端
+apps/web/             React 管理端
+apps/student/         响应式学生账号 H5
+packages/             工具、接口契约、HTTP 传输及品牌变量
 server/cmd/api/       Go API 入口
 server/internal/      认证、权限、检查、通报和存储等业务模块
 server/migrations/    只追加的数据库迁移

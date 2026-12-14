@@ -1018,6 +1018,7 @@ VALUES
                         for index in range(2):
                             values = [f'00000{index+1}', f'E2E student {"A" if index == 0 else "B"}', 'E2E class', 'E2E course', fixture['date'], '08:00', '1-2', '2', 'E2E building 101', 'E2E import']
                             if kind != 'valid': values[5] = '10:00'
+                            if template_type == 'ATTENDANCE_RATE': values = values[:3] + [fixture['date'], 'E2E course', '1-2' if kind == 'valid' else '3-4', '2', 'E2E building 101', 'E2E import']
                             if template_type == 'MORNING_ATTENDANCE': values = values[:3] + [fixture['date'], 'E2E import']
                             if template_type == 'LATE_RETURN': values = values[:3] + [fixture['date'], '23:05:00', f'E2E dorm area E2E dorm building {101+index}', 'E2E import']
                             if template_type == 'DORMITORY_HYGIENE': values = [f'E2E dorm area E2E dorm building {101+index}', fixture['date'], '', '首轮', '优秀' if index == 0 else '不合格', 'E2E class', '' if index == 0 else '000001', '' if index == 0 else '地面', '对象检查', 'E2E import']

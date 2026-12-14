@@ -6,6 +6,8 @@
 
 Agent 启动时须阅读[项目界面设计规范](Design.md)。实现或修改 HTML、CSS 或客户端 JavaScript 前，先调用 `$modern-web-guidance` 查询相关 Web 平台实践。设计或评审页面与组件时，调用 `$impeccable` 检查布局、交互与可访问性；打磨现有界面、处理模板化视觉或冗余文案时，调用 `$unslop`。应用技能建议时以项目设计规范为准。
 
+新增页面、重设布局或设计跨端流程时，按 [Refero 参考与三端规范](Design.md#refero-参考与三端规范)先查同类任务，再记录采用理由与验证结果。优先使用项目 Refero MCP。未授权时使用可访问的参考和现有界面，注明未核对项。仅使用匿名通用检索词。
+
 ## 1. Agent 职责与优先级
 
 你是在本项目中工作的全栈工程 Agent。按以下顺序做取舍：
@@ -48,7 +50,7 @@ pnpm lint                        # ESLint 检查
 pnpm build                       # TypeScript 检查和生产构建
 ```
 
-前端运行时代码有改动时，交付前至少运行 `pnpm lint && pnpm test && pnpm build`。
+前端运行时代码有改动时，交付前至少运行 `pnpm lint && pnpm test && pnpm build`。根目录的 `lint:web` 和 `test:web` 也覆盖共享包；应用只从包公开入口消费，身份状态保留在各应用。
 
 执行前核对 `node --version`、`pnpm --version`、`apps/web/package.json` 的 `packageManager` 与锁文件；不一致时先记录并定位工具链，不擅自换包管理器、安装依赖或重写锁文件。聚焦命令必须从实际输出确认命中了目标文件；未结束、中断、超时、SKIP 和缓存命中分别说明，不把“没有看到失败”当作通过。
 
@@ -94,6 +96,7 @@ apps/web/                    React + TypeScript 前端
   src/shared/styles/         全局样式和设计 Token
   src/shared/utils/          无副作用通用工具
   src/test/                  前端测试公共配置
+packages/                    共享工具、契约、无状态传输与设计变量
 server/                      Go API 服务
   cmd/api/                   服务入口
   internal/auth/             认证领域与服务
@@ -118,7 +121,7 @@ docs/plans/                  技术方案与实施计划
 - 前端目录依赖方向：`app → pages → features → entities → shared`。下层不得反向引用上层，`shared` 不得依赖任何具体业务页面或 feature。
 - `pages` 只做路由级编排；`features/<业务>` 只放可复用业务用例/规则，可按 `api/model/ui/hooks` 分层；领域类型进入 `entities`；全局 Provider 和路由守卫进入 `app`；通用 HTTP、布局、组件、Hook、样式和工具进入 `shared`。
 - 禁止因为文件都与同一业务有关，就把页面、API Client、Context、领域类型和公共工具全部堆入 `features/<业务>`。新增文件前先判断它的复用范围和依赖方向。
-- `shared/api/httpClient` 是 HTTP 传输、Access Token 注入和统一错误的唯一入口；页面不得直接调用 `fetch`，端点 Client 不得重复实现传输层逻辑。
+- 各应用的 `shared/api/httpClient` 是业务请求的唯一入口，应用管理凭据、刷新和重放，`@four-check/http-client` 负责无状态传输及统一错误解析；页面不得直接调用 `fetch`，端点 Client 不得重复实现传输层逻辑。
 - 前端按钮/菜单显隐只改善体验，不是安全边界；后端必须重复执行权威鉴权和校验。
 - “导入”“审核”“统计”是具体业务或通报流程中的能力，不得擅自提升为一级导航。
 - 部门与检查类型关系来自配置，禁止把学习部、文体部、宿管部等映射写死在业务代码中。

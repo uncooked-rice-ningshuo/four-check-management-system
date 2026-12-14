@@ -8,6 +8,11 @@
     "lint:web": "pnpm --filter four-check-management-web lint",
     "build:web": "pnpm --filter four-check-management-web build",
     "build:webvpn": "pnpm --filter four-check-management-web build:webvpn",
-    "test:browser": "pnpm --filter four-check-management-web test:browser"
+    "test:browser": "pnpm --filter four-check-management-web test:browser",
+    "dev:student": "pnpm --filter four-check-management-student dev",
+    "build:student": "pnpm --filter four-check-management-student build",
+    "build:student:webvpn": "pnpm --filter four-check-management-student build --mode webvpn",
+    "lint:student": "pnpm --filter four-check-management-student lint",
+    "test:student": "pnpm --filter four-check-management-student test"
   }
 }

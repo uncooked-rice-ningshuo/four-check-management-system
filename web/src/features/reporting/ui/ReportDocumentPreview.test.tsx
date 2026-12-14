@@ -34,13 +34,15 @@ describe('ReportDocumentPreview', () => {
     expect(screen.getByText('第一页，共一页', { exact: false })).toBeVisible()
   })
 
-  it('renders 方正小标宋简体 font stack in preview', () => {
+  it('renders 方正小标宋简体 and 仿宋_GB2312 font stacks in preview', () => {
     render(<ReportDocumentPreview
       document={{ type: 'doc', content: [
         { type: 'paragraph', attrs: { style: 'title', textAlign: 'center' }, content: [{ type: 'text', text: '处分决定书', marks: [{ type: 'textStyle', attrs: { fontFamily: '方正小标宋简体', fontSize: '22pt' } }] }] },
+        { type: 'paragraph', attrs: { style: 'body', textAlign: 'left' }, content: [{ type: 'text', text: '正文内容', marks: [{ type: 'textStyle', attrs: { fontFamily: '仿宋_GB2312', fontSize: '16pt' } }] }] },
       ] }}
       types={[]}
     />)
     expect(screen.getByText('处分决定书').style.fontFamily).toContain('方正小标宋简体')
+    expect(screen.getByText('正文内容').style.fontFamily).toContain('仿宋_GB2312')
   })
 })

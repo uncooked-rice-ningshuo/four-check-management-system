@@ -9,6 +9,12 @@
 @font-face { font-family: SimHei; src: local("SimHei"), local("黑体"), local("Heiti SC"); }
 @font-face { font-family: KaiTi; src: local("KaiTi"), local("楷体"), local("Kaiti SC"), local("STKaiti"); }
 @font-face { font-family: FZXiaoBiaoSong; src: local("FZXiaoBiaoSong-B05S"), local("方正小标宋简体"), local("FZXBSJW--GB1-0"), local("FZXBSJW"); }
+@font-face {
+  font-family: FangSong_GB2312;
+  src: local("FangSong_GB2312"), local("仿宋_GB2312"), local("FangSong GB2312"), local("FangSong"), local("仿宋"),
+       url("/fonts/zhuque/ZhuqueFangsong-Regular.ttf") format("truetype");
+  font-display: swap;
+}
 
 :root {
   --brand-primary: #2563eb;

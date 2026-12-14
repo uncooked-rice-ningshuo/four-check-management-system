@@ -43,6 +43,21 @@ func TestClassroomHygieneAdapterUsesOneStudentAndRoomDayKey(t *testing.T) {
 	if err != nil || result.InvalidCount != 1 || !hasMorningError(result.Rows[1].Errors, ErrorDuplicateInBatch) {
 		t.Fatal(result, err)
 	}
+	// 批次内提示必须按「教室 + 责任人」描述，不能沿用宿舍类的「同一对象同一天」。
+	duplicateError := validationErrorByCode(result.Rows[1].Errors, ErrorDuplicateInBatch)
+	if duplicateError.Message != "第 6 行与第 5 行为同一教室同一责任学生同一天" ||
+		duplicateError.Suggestion != "同一教室同一责任学生每天只保留一条记录" {
+		t.Fatalf("批次内重复提示文案未按教室卫生口径: %+v", duplicateError)
+	}
+}
+
+func validationErrorByCode(values []ValidationError, code ErrorCode) ValidationError {
+	for _, v := range values {
+		if v.Code == code {
+			return v
+		}
+	}
+	return ValidationError{}
 }
 
 // 一个教室同一天可以由多名责任人分别打扫：同教室同日不同学生必须各自成立，

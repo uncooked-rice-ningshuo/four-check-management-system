@@ -48,7 +48,8 @@
 | `internal/inspection/validation.go` | 教室卫生的 `dedup_key` 拼接加入责任学生 |
 | `internal/inspection/catalog.json` | `duplicateKey` 增加 `responsibleStudentIds`，规则文案更新 |
 | `internal/store/hygiene_import.go` | 导入预览判重改为「教室 + 责任人」 |
-| `internal/importjob/hygiene_adapter.go` | 冲突提示改为「该教室当天已有该责任学生的卫生记录」 |
+| `internal/importjob/hygiene_adapter.go` | 冲突提示改为「该教室当天已有该责任学生的卫生记录」；批次内重复提示按类型分支（教室卫生为「同一教室同一责任学生同一天」） |
+| `internal/importjob/classroom_hygiene_template.go` | 模板说明由「每间教室每天只录入一条」改为「同一教室同一责任学生每天只录入一条，不同责任学生可分别录入」 |
 
 **前端**
 
@@ -63,7 +64,7 @@
 ## 5. 使用侧的影响
 
 - **手工录入**：同一教室同一天可以连续录多名学生；录到同一学生时仍会提示「相同检查记录已存在，请核对学生、日期及检查对象」
-- **Excel 导入**：同一文件里同教室同日不同学生视为两条有效记录；同学生重复仍在预览阶段标为 `DUPLICATE_IN_BATCH`；与库中已有记录冲突时提示改为按责任人描述
+- **Excel 导入**：模板说明与预览提示统一按「教室 + 责任人」表述；同一文件里同教室同日不同学生视为两条有效记录；同学生重复仍在预览阶段标为 `DUPLICATE_IN_BATCH`（提示「同一教室同一责任学生同一天」）；与库中已有记录冲突时提示改为按责任人描述
 - **列表与报表**：同日多条会逐条展示，不做合并
 - **统计口径**：不合格次数仍按记录条数累计（一条记录对应一名责任学生），与「次数落在责任人身上」的业务口径一致，本次**未改**报表逻辑
 - **编辑**：修改日期、教室或责任人后若与另一条记录撞同一身份，返回 409 `RECORD_ALREADY_EXISTS`

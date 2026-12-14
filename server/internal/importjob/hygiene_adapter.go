@@ -58,7 +58,15 @@ func validateHygieneImport(ctx context.Context, repository HygieneImportReposito
 		if len(checked.Errors) == 0 {
 			key := checked.Record.DedupKey
 			if previous, ok := seen[key]; ok {
-				checked.Errors = append(checked.Errors, validationError(ErrorDuplicateInBatch, "inspection_date", fmt.Sprintf("第 %d 行与第 %d 行为同一对象同一天", row.RowNo, previous), "每个检查对象每天只保留一条记录"))
+				// 教室卫生的唯一身份是「教室 + 责任人 + 日期」，批次内提示必须跟着说清，
+				// 不能沿用宿舍类「一个对象一天一条」的旧表述。
+				message := fmt.Sprintf("第 %d 行与第 %d 行为同一对象同一天", row.RowNo, previous)
+				suggestion := "每个检查对象每天只保留一条记录"
+				if scope.TypeCode == inspection.InspectionTypeClassroomHygiene {
+					message = fmt.Sprintf("第 %d 行与第 %d 行为同一教室同一责任学生同一天", row.RowNo, previous)
+					suggestion = "同一教室同一责任学生每天只保留一条记录"
+				}
+				checked.Errors = append(checked.Errors, validationError(ErrorDuplicateInBatch, "inspection_date", message, suggestion))
 			} else {
 				seen[key] = row.RowNo
 				if checked.Record.Duplicate != nil {

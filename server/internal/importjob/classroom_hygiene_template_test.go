@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"four-check-management-system/server/internal/inspection"
 	"github.com/xuri/excelize/v2"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,13 @@ func TestClassroomHygieneTemplateContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
+	instructions, err := book.GetCellValue("教室卫生导入", "A4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(instructions, "同一教室同一责任学生每天只录入一条") || strings.Contains(instructions, "每间教室每天只录入一条") {
+		t.Fatalf("导入模板说明未按责任人表述: %q", instructions)
+	}
 	fields := []string{"classroom_name", "inspection_date", "result", "responsible_class_names", "responsible_student_name", "responsible_student_no", "description", "remark"}
 	values := []string{"教学楼 101", "2026-10-01", "不合格", "示例班", "虚构学生", "000001", "对象检查", "备注"}
 	for i, field := range fields {

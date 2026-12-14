@@ -129,7 +129,7 @@ type IntroductionFont struct {
 
 var wordColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-var allowedIntroductionFonts = map[string]bool{"仿宋": true, "宋体": true, "黑体": true, "楷体": true, "微软雅黑": true, "华文新魏": true, "方正小标宋简体": true}
+var allowedIntroductionFonts = map[string]bool{"仿宋": true, "仿宋_GB2312": true, "宋体": true, "黑体": true, "楷体": true, "微软雅黑": true, "华文新魏": true, "方正小标宋简体": true}
 
 // Word stores font sizes in half-points; this map also defines the accepted presets.
 var wordFontHalfPoints = map[string]int{

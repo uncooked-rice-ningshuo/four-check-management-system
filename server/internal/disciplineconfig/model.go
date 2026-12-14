@@ -49,12 +49,11 @@ type Version struct {
 }
 
 type Group struct {
-	ViolationName string `json:"violationName,omitempty"`
-	Key           string `json:"key"`
-	Name          string `json:"name"`
-	Unit          string `json:"unit"`
-	Terms         []Term `json:"terms"`
-	Tiers         []Tier `json:"tiers"`
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Unit  string `json:"unit"`
+	Terms []Term `json:"terms"`
+	Tiers []Tier `json:"tiers"`
 }
 
 type Term struct {

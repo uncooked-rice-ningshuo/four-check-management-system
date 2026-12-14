@@ -403,7 +403,7 @@ export function DisciplineConfigPage({ mode = 'edit', canEdit, canPublish }: { m
     setGroups(previous.groups, ['groups'])
     messageApi.success('已撤销最近一次归组调整')
   }
-  const setGroupField = (group: DisciplineGroup, field: 'name'|'unit'|'violationName', value: string) => {
+  const setGroupField = (group: DisciplineGroup, field: 'name' | 'unit', value: string) => {
     const groupIndex = groups.findIndex((item) => item.key === group.key)
     const patch = { [field]:value }
     setUndoGroups([])
@@ -698,7 +698,7 @@ export function DisciplineConfigPage({ mode = 'edit', canEdit, canPublish }: { m
           <div className="discipline-formula-layout">
             <nav className="discipline-group-nav" aria-label="选择累计项">{groups.map((group) => <Button key={group.key} block type={group.key === selectedGroup?.key ? 'primary' : 'default'} onClick={() => setSelectedGroupKey(group.key)}><span className="discipline-group-nav-label">{group.name}</span><span className="discipline-group-nav-meta">包含 {group.terms.length} 项检查 · {formulaNeedsReview.has(group.key) ? '需重审公式' : '公式已确认'}</span></Button>)}</nav>
             {selectedGroup && <Card title={`累计项：${selectedGroup.name}`} className="discipline-formula-editor">
-              <Form layout="vertical"><Form.Item label="文书违纪事实名称"><Input disabled={!editable} maxLength={120} value={selectedGroup.violationName} onChange={event=>setGroupField(selectedGroup,'violationName',event.target.value)}/></Form.Item><Form.Item label="统一计量单位" {...fieldError(`groups[${groups.findIndex((group) => group.key === selectedGroup.key)}].unit`)}><Input id={fieldControlId(`groups[${groups.findIndex((group) => group.key === selectedGroup.key)}].unit`)} disabled={!editable} value={selectedGroup.unit} placeholder="例如：次、学时" onChange={(event) => setGroupField(selectedGroup, 'unit', event.target.value)} /></Form.Item></Form>
+              <Form layout="vertical"><Form.Item label="统一计量单位" {...fieldError(`groups[${groups.findIndex((group) => group.key === selectedGroup.key)}].unit`)}><Input id={fieldControlId(`groups[${groups.findIndex((group) => group.key === selectedGroup.key)}].unit`)} disabled={!editable} value={selectedGroup.unit} placeholder="例如：次、学时" onChange={(event) => setGroupField(selectedGroup, 'unit', event.target.value)} /></Form.Item></Form>
               {selectedGroup.terms.map((term, termIndex) => <div className="discipline-term-row" key={term.inspectionTypeId}>
                 <Typography.Text strong>{termIndex ? (term.operator === '+' ? '加' : '减') : '首项'} · {term.inspectionTypeName}</Typography.Text>
                 <Form layout="vertical" className="discipline-term-fields">

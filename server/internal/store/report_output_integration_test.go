@@ -123,12 +123,8 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		}
 		entry.TierCode = "SECOND"
 		entry.SourceTemplateID = list[0].TemplateID
-		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); !errors.Is(err, reportoutput.ErrTemplateUnchanged) {
-			t.Fatalf("unchanged copy: %v", err)
-		}
-		entry.Document = json.RawMessage(`{"schemaVersion":2,"orientation":"landscape","content":[{"type":"paragraph","attrs":{"border":"topBottom"},"content":[{"type":"templateField","attrs":{"key":"discipline.studentName"}}]}]}`)
 		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("unchanged copy should succeed: %v", err)
 		}
 		list, err = store.ListDocumentTemplates(ctx)
 		if err != nil || list[1].Revision != 1 || list[0].TemplateID == list[1].TemplateID {
@@ -136,13 +132,27 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		}
 		oldSource := list[0]
 		updated := oldSource
-		updated.Document = entry.Document
+		updated.Document = json.RawMessage(`{"schemaVersion":2,"orientation":"landscape","content":[{"type":"paragraph","attrs":{"border":"topBottom"},"content":[{"type":"templateField","attrs":{"key":"discipline.studentName"}}]}]}`)
 		if err := store.SaveDocumentTemplate(ctx, updated, audit.Metadata{ActorID: actorID}); err != nil {
 			t.Fatal(err)
 		}
 		entry.Revision = 1
 		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); !errors.Is(err, reportoutput.ErrConfigConflict) {
 			t.Fatalf("superseded source: %v", err)
+		}
+		list, err = store.ListDocumentTemplates(ctx)
+		if err != nil || list[0].Revision != 2 {
+			t.Fatalf("updated source revision: %+v %v", list, err)
+		}
+		overwrite := list[1]
+		overwrite.SourceTemplateID = list[0].TemplateID
+		overwrite.Document = list[0].Document
+		if err := store.SaveDocumentTemplate(ctx, overwrite, audit.Metadata{ActorID: actorID}); err != nil {
+			t.Fatalf("reuse onto configured tier should succeed: %v", err)
+		}
+		list, err = store.ListDocumentTemplates(ctx)
+		if err != nil || list[1].Revision != 2 || list[0].TemplateID == list[1].TemplateID {
+			t.Fatalf("overwritten tier copy: %+v %v", list, err)
 		}
 
 	})
@@ -222,6 +232,9 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 			}
 			if preview.Fields["discipline.authorityNumber"] != "快照文号" || preview.Fields["discipline.clauseReference"] != "快照条款" {
 				t.Fatal("wrong evidence source", preview.Fields)
+			}
+			if preview.Fields["discipline.group"] != "晚自习累计" || preview.Fields["discipline.violationName"] != "晚自习累计" {
+				t.Fatal("violationName should alias group name", preview.Fields)
 			}
 			if err := reportoutput.ValidateGeneratedFile("WORD", data); err != nil {
 				t.Fatal(err)

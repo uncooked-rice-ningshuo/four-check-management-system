@@ -183,8 +183,6 @@ func (h *handler) writeOutputError(c *gin.Context, err error) {
 		writeError(c, http.StatusUnprocessableEntity, "DISCIPLINE_TEMPLATE_FIELD_RETIRED", "旧依据字段已停用，请改用文书依据和依据条款")
 	case errors.Is(err, reportoutput.ErrDisciplineBasisRetired):
 		writeError(c, http.StatusConflict, "DISCIPLINE_BASIS_RETIRED", "此处分所用规则已失效，无法再次生成文书")
-	case errors.Is(err, reportoutput.ErrTemplateUnchanged):
-		writeError(c, http.StatusUnprocessableEntity, "TEMPLATE_EDIT_REQUIRED", "请先修改来源模板的正文、字段或版式，再启用")
 	case errors.Is(err, reportoutput.ErrConfigConflict):
 		writeError(c, http.StatusConflict, "REPORT_OUTPUT_CONFIG_CONFLICT", "输出设置已更新，请刷新后重试")
 	case errors.Is(err, reportoutput.ErrIssueDateMissing):

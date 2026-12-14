@@ -335,7 +335,9 @@ func detailDuplicateKey(code string, c DetailContext, v map[string]json.RawMessa
 		case InspectionTypeDormitoryHygiene:
 			parts = append(parts, detailString(v, "dormitoryId"), r.Date)
 		case InspectionTypeClassroomHygiene:
-			parts = append(parts, detailString(v, "classroomId"), r.Date)
+			// 一个教室同一天可由多名责任人分别打扫，唯一身份必须同时包含教室与责任人；
+			// 该顺序与迁移 090（原 089）中 dedup_key 的重算顺序逐字节一致。
+			parts = append(parts, detailString(v, "classroomId"), r.Date, detailArrayFirst(v, "responsibleStudentIds"))
 		case InspectionTypePublicDormitoryHygiene:
 			parts = append(parts, detailArrayFirst(v, "responsibleDormitoryIds"), r.Date)
 		}

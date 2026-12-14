@@ -37,6 +37,10 @@ func TestDormitoryHygieneAdapterKeepsOneResponsibleStudentAndRejectsRecheck(t *t
 	if err != nil || result.ValidCount != 1 || result.InvalidCount != 1 || !hasMorningError(result.Rows[1].Errors, ErrorDuplicateInBatch) {
 		t.Fatal(result, err)
 	}
+	// 宿舍卫生仍是一个对象一天一条，批次内提示保持旧口径。
+	if message := validationErrorByCode(result.Rows[1].Errors, ErrorDuplicateInBatch).Message; message != "第 6 行与第 5 行为同一对象同一天" {
+		t.Fatalf("宿舍卫生批次内重复提示被误改为: %q", message)
+	}
 	record := result.Rows[0].Record
 	var details inspection.DormitoryHygieneDetails
 	if err := json.Unmarshal(record.Input.Details, &details); err != nil {

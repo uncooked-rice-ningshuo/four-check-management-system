@@ -33,4 +33,14 @@ describe('ReportDocumentPreview', () => {
     expect(screen.getByText('第八周', { exact: false })).toBeVisible()
     expect(screen.getByText('第一页，共一页', { exact: false })).toBeVisible()
   })
+
+  it('renders 方正小标宋简体 font stack in preview', () => {
+    render(<ReportDocumentPreview
+      document={{ type: 'doc', content: [
+        { type: 'paragraph', attrs: { style: 'title', textAlign: 'center' }, content: [{ type: 'text', text: '处分决定书', marks: [{ type: 'textStyle', attrs: { fontFamily: '方正小标宋简体', fontSize: '22pt' } }] }] },
+      ] }}
+      types={[]}
+    />)
+    expect(screen.getByText('处分决定书').style.fontFamily).toContain('方正小标宋简体')
+  })
 })

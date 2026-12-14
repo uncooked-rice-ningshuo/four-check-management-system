@@ -37,8 +37,8 @@ const fontSizeOptions = [
   {label:'中文字号',options:Object.entries(chineseFontSizes).map(([name,points])=>({value:name,label:name+' · '+points+' 磅'}))},
   {label:'数字字号（磅）',options:sizes.map(size=>({value:size,label:size.replace('pt','')}))},
 ]
-const fonts = ['仿宋', '宋体', '黑体', '楷体', '微软雅黑', '华文新魏']
-const fontStacks: Record<string, string> = { 仿宋: "FangSong, '仿宋', serif", 宋体: "SimSun, '宋体', serif", 黑体: "SimHei, '黑体', sans-serif", 楷体: "KaiTi, '楷体', serif", 微软雅黑: "'Microsoft YaHei', '微软雅黑', sans-serif", 华文新魏: "STXinwei, '华文新魏', serif" }
+const fonts = ['仿宋', '宋体', '黑体', '楷体', '微软雅黑', '华文新魏', '方正小标宋简体']
+const fontStacks: Record<string, string> = { 仿宋: "FangSong, '仿宋', serif", 宋体: "SimSun, '宋体', serif", 黑体: "SimHei, '黑体', sans-serif", 楷体: "KaiTi, '楷体', serif", 微软雅黑: "'Microsoft YaHei', '微软雅黑', sans-serif", 华文新魏: "STXinwei, '华文新魏', serif", 方正小标宋简体: "FZXiaoBiaoSong, '方正小标宋简体', 'FZXiaoBiaoSong-B05S', SimSun, '宋体', serif" }
 const defaultFont = (style?: string) => style === 'title' ? '华文新魏' : ['subtitle', 'heading', 'heading1', 'heading2', 'heading3'].includes(style ?? '') ? '黑体' : '仿宋'
 const defaultSize = (style?: string) => style === 'title' ? '30pt' : style === 'subtitle' ? '20pt' : '15pt'
 
@@ -125,7 +125,10 @@ const RestrictedFontFamily = FontFamily.extend({
   addGlobalAttributes() {
     return [{ types: ['textStyle'], attributes: { fontFamily: {
       default: null,
-      parseHTML: element => fonts.find(font => element.style.fontFamily === font || element.style.fontFamily === fontStacks[font]) ?? null,
+      parseHTML: element => {
+        const family = element.style.fontFamily.replaceAll('"', "'")
+        return fonts.find(font => family === font || family === fontStacks[font]) ?? null
+      },
       renderHTML: attributes => fonts.includes(attributes.fontFamily) ? { style: `font-family: ${fontStacks[attributes.fontFamily]}` } : {},
     } } }]
   },

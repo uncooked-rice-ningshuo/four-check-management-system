@@ -8,6 +8,7 @@
 @font-face { font-family: SimSun; src: local("SimSun"), local("宋体"), local("Songti SC"); }
 @font-face { font-family: SimHei; src: local("SimHei"), local("黑体"), local("Heiti SC"); }
 @font-face { font-family: KaiTi; src: local("KaiTi"), local("楷体"), local("Kaiti SC"), local("STKaiti"); }
+@font-face { font-family: FZXiaoBiaoSong; src: local("FZXiaoBiaoSong-B05S"), local("方正小标宋简体"), local("FZXBSJW--GB1-0"), local("FZXBSJW"); }
 
 :root {
   --brand-primary: #2563eb;
@@ -1545,7 +1546,7 @@ body {
 }
 .report-intro-toolbar .report-intro-select { flex: 0 0 auto; }
 .report-intro-style-select { width: 92px; }
-.report-intro-font-select { width: 88px; }
+.report-intro-font-select { width: 118px; }
 .report-intro-size-select { width: 62px; }
 .report-intro-toolbar .report-intro-tool {
   flex: 0 0 auto;
@@ -1670,7 +1671,7 @@ body {
 .report-intro-toolbar .report-intro-toolbar-divider { height: 20px; margin-inline: 2px; }
 .report-intro-toolbar .ant-select { font-size: 12px; }
 .report-intro-style-select { width: 108px; }
-.report-intro-font-select { width: 86px; }
+.report-intro-font-select { width: 118px; }
 .report-intro-size-select { width: 64px; }
 .report-intro-toolbar .report-intro-insert { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: #344054; }
 .report-intro-inserts { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 2px; }

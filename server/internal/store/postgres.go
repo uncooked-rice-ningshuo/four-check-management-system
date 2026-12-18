@@ -305,6 +305,10 @@ func (p *Postgres) Create(ctx context.Context, a auth.Account, mutation audit.Mu
 			a.SystemRole, a.MustChangePassword, a.RequestedDepartmentID, a.RequestedOrgRoleID, a.CreatedAt)
 		return execErr
 	})
+	return mapAccountUniqueViolation(err)
+}
+
+func mapAccountUniqueViolation(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return auth.ErrStudentNoExists
@@ -374,7 +378,7 @@ func (p *Postgres) UpdateAccount(ctx context.Context, account auth.Account, muta
 		return execErr
 	})
 	if err != nil {
-		return auth.Account{}, err
+		return auth.Account{}, mapAccountUniqueViolation(err)
 	}
 	return updated, nil
 }

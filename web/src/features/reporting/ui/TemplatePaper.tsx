@@ -14,6 +14,7 @@ import { ReportFooterEditor } from './ReportFooterEditor'
 import { FooterLines } from './FooterLines'
 import { chineseReportNumber } from '../model/reportNumber'
 import { footerAlignment, footerTemplate } from '../model/reportFooter'
+import { DisciplineSealOverlay, normalizeSeal, PX_PER_MM, type DisciplineSealConfig } from './DisciplineSealOverlay'
 
 const pageSize = { portrait: [794, 1123], landscape: [1123, 794] } as const
 type Sheet = { orientation: WordTemplateDocument['orientation']; top: number }
@@ -97,6 +98,7 @@ export function TemplatePaper({editor,value,onChange,zoom,discipline,readOnly=fa
   const revealBreak = useRef(false)
   const host=useRef<HTMLDivElement>(null)
   const [sheets,setSheets]=useState<Sheet[]>([{orientation:firstOrientation,top:0}])
+  const [sealAnchor,setSealAnchor]=useState<{pos:number;seal:DisciplineSealConfig;left:number;top:number}|null>(null)
   useLayoutEffect(()=>{
     if(!editor || !host.current)return
     editor.registerPlugin(new Plugin({
@@ -135,6 +137,23 @@ export function TemplatePaper({editor,value,onChange,zoom,discipline,readOnly=fa
       }
       setLayout(rules.join('\n'))
       setSheets(old=>JSON.stringify(old)===JSON.stringify(pages)?old:pages)
+      let nextAnchor:{pos:number;seal:DisciplineSealConfig;left:number;top:number}|null=null
+      if(discipline){
+        let sealPos=-1, sealCfg:DisciplineSealConfig|null=null
+        editor.state.doc.forEach((node,offset)=>{
+          if(node.type.name==='paragraph' && node.attrs.seal && sealPos<0){
+            const parsed=normalizeSeal(node.attrs.seal)
+            if(parsed){sealPos=offset;sealCfg=parsed}
+          }
+        })
+        if(sealPos>=0 && sealCfg){
+          const dom=editor.view.nodeDOM(sealPos)
+          if(dom instanceof HTMLElement){
+            nextAnchor={pos:sealPos,seal:sealCfg,left:left+dom.offsetLeft,top:top+dom.offsetTop}
+          }
+        }
+      }
+      setSealAnchor(old=>JSON.stringify(old)===JSON.stringify(nextAnchor)?old:nextAnchor)
     }
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure)}
     measure()
@@ -145,7 +164,56 @@ export function TemplatePaper({editor,value,onChange,zoom,discipline,readOnly=fa
     editor.on('transaction',onTransaction)
     const observer=new ResizeObserver(schedule);observer.observe(body)
     return ()=>{editor.unregisterPlugin(glyphLayoutKey);editor.off('transaction',onTransaction);observer.disconnect();cancelAnimationFrame(frame)}
-  },[editor,firstOrientation,bodyId,horizontal,top,bottom])
+  },[editor,firstOrientation,bodyId,horizontal,top,bottom,left,discipline])
+  function updateSeal(next:DisciplineSealConfig|null) {
+    if (!editor || !sealAnchor) return
+    const oldNode = editor.state.doc.nodeAt(sealAnchor.pos)
+    if (!oldNode || oldNode.type.name !== 'paragraph') return
+    if (!next) {
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(sealAnchor.pos, undefined, {...oldNode.attrs, seal:null}))
+      return
+    }
+    const sealTopPx = sealAnchor.top + next.yMm * PX_PER_MM
+    const sealLeftPx = sealAnchor.left + next.xMm * PX_PER_MM
+    const sealCenterY = sealTopPx + (next.sizeMm * PX_PER_MM) / 2
+    let bestPos = sealAnchor.pos
+    let bestLeft = sealAnchor.left
+    let bestTop = sealAnchor.top
+    let bestDist = Infinity
+    editor.state.doc.forEach((node, offset) => {
+      if (node.type.name !== 'paragraph') return
+      const dom = editor.view.nodeDOM(offset)
+      if (!(dom instanceof HTMLElement)) return
+      const pTop = top + dom.offsetTop
+      const pCenterY = pTop + dom.offsetHeight / 2
+      const dist = Math.abs(pCenterY - sealCenterY)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestPos = offset
+        bestLeft = left + dom.offsetLeft
+        bestTop = pTop
+      }
+    })
+    const tr = editor.state.tr
+    if (bestPos !== sealAnchor.pos) {
+      const targetNode = editor.state.doc.nodeAt(bestPos)
+      if (targetNode && targetNode.type.name === 'paragraph') {
+        const reanchored = normalizeSeal({
+          xMm: Math.round((sealLeftPx - bestLeft) / PX_PER_MM),
+          yMm: Math.round((sealTopPx - bestTop) / PX_PER_MM),
+          sizeMm: next.sizeMm,
+        })
+        if (reanchored) {
+          tr.setNodeMarkup(sealAnchor.pos, undefined, {...oldNode.attrs, seal:null})
+          tr.setNodeMarkup(bestPos, undefined, {...targetNode.attrs, seal:reanchored})
+          editor.view.dispatch(tr)
+          return
+        }
+      }
+    }
+    tr.setNodeMarkup(sealAnchor.pos, undefined, {...oldNode.attrs, seal:next})
+    editor.view.dispatch(tr)
+  }
   // ProseMirror's initial scroll precedes the page margins applied by React.
   useLayoutEffect(() => {
     if (!editor || !revealBreak.current) return
@@ -189,6 +257,7 @@ export function TemplatePaper({editor,value,onChange,zoom,discipline,readOnly=fa
         </>}
       </div>)}
       <EditorContent style={{top,left,width:paperWidth-horizontal}} id={bodyId} editor={editor} className="report-intro-content template-body" data-context={discipline?'discipline':'report'}/>
+      {discipline && sealAnchor && <DisciplineSealOverlay seal={sealAnchor.seal} anchorLeft={sealAnchor.left} anchorTop={sealAnchor.top} scale={scale} readOnly={readOnly} onChange={updateSeal} onRemove={()=>updateSeal(null)}/>}
     </div>
   </div>
   if (!readOnly) return paper

@@ -977,3 +977,17 @@ func TestImportedDraftRollbackUsesOriginalDepartment(t *testing.T) {
 		t.Fatalf("same-department rollback: %+v, %v", result, err)
 	}
 }
+
+func TestMapAccountUniqueViolation(t *testing.T) {
+	uniqueErr := &pgconn.PgError{Code: "23505", ConstraintName: "accounts_student_no_key"}
+	if got := mapAccountUniqueViolation(uniqueErr); !errors.Is(got, auth.ErrStudentNoExists) {
+		t.Fatalf("expected ErrStudentNoExists for 23505, got %v", got)
+	}
+	otherErr := &pgconn.PgError{Code: "23503", ConstraintName: "accounts_primary_department_id_fkey"}
+	if got := mapAccountUniqueViolation(otherErr); !errors.Is(got, otherErr) {
+		t.Fatalf("expected non-23505 pg error to pass through, got %v", got)
+	}
+	if got := mapAccountUniqueViolation(nil); got != nil {
+		t.Fatalf("expected nil to stay nil, got %v", got)
+	}
+}

@@ -497,7 +497,8 @@ const catalog: InspectionDefinition[] = [
       "weekId",
       "inspectionTypeId",
       "dormitoryId",
-      "date"
+      "date",
+      "responsibleStudentIds"
     ],
     "plannedActions": [
       "CREATE",
@@ -517,7 +518,7 @@ const catalog: InspectionDefinition[] = [
     ],
     "rules": [
       "One record represents exactly one responsible student and one responsible class.",
-      "Records are date-only; one inspected dormitory can have only one record per date, regardless of responsibility student.",
+      "Records are date-only; one inspected dormitory can have one record per date and responsible student, so several students may be recorded for the same dormitory on the same day.",
       "UNQUALIFIED requires free-text description; dictionary snippets are editable drafting aids, not controlled reason values."
     ]
   },
@@ -659,7 +660,8 @@ const catalog: InspectionDefinition[] = [
       "weekId",
       "inspectionTypeId",
       "responsibleDormitoryIds",
-      "date"
+      "date",
+      "responsibleStudentIds"
     ],
     "plannedActions": [
       "CREATE",
@@ -679,7 +681,7 @@ const catalog: InspectionDefinition[] = [
     ],
     "rules": [
       "One record represents exactly one responsible student and one responsible class.",
-      "Records are date-only; one responsibility dormitory can have only one record per date, regardless of responsibility student.",
+      "Records are date-only; one responsibility dormitory can have one record per date and responsible student, so several students may be recorded for the same responsibility dormitory on the same day.",
       "UNQUALIFIED requires free-text description; dictionary snippets are editable drafting aids, not controlled reason values."
     ]
   }

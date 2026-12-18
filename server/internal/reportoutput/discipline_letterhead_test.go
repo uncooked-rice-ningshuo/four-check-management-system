@@ -71,3 +71,35 @@ func TestDisciplineDocumentBasisRequiredWithoutPlaceholders(t *testing.T) {
 		t.Fatal("retired clause accepted")
 	}
 }
+
+func TestDisciplineTemplateSupportsFZXiaoBiaoSong(t *testing.T) {
+	raw := []byte(`{"schemaVersion":2,"content":[{"type":"paragraph","attrs":{"style":"title","textAlign":"center"},"content":[{"type":"text","text":"处分决定书","marks":[{"type":"textStyle","attrs":{"fontFamily":"方正小标宋简体","fontSize":"22pt"}}]}]},{"type":"paragraph","attrs":{"style":"body","textAlign":"left"},"content":[{"type":"text","text":"正文","marks":[{"type":"textStyle","attrs":{"fontFamily":"仿宋_GB2312","fontSize":"16pt"}}]}]}]}`)
+	if err := ValidateDisciplineTemplate(raw); err != nil {
+		t.Fatalf("expected 方正小标宋简体 and 仿宋_GB2312 to be accepted: %v", err)
+	}
+	data, err := RenderDisciplineDocument(raw, map[string]string{}, time.Unix(0, 0))
+	if err != nil {
+		t.Fatalf("render discipline document: %v", err)
+	}
+	word, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := word.Open("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents, err := io.ReadAll(file)
+	file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`<w:rFonts w:ascii="方正小标宋简体" w:eastAsia="方正小标宋简体"/>`,
+		`<w:rFonts w:ascii="仿宋_GB2312" w:eastAsia="仿宋_GB2312"/>`,
+	} {
+		if !strings.Contains(string(contents), expected) {
+			t.Fatalf("missing %s in document.xml: %s", expected, string(contents))
+		}
+	}
+}

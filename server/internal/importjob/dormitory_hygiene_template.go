@@ -15,5 +15,5 @@ var dormitoryHygieneImportFields = []TemplateField{
 
 // BuildDormitoryHygieneTemplate uses system names instead of internal UUIDs.
 func BuildDormitoryHygieneTemplate() ([]byte, error) {
-	return buildImportTemplate("宿舍卫生导入", "DORMITORY_HYGIENE_IMPORT", "填写说明：保留前四行，从第5行填写；每间宿舍每天只录入一条，不支持复查。日期YYYY-MM-DD。结果填优秀/合格/不合格；不合格须填写原因。每条记录填写一名责任学生班级、姓名和学号。原因为自由文本，不限定字典词条。", dormitoryHygieneImportFields)
+	return buildImportTemplateVersion("宿舍卫生导入", "DORMITORY_HYGIENE_IMPORT", DormitoryHygieneTemplateVersion, "填写说明：保留前四行，从第5行填写；同一宿舍同一责任学生每天只录入一条，不同责任学生可分别录入，不支持复查。日期YYYY-MM-DD。结果填优秀/合格/不合格；不合格须填写原因。每条记录填写一名责任学生班级、姓名和学号。原因为自由文本，不限定字典词条。", dormitoryHygieneImportFields)
 }

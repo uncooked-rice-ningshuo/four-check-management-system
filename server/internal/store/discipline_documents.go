@@ -98,8 +98,8 @@ func (p *Postgres) ProcessDisciplineDocument(ctx context.Context, id string, inp
 
 func processDocumentTx(ctx context.Context, tx pgx.Tx, id string, input reportoutput.DocumentRequest, meta audit.Metadata, export bool) (reportoutput.DocumentPreview, []byte, error) {
 	var result reportoutput.DocumentPreview
-	var ruleID, groupKey, tierCode string
-	err := tx.QueryRow(ctx, `SELECT b.template_id::text,d.rule_version_id::text,d.group_key,d.tier_code,jsonb_strip_nulls(jsonb_build_object(
+	var ruleID, templateRuleID, groupKey, tierCode string
+	err := tx.QueryRow(ctx, `SELECT coalesce(b.template_id::text,cb.template_id::text,''),coalesce(b.rule_id::text,cb.rule_id::text,''),d.rule_version_id::text,d.group_key,d.tier_code,jsonb_strip_nulls(jsonb_build_object(
  'discipline.issueNumber',(SELECT issue_number FROM discipline_issue_numbers WHERE case_id=d.id),'discipline.studentName',d.evidence->'student'->>'name','discipline.studentNumber',d.student_number,'discipline.class',d.evidence->'student'->>'class',
  'discipline.sex',d.evidence->'student'->>'sex','discipline.enrollmentYear',d.evidence->'student'->>'grade','discipline.major',d.evidence->'student'->>'major','discipline.classNumber',d.evidence->'student'->>'classNumber',
  'discipline.schoolYear',y.name,'discipline.semester',CASE s.code WHEN 'FIRST' THEN '第一学期' WHEN 'SECOND' THEN '第二学期' ELSE s.name END,'discipline.violationCount',(SELECT nullif(count(DISTINCT r->>'record'),0)::text FROM jsonb_array_elements(d.evidence->'sources') r),
@@ -108,8 +108,10 @@ func processDocumentTx(ctx context.Context, tx pgx.Tx, id string, input reportou
  FROM discipline_cases d JOIN discipline_rule_versions v ON v.id=d.rule_version_id AND NOT v.legacy_basis_retired JOIN semesters s ON s.id=d.semester_id JOIN academic_years y ON y.id=s.academic_year_id
  JOIN discipline_rule_groups g ON (g.version_id,g.group_key)=(d.rule_version_id,d.group_key)
  JOIN discipline_rule_tiers k ON k.group_id=g.id AND k.code=d.tier_code
- JOIN discipline_tier_template_bindings b ON (b.rule_id,b.group_key,b.tier_code)=(g.version_id,g.group_key,d.tier_code)
- WHERE d.id=$1 AND d.status='APPROVED' FOR SHARE OF d,b`, id).Scan(&result.TemplateID, &ruleID, &groupKey, &tierCode, &result.Fields)
+ LEFT JOIN discipline_tier_template_bindings b ON (b.rule_id,b.group_key,b.tier_code)=(g.version_id,g.group_key,d.tier_code)
+ LEFT JOIN discipline_rule_current c ON c.singleton=true
+ LEFT JOIN discipline_tier_template_bindings cb ON b.template_id IS NULL AND (cb.rule_id,cb.group_key,cb.tier_code)=(c.version_id,g.group_key,d.tier_code)
+ WHERE d.id=$1 AND d.status='APPROVED' FOR SHARE OF d`, id).Scan(&result.TemplateID, &templateRuleID, &ruleID, &groupKey, &tierCode, &result.Fields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var retired bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM discipline_cases d JOIN discipline_rule_versions v ON v.id=d.rule_version_id WHERE d.id=$1 AND d.status='APPROVED' AND v.legacy_basis_retired)`, id).Scan(&retired); err != nil {
@@ -123,11 +125,14 @@ func processDocumentTx(ctx context.Context, tx pgx.Tx, id string, input reportou
 	if err != nil {
 		return result, nil, err
 	}
+	if result.TemplateID == "" || templateRuleID == "" {
+		return result, nil, reportoutput.ErrDisciplineTemplateNotConfigured
+	}
 
 	if input.TemplateID != "" {
 		result.TemplateID = input.TemplateID
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text,revision,CASE WHEN id=$4 THEN document END FROM discipline_document_templates t JOIN discipline_tier_template_history h ON h.template_id=t.id WHERE h.group_key=$1 AND h.tier_code=$2 AND h.rule_id=$3 ORDER BY revision DESC`, groupKey, tierCode, ruleID, result.TemplateID)
+	rows, err := tx.Query(ctx, `SELECT id::text,revision,CASE WHEN id=$4 THEN document END FROM discipline_document_templates t JOIN discipline_tier_template_history h ON h.template_id=t.id WHERE h.group_key=$1 AND h.tier_code=$2 AND h.rule_id=$3 ORDER BY revision DESC`, groupKey, tierCode, templateRuleID, result.TemplateID)
 	if err != nil {
 		return result, nil, err
 	}

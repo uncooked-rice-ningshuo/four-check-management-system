@@ -58,13 +58,19 @@ func validateHygieneImport(ctx context.Context, repository HygieneImportReposito
 		if len(checked.Errors) == 0 {
 			key := checked.Record.DedupKey
 			if previous, ok := seen[key]; ok {
-				// 教室卫生的唯一身份是「教室 + 责任人 + 日期」，批次内提示必须跟着说清，
-				// 不能沿用宿舍类「一个对象一天一条」的旧表述。
-				message := fmt.Sprintf("第 %d 行与第 %d 行为同一对象同一天", row.RowNo, previous)
-				suggestion := "每个检查对象每天只保留一条记录"
-				if scope.TypeCode == inspection.InspectionTypeClassroomHygiene {
+				// 三类卫生检查的唯一身份均为「对象 + 责任人 + 日期」，按检查类型给出准确对象文案。
+				message := fmt.Sprintf("第 %d 行与第 %d 行为同一对象同一责任学生同一天", row.RowNo, previous)
+				suggestion := "同一对象同一责任学生每天只保留一条记录"
+				switch scope.TypeCode {
+				case inspection.InspectionTypeClassroomHygiene:
 					message = fmt.Sprintf("第 %d 行与第 %d 行为同一教室同一责任学生同一天", row.RowNo, previous)
 					suggestion = "同一教室同一责任学生每天只保留一条记录"
+				case inspection.InspectionTypeDormitoryHygiene:
+					message = fmt.Sprintf("第 %d 行与第 %d 行为同一宿舍同一责任学生同一天", row.RowNo, previous)
+					suggestion = "同一宿舍同一责任学生每天只保留一条记录"
+				case inspection.InspectionTypePublicDormitoryHygiene:
+					message = fmt.Sprintf("第 %d 行与第 %d 行为同一责任宿舍同一责任学生同一天", row.RowNo, previous)
+					suggestion = "同一责任宿舍同一责任学生每天只保留一条记录"
 				}
 				checked.Errors = append(checked.Errors, validationError(ErrorDuplicateInBatch, "inspection_date", message, suggestion))
 			} else {
@@ -83,9 +89,14 @@ func validateHygieneImport(ctx context.Context, repository HygieneImportReposito
 	for i := range result.Rows {
 		row := &result.Rows[i]
 		if _, found := existing[row.Record.DedupKey]; found && row.Record.DedupKey != "" {
-			message := "该对象当天已有卫生记录，不支持复查"
-			if scope.TypeCode == inspection.InspectionTypeClassroomHygiene {
+			message := "该对象当天已有该责任学生的卫生记录"
+			switch scope.TypeCode {
+			case inspection.InspectionTypeClassroomHygiene:
 				message = "该教室当天已有该责任学生的卫生记录"
+			case inspection.InspectionTypeDormitoryHygiene:
+				message = "该宿舍当天已有该责任学生的卫生记录"
+			case inspection.InspectionTypePublicDormitoryHygiene:
+				message = "该责任宿舍当天已有该责任学生的卫生记录"
 			}
 			row.Errors = append(row.Errors, validationError(ErrorRecordAlreadyExists, "inspection_date", message, "核对已有记录，不要重复录入"))
 		}

@@ -22,6 +22,7 @@ import redo from '@iconify-icons/lucide/redo-2'
 import braces from '@iconify-icons/lucide/braces'
 import table from '@iconify-icons/lucide/table'
 import { TemplatePaper } from './TemplatePaper'
+import { DEFAULT_SEAL_SIZE_MM, normalizeSeal, PX_PER_MM, type DisciplineSealConfig } from './DisciplineSealOverlay'
 import { TextSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 import type { DOMOutputSpec } from '@tiptap/pm/model'
@@ -36,11 +37,25 @@ import { CharacterTools, PageMarginTool } from './WordLayoutTools'
 
 const disciplineRows = Extension.create({
   name: 'disciplineRows',
-  addGlobalAttributes: () => [{types:['paragraph'],attributes:{letterhead:{
-    default:false,keepOnSplit:false,
-    parseHTML: element => element.hasAttribute('data-letterhead'),
-    renderHTML: attrs => attrs.letterhead ? {'data-letterhead':'true'} : {},
-  }}}],
+  addGlobalAttributes: () => [{types:['paragraph'],attributes:{
+    letterhead:{
+      default:false,keepOnSplit:false,
+      parseHTML: element => element.hasAttribute('data-letterhead'),
+      renderHTML: attrs => attrs.letterhead ? {'data-letterhead':'true'} : {},
+    },
+    seal:{
+      default:null,keepOnSplit:false,
+      parseHTML: element => {
+        const raw = element.getAttribute('data-seal')
+        if (!raw) return null
+        try { return normalizeSeal(JSON.parse(raw)) } catch { return null }
+      },
+      renderHTML: attrs => {
+        const seal = normalizeSeal(attrs.seal)
+        return seal ? {'data-seal':JSON.stringify(seal)} : {}
+      },
+    },
+  }}],
 })
 
 const characterFormatting = Extension.create({
@@ -131,9 +146,63 @@ export function WordTemplateEditor({value,onChange,types,context="report",readOn
   const section=useEditorState({editor,selector:({editor})=>{
     let position=-1
     let direction=current.current.value.orientation
-    if(editor) editor.state.doc.forEach((node,offset)=>{if(offset<editor.state.selection.from && node.type.name==='sectionBreak'){position=offset;direction=node.attrs.orientation}})
-    return {position,direction,letterhead:editor?.isActive('paragraph',{letterhead:true}),inTable:editor?.isActive('wordTable'), color:editor?.getAttributes('textStyle').color, spacing:editor?.getAttributes('textStyle').spacing}
+    let sealPos=-1
+    if(editor) editor.state.doc.forEach((node,offset)=>{
+      if(offset<editor.state.selection.from && node.type.name==='sectionBreak'){position=offset;direction=node.attrs.orientation}
+      if(node.type.name==='paragraph' && node.attrs.seal && sealPos<0) sealPos=offset
+    })
+    return {position,direction,sealPos,letterhead:editor?.isActive('paragraph',{letterhead:true}),inTable:editor?.isActive('wordTable'), color:editor?.getAttributes('textStyle').color, spacing:editor?.getAttributes('textStyle').spacing}
   }})
+  function toggleSeal() {
+    if (!editor) return
+    const {state, view} = editor
+    let existingPos = -1
+    state.doc.forEach((node, offset) => {
+      if (node.type.name === 'paragraph' && node.attrs.seal && existingPos < 0) existingPos = offset
+    })
+    if (existingPos >= 0) {
+      const node = state.doc.nodeAt(existingPos)
+      if (!node) return
+      view.dispatch(state.tr.setNodeMarkup(existingPos, undefined, {...node.attrs, seal:null}))
+      return
+    }
+    let datePos = -1
+    let signaturePos = -1
+    let lastParagraphPos = -1
+    state.doc.forEach((node, offset) => {
+      if (node.type.name !== 'paragraph') return
+      lastParagraphPos = offset
+      if (node.attrs.style === 'date') datePos = offset
+      if (node.attrs.style === 'signature') signaturePos = offset
+      node.descendants(child => {
+        if (child.type.name === 'templateField' && child.attrs.key === 'discipline.decisionDate') datePos = offset
+      })
+    })
+    const sel = state.selection.$from
+    let targetPos: number
+    if (datePos >= 0) {
+      targetPos = datePos
+    } else if (signaturePos >= 0) {
+      targetPos = signaturePos
+    } else if (sel.depth >= 1 && sel.node(1).type.name === 'paragraph' && !sel.node(1).attrs.letterhead) {
+      targetPos = sel.before(1)
+    } else {
+      targetPos = lastParagraphPos
+    }
+    if (targetPos < 0) return
+    const targetNode = state.doc.nodeAt(targetPos)
+    if (!targetNode) return
+    const marginLeft = value.margins ? value.margins.left / 15 : value.marginTwips ? value.marginTwips / 15 : 72
+    const marginRight = value.margins ? value.margins.right / 15 : value.marginTwips ? value.marginTwips / 15 : 72
+    const pageW = (direction === 'landscape' ? 1123 : 794) - marginLeft - marginRight
+    const bodyWidthMm = pageW / PX_PER_MM
+    const initialSeal: DisciplineSealConfig = {
+      xMm: Math.max(0, Math.round(bodyWidthMm - DEFAULT_SEAL_SIZE_MM - 8)),
+      yMm: -16,
+      sizeMm: DEFAULT_SEAL_SIZE_MM,
+    }
+    view.dispatch(state.tr.setNodeMarkup(targetPos, undefined, {...targetNode.attrs, seal:initialSeal}))
+  }
   const direction=section && section.position>=0?section.direction:value.orientation
   const insert=(node:JSONContent)=>editor?.chain().focus().insertContent(node).run()
   function insertBreak(type: 'pageBreak' | 'sectionBreak') {
@@ -169,6 +238,7 @@ export function WordTemplateEditor({value,onChange,types,context="report",readOn
       </div>
       {divider}
       {context==='discipline' && <Button size="small" aria-pressed={!!section?.letterhead} disabled={!editor || section?.inTable} type={section?.letterhead?'primary':'default'} onClick={()=>editor?.chain().focus().updateAttributes('paragraph',{letterhead:!section?.letterhead}).run()}>红头行</Button>}
+      {context==='discipline' && <Button size="small" aria-pressed={(section?.sealPos ?? -1) >= 0} disabled={!editor} type={(section?.sealPos ?? -1) >= 0?'primary':'default'} title={(section?.sealPos ?? -1) >= 0?'点击移除电子公章，或在纸面上直接拖拽调整位置':'在当前段落加盖电子公章，支持在纸面上拖拽位置'} onClick={toggleSeal}>电子公章</Button>}
       <WordFormattingControls discipline={context==='discipline'} editor={editor} characterTools={<CharacterTools editor={editor} color={section?.color}/>}/>
       <div className="word-toolbar-group" role="group" aria-label="插入与表格">
       <Dropdown classNames={{root:"word-control-popup"}} trigger={['click']} menu={{items:Object.entries(insertFields).map(([key,label])=>({key,label})),onClick:({key})=>insert({type:'templateField',attrs:{key}})}}><Button type="text" className="report-intro-tool" aria-label="插入字段" title="插入字段" icon={<Icon icon={braces}/>}></Button></Dropdown>

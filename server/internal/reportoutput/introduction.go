@@ -64,6 +64,7 @@ type IntroductionAttrs struct {
 	Widow           *bool  `json:"widow,omitempty"`
 
 	Letterhead bool            `json:"letterhead,omitempty"`
+	Seal       *DisciplineSeal `json:"seal,omitempty"`
 	InsetLeft  int             `json:"insetLeft,omitempty"`
 	InsetRight int             `json:"insetRight,omitempty"`
 	Rows       *[][]layoutCell `json:"rows,omitempty"`
@@ -129,7 +130,7 @@ type IntroductionFont struct {
 
 var wordColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-var allowedIntroductionFonts = map[string]bool{"仿宋": true, "宋体": true, "黑体": true, "楷体": true, "微软雅黑": true, "华文新魏": true}
+var allowedIntroductionFonts = map[string]bool{"仿宋": true, "仿宋_GB2312": true, "宋体": true, "黑体": true, "楷体": true, "微软雅黑": true, "华文新魏": true, "方正小标宋简体": true}
 
 // Word stores font sizes in half-points; this map also defines the accepted presets.
 var wordFontHalfPoints = map[string]int{
@@ -244,6 +245,7 @@ func decodeTemplate(raw json.RawMessage, discipline bool) (IntroductionDocument,
 		return IntroductionDocument{}, ErrInvalidSelection
 	}
 	characters := 0
+	sealCount := 0
 	for idx := range document.Content {
 		paragraph := &document.Content[idx]
 		isImprint := document.SchemaVersion == 2 && paragraph.Type == "imprintTable"
@@ -298,8 +300,14 @@ func decodeTemplate(raw json.RawMessage, discipline bool) (IntroductionDocument,
 			}
 			continue
 		}
-		if (paragraph.Attrs.Letterhead || paragraph.Attrs.Border == "redRule") && (!discipline || paragraph.Type != "paragraph") {
+		if (paragraph.Attrs.Letterhead || paragraph.Attrs.Border == "redRule" || paragraph.Attrs.Seal != nil) && (!discipline || paragraph.Type != "paragraph") {
 			return IntroductionDocument{}, ErrInvalidSelection
+		}
+		if paragraph.Attrs.Seal != nil {
+			sealCount++
+			if sealCount > 1 || !paragraph.Attrs.Seal.valid() {
+				return IntroductionDocument{}, ErrInvalidSelection
+			}
 		}
 		if paragraph.Attrs.Key != "" || paragraph.Attrs.Orientation != "" {
 			return IntroductionDocument{}, ErrInvalidSelection

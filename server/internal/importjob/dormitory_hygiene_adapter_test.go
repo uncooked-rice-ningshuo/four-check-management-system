@@ -27,7 +27,7 @@ func hygieneScope() AttendanceImportScope {
 func hygieneRow(n int) ParsedRow {
 	return ParsedRow{RowNo: n, Values: map[string]string{"dormitory_name": "示例区 示例楼 101", "inspection_date": "2026-10-01", "result": "优秀", "responsible_class_names": "示例班", "responsible_student_no": "000001"}}
 }
-func TestDormitoryHygieneAdapterKeepsOneResponsibleStudentAndRejectsRecheck(t *testing.T) {
+func TestDormitoryHygieneAdapterKeepsOneResponsibleStudentAndRejectsSamePersonDuplicate(t *testing.T) {
 	repo := hygieneRepository()
 	adapter := NewDormitoryHygieneAdapter(repo)
 	first, second := hygieneRow(5), hygieneRow(6)
@@ -37,9 +37,10 @@ func TestDormitoryHygieneAdapterKeepsOneResponsibleStudentAndRejectsRecheck(t *t
 	if err != nil || result.ValidCount != 1 || result.InvalidCount != 1 || !hasMorningError(result.Rows[1].Errors, ErrorDuplicateInBatch) {
 		t.Fatal(result, err)
 	}
-	// 宿舍卫生仍是一个对象一天一条，批次内提示保持旧口径。
-	if message := validationErrorByCode(result.Rows[1].Errors, ErrorDuplicateInBatch).Message; message != "第 6 行与第 5 行为同一对象同一天" {
-		t.Fatalf("宿舍卫生批次内重复提示被误改为: %q", message)
+	duplicateError := validationErrorByCode(result.Rows[1].Errors, ErrorDuplicateInBatch)
+	if duplicateError.Message != "第 6 行与第 5 行为同一宿舍同一责任学生同一天" ||
+		duplicateError.Suggestion != "同一宿舍同一责任学生每天只保留一条记录" {
+		t.Fatalf("宿舍卫生批次内重复提示未按责任人口径: %+v", duplicateError)
 	}
 	record := result.Rows[0].Record
 	var details inspection.DormitoryHygieneDetails
@@ -53,6 +54,67 @@ func TestDormitoryHygieneAdapterKeepsOneResponsibleStudentAndRejectsRecheck(t *t
 	result, err = adapter.Validate(context.Background(), hygieneScope(), []ParsedRow{first})
 	if err != nil || result.ValidCount != 0 || !hasMorningError(result.Rows[0].Errors, ErrorRecordAlreadyExists) {
 		t.Fatal(result, err)
+	}
+	if msg := validationErrorByCode(result.Rows[0].Errors, ErrorRecordAlreadyExists).Message; msg != "该宿舍当天已有该责任学生的卫生记录" {
+		t.Fatalf("宿舍卫生库内重复提示未按责任人口径: %q", msg)
+	}
+}
+
+func TestDormitoryHygieneAdapterAllowsSeveralStudentsForSameRoomAndDay(t *testing.T) {
+	repo := hygieneRepository()
+	repo.references.StudentsByNo["000002"] = AttendanceStudentReference{ID: "c0000000-0000-0000-0000-000000000009", StudentNo: "000002", Name: "虚构学生二", ClassID: "c0000000-0000-0000-0000-000000000002", ClassName: "示例班", Grade: "2026级"}
+	first, second := hygieneRow(5), hygieneRow(6)
+	second.Values["responsible_student_no"] = "000002"
+	result, err := NewDormitoryHygieneAdapter(repo).Validate(context.Background(), hygieneScope(), []ParsedRow{first, second})
+	if err != nil || result.ValidCount != 2 || result.InvalidCount != 0 {
+		t.Fatal(result, err)
+	}
+	if result.Rows[0].Record.DedupKey == "" || result.Rows[0].Record.DedupKey == result.Rows[1].Record.DedupKey {
+		t.Fatalf("责任学生必须参与宿舍卫生记录身份：%q / %q", result.Rows[0].Record.DedupKey, result.Rows[1].Record.DedupKey)
+	}
+}
+
+func TestPublicDormitoryHygieneAdapterUsesRoomAndStudentDailyKey(t *testing.T) {
+	repo := hygieneRepository()
+	repo.references.StudentsByNo["000002"] = AttendanceStudentReference{ID: "c0000000-0000-0000-0000-000000000009", StudentNo: "000002", Name: "虚构学生二", ClassID: "c0000000-0000-0000-0000-000000000002", ClassName: "示例班", Grade: "2026级"}
+	scope := hygieneScope()
+	scope.TypeCode = inspection.InspectionTypePublicDormitoryHygiene
+	makeRow := func(n int, studentNo string) ParsedRow {
+		return ParsedRow{RowNo: n, Values: map[string]string{
+			"responsible_dormitory_name": "示例区 示例楼 101",
+			"inspection_date":            "2026-10-01",
+			"result":                     "合格",
+			"responsible_class_names":    "示例班",
+			"responsible_student_no":     studentNo,
+		}}
+	}
+	adapter := NewPublicDormitoryHygieneAdapter(repo)
+	// 同责任宿舍同日不同责任学生必须各自成立。
+	result, err := adapter.Validate(context.Background(), scope, []ParsedRow{makeRow(5, "000001"), makeRow(6, "000002")})
+	if err != nil || result.ValidCount != 2 || result.InvalidCount != 0 {
+		t.Fatal(result, err)
+	}
+	if result.Rows[0].Record.DedupKey == "" || result.Rows[0].Record.DedupKey == result.Rows[1].Record.DedupKey {
+		t.Fatalf("责任学生必须参与公共宿舍卫生记录身份：%q / %q", result.Rows[0].Record.DedupKey, result.Rows[1].Record.DedupKey)
+	}
+	// 同责任宿舍同日同一责任学生仍拒绝批内重复。
+	dupResult, err := adapter.Validate(context.Background(), scope, []ParsedRow{makeRow(5, "000001"), makeRow(6, "000001")})
+	if err != nil || dupResult.ValidCount != 1 || dupResult.InvalidCount != 1 || !hasMorningError(dupResult.Rows[1].Errors, ErrorDuplicateInBatch) {
+		t.Fatal(dupResult, err)
+	}
+	dupErr := validationErrorByCode(dupResult.Rows[1].Errors, ErrorDuplicateInBatch)
+	if dupErr.Message != "第 6 行与第 5 行为同一责任宿舍同一责任学生同一天" ||
+		dupErr.Suggestion != "同一责任宿舍同一责任学生每天只保留一条记录" {
+		t.Fatalf("公共宿舍卫生批次内重复提示未按责任人口径: %+v", dupErr)
+	}
+	// 库内已存在同一责任宿舍同日同责任学生时按责任人口径拦截。
+	repo.existing = map[string]struct{}{result.Rows[0].Record.DedupKey: {}}
+	existingResult, err := adapter.Validate(context.Background(), scope, []ParsedRow{makeRow(5, "000001")})
+	if err != nil || existingResult.ValidCount != 0 || !hasMorningError(existingResult.Rows[0].Errors, ErrorRecordAlreadyExists) {
+		t.Fatal(existingResult, err)
+	}
+	if msg := validationErrorByCode(existingResult.Rows[0].Errors, ErrorRecordAlreadyExists).Message; msg != "该责任宿舍当天已有该责任学生的卫生记录" {
+		t.Fatalf("公共宿舍卫生库内重复提示未按责任人口径: %q", msg)
 	}
 }
 func TestDormitoryHygieneAdapterRequiresOneStudentAndDescriptionForUnqualified(t *testing.T) {

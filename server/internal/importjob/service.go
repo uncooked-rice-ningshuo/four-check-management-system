@@ -338,9 +338,16 @@ func compatibleTemplateVersion(typeCode string, batchVersion, workbookVersion in
 	if workbookVersion == batchVersion {
 		return true
 	}
-	// Attendance v3 only renamed the worksheet from 到课率导入 to 旷课导入;
-	// keep accepting previously downloaded v2 workbooks for v3 batches.
-	return typeCode == inspection.InspectionTypeAttendance &&
-		batchVersion == AttendanceTemplateVersion &&
-		workbookVersion == CurrentTemplateVersion
+	// When v3 only updates wording/title without changing columns, keep accepting
+	// previously downloaded v2 workbooks for v3 batches.
+	switch typeCode {
+	case inspection.InspectionTypeAttendance:
+		return batchVersion == AttendanceTemplateVersion && workbookVersion == CurrentTemplateVersion
+	case inspection.InspectionTypeDormitoryHygiene:
+		return batchVersion == DormitoryHygieneTemplateVersion && workbookVersion == CurrentTemplateVersion
+	case inspection.InspectionTypePublicDormitoryHygiene:
+		return batchVersion == PublicDormitoryHygieneTemplateVersion && workbookVersion == CurrentTemplateVersion
+	default:
+		return false
+	}
 }

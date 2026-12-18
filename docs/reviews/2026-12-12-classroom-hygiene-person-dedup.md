@@ -121,3 +121,27 @@ WHERE version='089_classroom_hygiene_person_dedup.sql';
 
 - 是否把该分支推到远端并开 PR 到 `feat-0.4`
 - 现网是否随下一次更新包一起带上 090
+
+## 10. 模板版本升级 v3（2026-12-14）
+
+**问题**：第 4 节的改动只换了模板说明文案，没有抬高版本号。已发布的 v2 与代码生成的 v2 因此字节不同，线上会一直停留在旧说明「每间教室每天只录入一条」；同时标准发布命令命中原版本比对分支，返回 `ErrTemplatePublicationConflict`（拒绝同版本覆盖不同内容），模板无法用常规流程更新。
+
+**处理**：
+
+| 文件 | 改动 |
+| --- | --- |
+| `internal/importjob/xlsx_parser.go` | 新增 `ClassroomHygieneTemplateVersion = 3`，**不共用** `CurrentTemplateVersion`，避免其余五类 v2 模板被迫重发 |
+| `internal/importjob/classroom_hygiene_template.go` | 改用 `buildImportTemplateVersion`，文件名 `classroom-hygiene-v3.xlsx` |
+| `internal/importjob/inspection_template.go` | `InspectionTemplateVersion` 对教室卫生返回新常量；`InspectionTemplate` 文件名对齐 v3 |
+| `internal/importjob/classroom_hygiene_template_test.go` | 断言 `D1 = 3`；新增旧 v2 文件必须按 `TEMPLATE_VERSION_MISMATCH` 拒绝的用例 |
+
+**现网执行记录（`/opt/four-check/ip-trial`）**：
+
+- api 镜像 `four-check-api:vmware-20261214-tplv3`：在原 `vmware-20261214-hygiene` 镜像上替换 `api` 与 `publish-attendance-template` 二进制后 commit（含 `c7808ef` 与本次提交）
+- 发布：教室卫生 v3（`ac6d57a9…`，23623 字节）、旷课 v3（`bc3f231e…`，25290 字节），两类 v2 均转 `RETIRED`
+- `files.original_name` 由 `classroom-hygiene-v2.xlsx` 修正为 `classroom-hygiene-v3.xlsx`，写审计 `TEMPLATE_FILE_RENAMED`
+- 其余六类模板版本与哈希未变，每类仍恰好一条 `PUBLISHED`
+- 回滚：`compose.yaml.bak-20261214` 把 image 行改回 `vmware-20261214-hygiene` 即回到旧镜像；模板回退不建议（同版本号无法覆盖）
+
+**影响**：教室卫生 v3 生效后，旧 v2 文件上传会被拒（该类型不保留 legacy 版本），已下载旧模板的用户必须重新下载。
+

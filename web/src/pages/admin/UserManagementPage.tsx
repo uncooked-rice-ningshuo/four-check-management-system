@@ -3,7 +3,7 @@ import { PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { ProTable, type ProColumns } from '@ant-design/pro-components'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography } from 'antd'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { UserAssignment } from '../../entities/organization/model/organization'
 import { assignUserRole, createUser, getCatalogs, getUsers, getPermissionRules, resetUserPassword, updateUser, updateUserStatus } from '../../shared/api/adminApi'
 import { ApiError } from '../../shared/api/httpClient'
@@ -29,6 +29,12 @@ export function UserManagementPage() {
   const [permissionUser, setPermissionUser] = useState<Pick<UserAssignment, 'name' | 'accountId'> | null>(null)
   const [userForm] = Form.useForm<UserFormValues>()
   const [issuedPassword, setIssuedPassword] = useState<{ kind: 'created' | 'reset'; name: string; loginName: string; password: string } | null>(null)
+  const [formSeed, setFormSeed] = useState<UserFormValues>({ studentNo: '', name: '', systemRole: 'MEMBER' })
+  useEffect(() => {
+    if (!userModal) return
+    userForm.resetFields()
+    userForm.setFieldsValue(formSeed)
+  }, [userModal, formSeed, userForm])
   const client = useQueryClient()
   const users = useQuery({ queryKey: ['admin-users'], queryFn: getUsers })
   const personalRules = useQuery({ queryKey: ['permission-rules', editing?.accountId], queryFn: () => getPermissionRules(editing?.accountId ?? ''), enabled: Boolean(editing) })
@@ -58,12 +64,32 @@ export function UserManagementPage() {
       }
     }
     return null
-  }, onSuccess: async result => { await refresh(); setUserModal(false); setEditing(null); setEditVersionConflict(false); userForm.resetFields(); if (result?.temporaryPassword) setIssuedPassword({ kind: 'created', name: result.name, loginName: result.loginName, password: result.temporaryPassword }); else message.success('用户信息已保存') }, onError: async error => { await refresh(); if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') setEditVersionConflict(true); message.error(error.message) } })
+  }, onSuccess: async result => { await refresh(); closeUserModal(); if (result?.temporaryPassword) setIssuedPassword({ kind: 'created', name: result.name, loginName: result.loginName, password: result.temporaryPassword }); else message.success('用户信息已保存') }, onError: async error => { await refresh(); if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') setEditVersionConflict(true); message.error(error.message) } })
   const statusMutation = useMutation({ mutationFn: (record: UserAssignment) => updateUserStatus(record.accountId, record.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE', record.version), onSuccess: async () => { await refresh(); message.success('账号状态已更新，既有会话已失效') }, onError: async error => { await refresh(); message.error(error instanceof ApiError && error.code === 'VERSION_CONFLICT' ? '账号信息已变化，未执行状态切换；请基于刷新后的状态重新操作。' : error.message) } })
   const resetMutation = useMutation({ mutationFn: () => resetUserPassword(resetting!.accountId, resetting!.version), onSuccess: result => { setIssuedPassword({ kind: 'reset', name: resetting!.name, loginName: resetting!.loginName, password: result.temporaryPassword }); setResetting(null) }, onError: async error => { await refresh(); if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') { setResetting(null); message.error('账号信息已变化，未重置密码；请重新打开记录并确认。'); return }; message.error(error.message) } })
   const closeIssuedPassword = () => { setIssuedPassword(null); saveUser.reset(); resetMutation.reset() }
-  const openCreate = () => { setUserDirty(false); userForm.resetFields(); setEditing(null); setEditVersionConflict(false); setUserModal(true) }
-  const openEdit = (record: UserAssignment) => { setUserDirty(false); userForm.resetFields(); setEditing(record); setEditVersionConflict(false); setUserModal(true) }
+  const closeUserModal = () => { setUserModal(false); setEditing(null); setEditVersionConflict(false); setUserDirty(false); userForm.resetFields() }
+  const openCreate = () => {
+    setUserDirty(false)
+    setEditing(null)
+    setEditVersionConflict(false)
+    setFormSeed({ studentNo: '', name: '', systemRole: 'MEMBER', departmentIds: undefined, organizationRoleId: undefined, personalRuleDecisions: undefined })
+    setUserModal(true)
+  }
+  const openEdit = (record: UserAssignment) => {
+    setUserDirty(false)
+    setEditing(record)
+    setEditVersionConflict(false)
+    setFormSeed({
+      studentNo: record.studentNo,
+      name: record.name,
+      systemRole: record.systemRole === 'ADMIN' ? 'ADMIN' : 'MEMBER',
+      departmentIds: record.departmentIds,
+      organizationRoleId: record.organizationRoleId || undefined,
+      personalRuleDecisions: undefined,
+    })
+    setUserModal(true)
+  }
   const departmentOptions = catalogs.data?.departments.filter(item => item.enabled).map(item => ({ value: item.id, label: item.name })) ?? []
   const organizationRoleOptions = catalogs.data?.organizationRoles.filter(item => item.enabled).map(item => ({ value: item.id, label: item.name })) ?? []
   const columns: ProColumns<UserAssignment>[] = [
@@ -103,7 +129,7 @@ export function UserManagementPage() {
       scroll={{ x: 1320 }}
       locale={{ emptyText: users.isError ? '用户列表暂不可用' : users.isPending ? '正在加载用户…' : filters.keyword || filters.systemRole || filters.status || filters.departmentId || filters.organizationRoleId ? '没有符合当前筛选条件的用户' : '暂无用户' }}
     />
-    <Modal title={`${editing ? '编辑' : '新增'}用户`} open={userModal} onCancel={() => { if (userDirty) Modal.confirm({ title: '放弃未保存的用户修改？', okText: '放弃修改', cancelText: '继续编辑', onOk: () => setUserModal(false) }); else setUserModal(false) }} onOk={() => userForm.submit()} confirmLoading={saveUser.isPending} okButtonProps={{ disabled: Boolean(editing) && (catalogs.isError || catalogs.isPending || editVersionConflict || (roleChanged && !personalRules.isSuccess)) }} destroyOnHidden>
+    <Modal title={`${editing ? '编辑' : '新增'}用户`} open={userModal} onCancel={() => { if (userDirty) Modal.confirm({ title: '放弃未保存的用户修改？', okText: '放弃修改', cancelText: '继续编辑', onOk: closeUserModal }); else closeUserModal() }} onOk={() => userForm.submit()} confirmLoading={saveUser.isPending} okButtonProps={{ disabled: Boolean(editing) && (catalogs.isError || catalogs.isPending || editVersionConflict || (roleChanged && !personalRules.isSuccess)) }} destroyOnHidden>
       {editVersionConflict && <Alert type="warning" showIcon title="账号数据已变化，当前输入已保留" description="请关闭弹窗并重新打开最新记录后继续编辑。若提示基本信息已保存，则只需重新打开记录并更新尚未保存的部门或组织角色。" />}
       {editing && catalogs.isError && <Alert type="error" showIcon title="组织目录加载失败，请重试后保存" action={<Button loading={catalogs.isFetching} onClick={() => void catalogs.refetch()}>重试组织目录</Button>} />}
       <Form onValuesChange={() => setUserDirty(true)} name="admin-user-editor" key={editing?.accountId ?? 'create'} form={userForm} layout="vertical" initialValues={editing ? { studentNo: editing.studentNo, name: editing.name, systemRole: editing.systemRole, departmentIds: editing.departmentIds, organizationRoleId: editing.organizationRoleId || undefined } : { systemRole: 'MEMBER' }} onFinish={values => saveUser.mutate(values)} preserve={false}><Form.Item name="studentNo" label="学号/登录账号" rules={[{ required: true, message: '请输入学号' }]}><Input autoComplete="off" spellCheck={false} /></Form.Item><Form.Item name="name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}><Input autoComplete="off" /></Form.Item><Form.Item name="systemRole" label="系统角色" rules={[{ required: true }]}><Select options={[{ value: 'MEMBER', label: '成员/普通用户' }, { value: 'ADMIN', label: '管理员' }]} /></Form.Item>{editing && <><Form.Item name="departmentIds" label="所属部门" rules={[{ validator: (_, ids: string[] | undefined) => roleId && !ids?.length ? Promise.reject(new Error('请选择所属部门')) : Promise.resolve() }, { validator: (_, ids: string[] | undefined) => !multipleDepartments && (ids?.length ?? 0) > 1 ? Promise.reject(new Error('此角色只能属于一个部门，请明确保留一个')) : Promise.resolve() }]} getValueProps={value => ({ value: multipleDepartments || departmentIds.length > 1 ? value : value?.[0] })} getValueFromEvent={value => Array.isArray(value) ? value : value ? [value] : []}><Select mode={multipleDepartments || departmentIds.length > 1 ? 'multiple' : undefined} disabled={catalogs.isError || catalogs.isPending} options={departmentOptions} showSearch optionFilterProp="label" placeholder="选择部门" /></Form.Item><Form.Item name="organizationRoleId" label="组织角色"><Select disabled={catalogs.isError || catalogs.isPending} options={organizationRoleOptions} showSearch optionFilterProp="label" placeholder="选择组织角色" /></Form.Item>{roleChanged && personalRules.isError && <Alert type="error" title="个人权限加载失败，请重试后保存" action={<Button onClick={() => void personalRules.refetch()}>重试</Button>} />}{roleChanged && Boolean(personalRules.data?.length) && <><Typography.Title level={5}>个人权限处理</Typography.Title><Typography.Paragraph>角色变更后，逐项选择保留或清除；与角色、部门一次保存。</Typography.Paragraph>{personalRules.data?.map(rule => <Form.Item key={rule.id} name={['personalRuleDecisions', rule.id]} label={`${permissionActionName(rule.action)} · ${rule.note}`} rules={[{ required: true, message: '请选择保留或清除' }]}><Select options={[{ value: true, label: '保留' }, { value: false, label: '清除' }]} /></Form.Item>)}</>}</>}<Typography.Paragraph type="secondary">{editing ? '修改部门或组织角色会更新该用户的权限。' : '系统将生成一次性初始密码，首次登录必须修改。'}</Typography.Paragraph></Form>

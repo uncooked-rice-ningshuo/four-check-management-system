@@ -130,7 +130,7 @@ export function DisciplineDocumentPage(){
         <section className={plainPreview ? "report-template-preview discipline-preview-plain" : "report-template-preview"} aria-label="处分文件示例预览">
           <header className="discipline-preview-toolbar">
           <p className="discipline-preview-caption">{preview.revision ? '第 '+preview.revision+' 版' : '待配置 · 示例版式'} · 使用虚构学生和处分数据演示出文效果</p>
-          {preview.document?.content.some(node=>node.attrs?.letterhead) && <Radio.Group size="small" optionType="button" buttonStyle="solid" aria-label="预览版式" value={plainPreview} onChange={event=>setPlainPreview(event.target.value)} options={[{value:false,label:'带红头版'},{value:true,label:'无红头版'}]}/>}
+          {preview.document?.content.some(node=>node.attrs?.letterhead || node.attrs?.seal) && <Radio.Group size="small" optionType="button" buttonStyle="solid" aria-label="预览版式" value={plainPreview} onChange={event=>setPlainPreview(event.target.value)} options={[{value:false,label:'带红头版'},{value:true,label:'无红头版'}]}/>}
           </header>
           <WordTemplateEditor key={JSON.stringify([preview.ruleId,preview.groupKey,preview.tierCode])} readOnly types={[]} context="discipline" value={disciplineTemplatePreview(preview)} onChange={()=>{}}/>
         </section>)}

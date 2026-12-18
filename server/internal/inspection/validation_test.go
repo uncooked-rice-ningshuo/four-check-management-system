@@ -491,3 +491,33 @@ func TestUnattendedIdentityIsSharedByManualAndImport(t *testing.T) {
 		t.Fatal("无机课堂 identity fell back to the 到课率 key")
 	}
 }
+
+func TestHygieneDuplicateKeysIncludeResponsibleStudent(t *testing.T) {
+	otherStudentID := "abcdefab-0000-4000-8000-000000000099"
+	for _, code := range []string{InspectionTypeDormitoryHygiene, InspectionTypeClassroomHygiene, InspectionTypePublicDormitoryHygiene} {
+		t.Run(code, func(t *testing.T) {
+			first, issues := validateFixture(code, validDetails(code))
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			sameStudent := validDetails(code)
+			sameStudent["result"] = json.RawMessage(`"EXCELLENT"`)
+			secondSame, issues := validateFixture(code, sameStudent)
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			if first.DuplicateKey != secondSame.DuplicateKey {
+				t.Fatalf("same object/date/student produced different dedup keys: %q vs %q", first.DuplicateKey, secondSame.DuplicateKey)
+			}
+			otherStudent := validDetails(code)
+			otherStudent["responsibleStudentIds"] = json.RawMessage(`["` + otherStudentID + `"]`)
+			secondOther, issues := validateFixture(code, otherStudent)
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			if first.DuplicateKey == secondOther.DuplicateKey {
+				t.Fatalf("different responsible students collided for %s: %q", code, first.DuplicateKey)
+			}
+		})
+	}
+}

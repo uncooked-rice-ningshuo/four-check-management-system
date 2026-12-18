@@ -95,6 +95,14 @@ const UnattendedTemplateVersion = 3
 // a new version number instead.
 const ClassroomHygieneTemplateVersion = 3
 
+// DormitoryHygieneTemplateVersion and PublicDormitoryHygieneTemplateVersion follow
+// the same independent versioning pattern: updating the row-4 wording for
+// 「寝室 + 责任人」 requires a new template version to publish without disturbing
+// unrelated v2 templates, while v2 workbooks remain accepted because the columns
+// are unchanged.
+const DormitoryHygieneTemplateVersion = 3
+const PublicDormitoryHygieneTemplateVersion = 3
+
 var attendanceImportFields = []TemplateField{
 	{Code: "student_no", Header: "学号"},
 	{Code: "student_name", Header: "姓名"},

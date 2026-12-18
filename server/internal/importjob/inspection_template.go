@@ -9,10 +9,10 @@ func InspectionTemplate(typeCode string) (CourseTemplateDefinition, error) {
 		return CourseTemplateDefinition{TypeCode: typeCode, Code: "CLASSROOM_HYGIENE_IMPORT", Name: "教室卫生导入模板", Sheet: "教室卫生导入", Filename: "classroom-hygiene-v3.xlsx"}, nil
 	}
 	if typeCode == inspection.InspectionTypePublicDormitoryHygiene {
-		return CourseTemplateDefinition{TypeCode: typeCode, Code: "PUBLIC_DORMITORY_HYGIENE_IMPORT", Name: "公共宿舍卫生导入模板", Sheet: "公共宿舍卫生导入", Filename: "public-dormitory-hygiene-v2.xlsx"}, nil
+		return CourseTemplateDefinition{TypeCode: typeCode, Code: "PUBLIC_DORMITORY_HYGIENE_IMPORT", Name: "公共宿舍卫生导入模板", Sheet: "公共宿舍卫生导入", Filename: "public-dormitory-hygiene-v3.xlsx"}, nil
 	}
 	if typeCode == inspection.InspectionTypeDormitoryHygiene {
-		return CourseTemplateDefinition{TypeCode: typeCode, Code: "DORMITORY_HYGIENE_IMPORT", Name: "宿舍卫生导入模板", Sheet: "宿舍卫生导入", Filename: "dormitory-hygiene-v2.xlsx"}, nil
+		return CourseTemplateDefinition{TypeCode: typeCode, Code: "DORMITORY_HYGIENE_IMPORT", Name: "宿舍卫生导入模板", Sheet: "宿舍卫生导入", Filename: "dormitory-hygiene-v3.xlsx"}, nil
 	}
 	if typeCode == inspection.InspectionTypeLateReturn {
 		return CourseTemplateDefinition{TypeCode: typeCode, Code: "LATE_RETURN_IMPORT", Name: "晚归导入模板", Sheet: "晚归导入", Filename: "late-return-v2.xlsx"}, nil
@@ -39,6 +39,12 @@ func InspectionTemplateVersion(typeCode string) (int, error) {
 	}
 	if typeCode == inspection.InspectionTypeClassroomHygiene {
 		return ClassroomHygieneTemplateVersion, nil
+	}
+	if typeCode == inspection.InspectionTypeDormitoryHygiene {
+		return DormitoryHygieneTemplateVersion, nil
+	}
+	if typeCode == inspection.InspectionTypePublicDormitoryHygiene {
+		return PublicDormitoryHygieneTemplateVersion, nil
 	}
 	return CurrentTemplateVersion, nil
 }
@@ -77,6 +83,9 @@ func NewInspectionXLSXParser(typeCode string, maxBytes int64) (*XLSXParser, erro
 	if typeCode != inspection.InspectionTypeAttendance {
 		config.LegacySheetNames = nil
 		config.LegacyTemplateVersions = nil
+	}
+	if typeCode == inspection.InspectionTypeDormitoryHygiene || typeCode == inspection.InspectionTypePublicDormitoryHygiene {
+		config.LegacyTemplateVersions = []int{CurrentTemplateVersion}
 	}
 	config.ExpectedTemplateVersion, err = InspectionTemplateVersion(typeCode)
 	if err != nil {

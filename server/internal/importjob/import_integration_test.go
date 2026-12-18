@@ -43,6 +43,7 @@ type integrationEnvironment struct {
 type attendanceIntegrationFixture struct {
 	accountID, semesterID, weekID string
 	workbook                      []byte
+	seedValues                    map[string]string
 }
 
 func TestAttendanceImportIntegrationAgainstPostgresAndMinIO(t *testing.T) {
@@ -353,7 +354,7 @@ func seedAttendanceIntegrationFixture(t *testing.T, ctx context.Context, databas
 			t.Fatal(err)
 		}
 	}
-	return attendanceIntegrationFixture{accountID: accountID, semesterID: semesterID, weekID: weekID, workbook: workbook}
+	return attendanceIntegrationFixture{accountID: accountID, semesterID: semesterID, weekID: weekID, workbook: workbook, seedValues: values}
 }
 
 func integrationWorkbook(t *testing.T, unique string) ([]byte, map[string]string) {

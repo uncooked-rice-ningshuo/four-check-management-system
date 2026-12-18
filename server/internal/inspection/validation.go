@@ -333,11 +333,17 @@ func detailDuplicateKey(code string, c DetailContext, v map[string]json.RawMessa
 	default:
 		switch code {
 		case InspectionTypeDormitoryHygiene:
-			parts = append(parts, detailString(v, "dormitoryId"), r.Date)
+			// 一个寝室同一天可由多名责任人分别记录，唯一身份必须同时包含寝室与责任人；
+			// 该顺序与迁移 094 中 dedup_key 的重算顺序逐字节一致。
+			parts = append(parts, detailString(v, "dormitoryId"), r.Date, detailArrayFirst(v, "responsibleStudentIds"))
 		case InspectionTypeClassroomHygiene:
-			parts = append(parts, detailString(v, "classroomId"), r.Date)
+			// 一个教室同一天可由多名责任人分别打扫，唯一身份必须同时包含教室与责任人；
+			// 该顺序与迁移 094中 dedup_key 的重算顺序逐字节一致。
+			parts = append(parts, detailString(v, "classroomId"), r.Date, detailArrayFirst(v, "responsibleStudentIds"))
 		case InspectionTypePublicDormitoryHygiene:
-			parts = append(parts, detailArrayFirst(v, "responsibleDormitoryIds"), r.Date)
+			// 一个责任寝室同一天可由多名责任人分别记录，唯一身份必须同时包含责任寝室与责任人；
+			// 该顺序与迁移 094 中 dedup_key 的重算顺序逐字节一致。
+			parts = append(parts, detailArrayFirst(v, "responsibleDormitoryIds"), r.Date, detailArrayFirst(v, "responsibleStudentIds"))
 		}
 	}
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))

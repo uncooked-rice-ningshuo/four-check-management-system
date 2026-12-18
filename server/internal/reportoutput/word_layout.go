@@ -301,6 +301,9 @@ func renderIntroductionWithCellSize(document IntroductionDocument, cellSize stri
 			fmt.Fprintf(&output, `<w:rPr><w:sz w:val="%d"/></w:rPr>`, wordFontHalfPoints[paragraphSize])
 		}
 		output.WriteString(`</w:pPr>`)
+		if attrs.Seal != nil {
+			output.WriteString(disciplineSealDrawingXML(attrs.Seal))
+		}
 		for _, run := range paragraph.Content {
 			output.WriteString(`<w:r><w:rPr>`)
 			size := paragraphSize

@@ -44,6 +44,8 @@ async(page)=>{
  check(await editor.getByRole('button',{name:/确\s*定/}).isDisabled(),'Stale editor allowed retry with an old version')
  await page.unroute(path,conflict)
  await editor.getByRole('button',{name:/取\s*消/}).click()
+ await page.getByRole('button',{name:'放弃修改',exact:true}).click()
+ await editor.waitFor({state:'hidden'})
  row=page.getByRole('row').filter({hasText:'E2E conflict user'})
  await row.getByRole('button',{name:'编辑',exact:true}).click()
  editor=page.locator('.ant-modal:visible').filter({hasText:'编辑用户'})
@@ -67,7 +69,19 @@ async(page)=>{
  await page.getByRole('row').filter({hasText:'E2E second user'}).getByRole('button',{name:'编辑',exact:true}).click()
  reopened=page.locator('.ant-modal:visible').filter({hasText:'编辑用户'})
  check(await reopened.getByLabel('姓名',{exact:true}).inputValue()==='E2E second user','Record B leaked record A')
- await reopened.getByRole('button',{name:/取\s*消/}).click()
+ stage='duplicate login identifier on record B'
+ const identifier=reopened.getByLabel('学号/登录账号')
+ check(await identifier.inputValue()==='e2e-account-second','Account identifier leaked from A to B')
+ await identifier.fill('e2e-account-conflict')
+ const saveIdentifier=()=>Promise.all([page.waitForResponse(r=>r.url().includes('/api/v1/admin/users/')&&r.request().method()==='PUT'),reopened.getByRole('button',{name:/确\s*定/}).click()])
+ const [duplicate]=await saveIdentifier()
+ check(duplicate.status()===409&&(await duplicate.json()).code==='ACCOUNT_IDENTIFIER_EXISTS','Duplicate identifier must return a stable conflict')
+ await page.getByText('登录账号已存在',{exact:true}).waitFor()
+ check(await identifier.inputValue()==='e2e-account-conflict','Duplicate conflict lost input')
+ await identifier.fill('e2e-account-second')
+ const [corrected]=await saveIdentifier()
+ check(corrected.status()===200,'Corrected identifier was not saved')
+ await reopened.waitFor({state:'hidden'})
  await row.getByRole('button',{name:'编辑',exact:true}).click()
  reopened=page.locator('.ant-modal:visible').filter({hasText:'编辑用户'})
  check(await reopened.getByLabel('姓名',{exact:true}).inputValue()==='E2E conflict retained','Record A leaked record B')
@@ -135,6 +149,8 @@ async(page)=>{
  check(await assignmentEditor.getByRole('button',{name:/确\s*定/}).isDisabled(),'Stale assignment editor allowed retry with an old version')
  await page.unroute(assignmentPath,conflict)
  await assignmentEditor.getByRole('button',{name:/取\s*消/}).click()
+ await page.getByRole('button',{name:'放弃修改',exact:true}).click()
+ await assignmentEditor.waitFor({state:'hidden'})
  await secondRow.getByRole('button',{name:'编辑',exact:true}).click()
  const currentAssignmentEditor=page.locator('.ant-modal:visible').filter({hasText:'编辑用户'})
  for(const [label,value] of [['所属部门','学习部'],['组织角色','部门委员']]){
@@ -183,7 +199,9 @@ async(page)=>{
  check(await retainedEditor.getByLabel('姓名',{exact:true}).inputValue()==='E2E unsaved retained','Catalog retry reset editor')
  check(await retainedEditor.getByRole('button',{name:/确\s*定/}).isEnabled(),'Save did not recover')
  await retainedEditor.getByRole('button',{name:/取\s*消/}).click()
- return {cases:['用户列表500失败区分空态并原位重试','目录500不误报停用，编辑中刷新失败保留输入且恢复前禁止保存','归属409提示基本信息已保存并保留选择；关闭旧弹窗、重开最新记录后真实API提交成功','StrictMode首次编辑、新增取消后编辑、保存关闭重开、A/B切换不串值','账号编辑409保留输入并禁用旧版本；重开最新记录后真实API重试成功','真实并发资料更新使旧状态确认返回409，列表刷新后基于最新版本重新确认成功','真实并发资料更新使重置确认返回409；关闭过期确认框、不展示密码，刷新后重新打开并成功重试'],faultInjection:['HTTP500用户/目录读取失败，向现有刷新控件派发click触发编辑中目录刷新','浏览器注入编辑409；状态/重置409由第二次真实管理 API 修改制造，真实 PostgreSQL 账号版本与审计断言另由集成测试验证']}
+ await page.getByRole('button',{name:'放弃修改',exact:true}).click()
+ await retainedEditor.waitFor({state:'hidden'})
+ return {cases:['真实账号重复返回409并保留输入，更正后保存成功','用户列表500失败区分空态并原位重试','目录500不误报停用，编辑中刷新失败保留输入且恢复前禁止保存','归属409提示基本信息已保存并保留选择；关闭旧弹窗、重开最新记录后真实API提交成功','StrictMode首次编辑、新增取消后编辑、保存关闭重开、A/B切换不串值','账号编辑409保留输入并禁用旧版本；重开最新记录后真实API重试成功','真实并发资料更新使旧状态确认返回409，列表刷新后基于最新版本重新确认成功','真实并发资料更新使重置确认返回409；关闭过期确认框、不展示密码，刷新后重新打开并成功重试'],faultInjection:['HTTP500用户/目录读取失败，向现有刷新控件派发click触发编辑中目录刷新','浏览器注入编辑409；状态/重置409由第二次真实管理 API 修改制造，真实 PostgreSQL 账号版本与审计断言另由集成测试验证']}
  } catch(error) {const forms=await page.locator('.ant-modal:visible form').evaluateAll(nodes=>nodes.map(form=>({name:form.getAttribute('name'),fields:[...form.querySelectorAll('input')].map(input=>({id:input.id,invalid:input.getAttribute('aria-invalid')}))})))
  throw new Error(stage+'; routeCalls='+routeCalls+'; forms='+JSON.stringify(forms)+'; '+error.message)}
 }

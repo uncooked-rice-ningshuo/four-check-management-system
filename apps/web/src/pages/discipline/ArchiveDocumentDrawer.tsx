@@ -1,3 +1,4 @@
+import { DisciplineSealImage } from '../../features/reporting/model/disciplineSeal'
 import { useState } from 'react'
 import { Alert, Button, DatePicker, Form, Input, Select, Spin } from 'antd'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -18,7 +19,7 @@ export function ArchiveDocumentDrawer({id,onClose}:{id:string;onClose:()=>void})
   const result = preview.data
   const [selection,setSelection]=useState<DocumentVariant>('letterhead')
   const [pairPreview,setPairPreview]=useState<'letterhead'|'plain'>('letterhead')
-  const marked=result?.document.content.some(node=>node.attrs?.letterhead)
+  const marked=result?.document.content.some(node=>node.attrs?.letterhead || node.attrs?.seal)
   const variant=marked?selection:undefined
   const plainPreview=variant==='plain' || (variant==='both' && pairPreview==='plain')
   const filenames={both:'处分决定书（两种版本）.zip',letterhead:'处分决定书（带红头版）.docx',plain:'处分决定书（无红头版）.docx'}
@@ -31,7 +32,7 @@ export function ArchiveDocumentDrawer({id,onClose}:{id:string;onClose:()=>void})
     link.click()
     window.setTimeout(()=>URL.revokeObjectURL(url),60000)
   }})
-  return <ExpandableDrawer title="生成处分文书" className="report-intro-drawer" size={1100} open onClose={onClose}
+  return <DisciplineSealImage value={result?.sealPng}><ExpandableDrawer title="生成处分文书" className="report-intro-drawer" size={1100} open onClose={onClose}
     extra={<Button type="primary" disabled={!result || dirty || preview.isFetching || preview.isError || !!result.missing.length} loading={download.isPending} onClick={()=>download.mutate(variant)}>{variant==='both'?'下载两份 Word（ZIP）':'确认并下载 Word'}</Button>}>
     <Form aria-label="出文信息" layout="inline" className="archive-document-form">
       <Form.Item label="模板版本"><Select aria-label="模板版本" value={form.templateId ?? result?.templateId} options={result?.editions.map(e=>({value:e.id,label:'第 '+e.revision+' 版'}))} onChange={templateId=>setForm({...form,templateId})}/></Form.Item>
@@ -49,5 +50,5 @@ export function ArchiveDocumentDrawer({id,onClose}:{id:string;onClose:()=>void})
       result && (result.missing.length ? <Alert type="warning" title="当前模板缺少出文数据" description={result.missing.map(key=>disciplineFields[key] ?? key).join('、')}/> :
         <div className={plainPreview?'discipline-preview-plain':undefined}><WordTemplateEditor key={JSON.stringify([requested,result.templateId])} context="discipline" types={[]} readOnly value={fillDocumentFields(result.document,result.fields)} onChange={()=>{}}/></div>)}
     {download.isError && <Alert type="error" title="文书下载失败" description={download.error.message}/>}
-  </ExpandableDrawer>
+  </ExpandableDrawer></DisciplineSealImage>
 }

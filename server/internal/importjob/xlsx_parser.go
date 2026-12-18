@@ -86,6 +86,23 @@ const CurrentTemplateVersion = 2
 const AttendanceTemplateVersion = 3
 const UnattendedTemplateVersion = 3
 
+// ClassroomHygieneTemplateVersion is deliberately independent of
+// CurrentTemplateVersion: only the classroom-hygiene worksheet wording changed
+// after the dedup identity moved to 「教室 + 责任人」, and bumping the shared
+// constant would force the other five v2 templates to be republished as well.
+// A same-version content edit cannot be published (the publisher refuses to
+// overwrite an existing version with different bytes), so the fix has to carry
+// a new version number instead.
+const ClassroomHygieneTemplateVersion = 3
+
+// DormitoryHygieneTemplateVersion and PublicDormitoryHygieneTemplateVersion follow
+// the same independent versioning pattern: updating the row-4 wording for
+// 「寝室 + 责任人」 requires a new template version to publish without disturbing
+// unrelated v2 templates, while v2 workbooks remain accepted because the columns
+// are unchanged.
+const DormitoryHygieneTemplateVersion = 3
+const PublicDormitoryHygieneTemplateVersion = 3
+
 var attendanceImportFields = []TemplateField{
 	{Code: "student_no", Header: "学号"},
 	{Code: "student_name", Header: "姓名"},

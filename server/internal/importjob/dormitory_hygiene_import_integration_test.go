@@ -44,16 +44,6 @@ func TestDormitoryHygieneImportPostgres(t *testing.T) {
 	if err = db.Pool.QueryRow(ctx, `SELECT i.id,ds.department_id FROM inspection_types i JOIN department_inspection_scopes ds ON ds.inspection_type_id=i.id WHERE i.code='DORMITORY_HYGIENE' AND ds.enabled AND ds.can_enter ORDER BY ds.department_id LIMIT 1`).Scan(&typeID, &departmentID); err != nil {
 		t.Fatal(err)
 	}
-	original, err := importjob.NewAttendanceXLSXParser(16<<20).Parse("source.xlsx", fixture.workbook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	classes := []string{}
-	students := []string{}
-	for _, row := range original.Rows {
-		classes = append(classes, row.Values["class_name"])
-		students = append(students, row.Values["student_no"])
-	}
 	content, err := importjob.BuildDormitoryHygieneTemplate()
 	if err != nil {
 		t.Fatal(err)
@@ -63,12 +53,13 @@ func TestDormitoryHygieneImportPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
-	for i := 0; i < 2; i++ {
-		outcome := "优秀"
+	for i, suffix := range []string{"A", "B"} {
+		class, name, number := fixture.seedValues["class"+suffix], fixture.seedValues["studentName"+suffix], fixture.seedValues["studentNo"+suffix]
+		outcome, reason := "优秀", ""
 		if i == 1 {
-			outcome = "不合格"
+			outcome, reason = "不合格", "地面"
 		}
-		row := []any{"isolated area isolated building 10" + string(rune('1'+i)), original.Rows[0].Values["absence_date"], outcome, classes[i], students[i], "", "隔离检查"}
+		row := []any{"isolated area isolated building 10" + string(rune('1'+i)), number, name, class, "2026-06-17", outcome, reason, "隔离检查"}
 		cell, _ := excelize.CoordinatesToCellName(1, i+5)
 		if err = book.SetSheetRow("宿舍卫生导入", cell, &row); err != nil {
 			t.Fatal(err)
@@ -80,10 +71,10 @@ func TestDormitoryHygieneImportPostgres(t *testing.T) {
 	}
 	fileID, templateID := uuid.NewString(), uuid.NewString()
 	exec(`INSERT INTO files(id,bucket,object_key,original_name,size_bytes,sha256,status,retention_type,created_by) VALUES($1,'isolated','hygiene/source','source.xlsx',1,$2,'AVAILABLE','IMPORT_SOURCE',$3)`, fileID, strings.Repeat("a", 64), fixture.accountID)
-	exec(`INSERT INTO import_templates(id,code,name,inspection_type_id,version_no,file_id,status,created_by) VALUES($1,'DORMITORY_HYGIENE_IMPORT','hygiene',$2,1,$3,'DRAFT',$4)`, templateID, typeID, fileID, fixture.accountID)
+	exec(`INSERT INTO import_templates(id,code,name,inspection_type_id,version_no,file_id,status,created_by) VALUES($1,'DORMITORY_HYGIENE_IMPORT','hygiene',$2,$5,$3,'DRAFT',$4)`, templateID, typeID, fileID, fixture.accountID, importjob.DormitoryHygieneTemplateVersion)
 	source := storage.File{ID: fileID, OriginalName: "source.xlsx", Status: storage.StatusAvailable, SHA256: strings.Repeat("a", 64)}
 	service := importjob.NewInspectionImportService(db, rollbackFileReader{source, filled.Bytes()}, importjob.NewAttendanceAdapter(db), importjob.NewMorningAdapter(db), importjob.NewLateReturnAdapter(db), importjob.NewDormitoryHygieneAdapter(db), importjob.NewClassroomHygieneAdapter(db), 16<<20)
-	batch, err := service.CreateBatch(ctx, importjob.CreateBatchInput{InspectionTypeID: typeID, SemesterID: fixture.semesterID, WeekID: fixture.weekID, DepartmentID: departmentID, SourceFile: source, TemplateID: templateID, TemplateVersion: importjob.CurrentTemplateVersion, CreatedBy: fixture.accountID})
+	batch, err := service.CreateBatch(ctx, importjob.CreateBatchInput{InspectionTypeID: typeID, SemesterID: fixture.semesterID, WeekID: fixture.weekID, DepartmentID: departmentID, SourceFile: source, TemplateID: templateID, TemplateVersion: importjob.DormitoryHygieneTemplateVersion, CreatedBy: fixture.accountID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,16 +129,16 @@ func TestDormitoryHygieneImportPostgres(t *testing.T) {
 		}
 		scope := importjob.AttendanceImportScope{TypeCode: inspection.InspectionTypeDormitoryHygiene, SemesterID: fixture.semesterID, WeekID: fixture.weekID, InspectionTypeID: typeID, DepartmentID: departmentID, WeekStart: batch.WeekStart, WeekEnd: batch.WeekEnd, CreatedBy: fixture.accountID, ImportBatchID: batch.ID}
 		checked, err := importjob.NewDormitoryHygieneAdapter(db).Validate(ctx, scope, parsed.Rows)
-		if err != nil || checked.ValidCount != 0 || checked.InvalidCount != 2 {
+		if err != nil || checked.ValidCount != 1 || checked.InvalidCount != 1 || len(checked.Rows) != 2 || len(checked.Rows[0].Errors) == 0 || checked.Rows[0].Errors[0].Code != importjob.ErrorReferenceMismatch {
 			t.Fatal("ambiguous object accepted", checked, err)
 		}
 		exec(`UPDATE dormitories SET enabled=false WHERE id=$1`, secondRoom)
 		checked, err = importjob.NewDormitoryHygieneAdapter(db).Validate(ctx, scope, parsed.Rows)
-		if err != nil || checked.ValidCount != 1 || checked.InvalidCount != 1 {
+		if err != nil || checked.ValidCount != 2 || checked.InvalidCount != 0 {
 			t.Fatal("ambiguous room was not resolved after cleanup", checked, err)
 		}
 	})
-	input := importjob.ConfirmBatchInput{Permissions: importFixturePermissions(), BatchID: batch.ID, ExpectedVersion: batch.Version, IdempotencyKey: uuid.NewString(), Scope: importjob.ConfirmScope{SemesterID: fixture.semesterID, WeekID: fixture.weekID, InspectionTypeID: typeID, DepartmentID: departmentID, ActorID: fixture.accountID}, AuditMetadata: audit.Metadata{ActorID: fixture.accountID}}
+	input := importjob.ConfirmBatchInput{Permissions: importFixturePermissions(), BatchID: batch.ID, ExpectedVersion: batch.Version, IdempotencyKey: uuid.NewString(), Scope: importjob.ConfirmScope{AttributionMode: batch.AttributionMode, SemesterID: fixture.semesterID, WeekID: fixture.weekID, InspectionTypeID: typeID, DepartmentID: departmentID, ActorID: fixture.accountID}, AuditMetadata: audit.Metadata{ActorID: fixture.accountID}}
 	assertEmpty := func() {
 		t.Helper()
 		var count int

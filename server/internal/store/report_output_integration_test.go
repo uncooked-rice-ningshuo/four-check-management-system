@@ -123,12 +123,8 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		}
 		entry.TierCode = "SECOND"
 		entry.SourceTemplateID = list[0].TemplateID
-		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); !errors.Is(err, reportoutput.ErrTemplateUnchanged) {
-			t.Fatalf("unchanged copy: %v", err)
-		}
-		entry.Document = json.RawMessage(`{"schemaVersion":2,"orientation":"landscape","content":[{"type":"paragraph","attrs":{"border":"topBottom"},"content":[{"type":"templateField","attrs":{"key":"discipline.studentName"}}]}]}`)
 		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("unchanged copy should succeed: %v", err)
 		}
 		list, err = store.ListDocumentTemplates(ctx)
 		if err != nil || list[1].Revision != 1 || list[0].TemplateID == list[1].TemplateID {
@@ -136,13 +132,27 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 		}
 		oldSource := list[0]
 		updated := oldSource
-		updated.Document = entry.Document
+		updated.Document = json.RawMessage(`{"schemaVersion":2,"orientation":"landscape","content":[{"type":"paragraph","attrs":{"border":"topBottom"},"content":[{"type":"templateField","attrs":{"key":"discipline.studentName"}}]}]}`)
 		if err := store.SaveDocumentTemplate(ctx, updated, audit.Metadata{ActorID: actorID}); err != nil {
 			t.Fatal(err)
 		}
 		entry.Revision = 1
 		if err := store.SaveDocumentTemplate(ctx, entry, audit.Metadata{ActorID: actorID}); !errors.Is(err, reportoutput.ErrConfigConflict) {
 			t.Fatalf("superseded source: %v", err)
+		}
+		list, err = store.ListDocumentTemplates(ctx)
+		if err != nil || list[0].Revision != 2 {
+			t.Fatalf("updated source revision: %+v %v", list, err)
+		}
+		overwrite := list[1]
+		overwrite.SourceTemplateID = list[0].TemplateID
+		overwrite.Document = list[0].Document
+		if err := store.SaveDocumentTemplate(ctx, overwrite, audit.Metadata{ActorID: actorID}); err != nil {
+			t.Fatalf("reuse onto configured tier should succeed: %v", err)
+		}
+		list, err = store.ListDocumentTemplates(ctx)
+		if err != nil || list[1].Revision != 2 || list[0].TemplateID == list[1].TemplateID {
+			t.Fatalf("overwritten tier copy: %+v %v", list, err)
 		}
 
 	})
@@ -222,6 +232,9 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 			}
 			if preview.Fields["discipline.authorityNumber"] != "快照文号" || preview.Fields["discipline.clauseReference"] != "快照条款" {
 				t.Fatal("wrong evidence source", preview.Fields)
+			}
+			if preview.Fields["discipline.group"] != "晚自习累计" || preview.Fields["discipline.violationName"] != "晚自习累计" {
+				t.Fatal("violationName should alias group name", preview.Fields)
 			}
 			if err := reportoutput.ValidateGeneratedFile("WORD", data); err != nil {
 				t.Fatal(err)
@@ -402,5 +415,73 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 			}
 		}
 
+	})
+	t.Run("superseded rule case falls back to current rule template and reports unconfigured tier", func(t *testing.T) {
+		oldRuleID := uuid.NewString()
+		oldGroupID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_versions(id,version,status,created_by,published_by,published_at) VALUES($1,99,'SUPERSEDED',$2,$2,now()-interval '2 days')`, oldRuleID, actorID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_groups(id,version_id,group_key,name,result_unit,sort_order) VALUES($1,$2,'evening','晚自习累计','次',1)`, oldGroupID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,teacher_confirmation_required,sort_order,authority_number,clause_reference) VALUES($1,'FIRST','通报批评',1,false,1,'旧版文号','旧版条款'),($1,'UNCONFIGURED','未配档位',5,false,2,'旧版文号','旧版条款')`, oldGroupID); err != nil {
+			t.Fatal(err)
+		}
+		// Fallback case: old rule has no template binding, current rule has one for ('evening', 'FIRST').
+		fallbackID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+            VALUES($1,$2,'fallback-student','evening','FIRST',$3,$4,3,'{"student":{"name":"回退学生"},"tier":{"authority_number":"旧版文号","clause_reference":"旧版条款"}}','APPROVED','RULE',timestamptz '2026-03-25 10:00+08')`, fallbackID, semesterID, versionID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		meta := audit.Metadata{ActorID: actorID}
+		if count, err := store.IssueDisciplineNumbers(ctx, false, []string{fallbackID}, meta); err != nil || count != 1 {
+			t.Fatalf("issue fallback case: %d %v", count, err)
+		}
+		preview, data, err := store.ProcessDisciplineDocument(ctx, fallbackID, reportoutput.DocumentRequest{}, meta, true)
+		if err != nil {
+			t.Fatalf("fallback preview/export failed: %v", err)
+		}
+		if preview.TemplateID == "" || len(preview.Editions) == 0 || preview.Fields["discipline.authorityNumber"] != "旧版文号" {
+			t.Fatalf("unexpected fallback preview: %+v", preview)
+		}
+		if err := reportoutput.ValidateGeneratedFile("WORD", data); err != nil {
+			t.Fatalf("fallback word invalid: %v", err)
+		}
+		before, _, err := store.Documents(ctx, false, "", fallbackID, 1, 10)
+		if err != nil || len(before) != 1 {
+			t.Fatalf("list fallback document: %+v %v", before, err)
+		}
+		templates, err := store.ListDocumentTemplates(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var current reportoutput.DisciplineTemplate
+		for _, template := range templates {
+			if template.TemplateID == preview.TemplateID {
+				current = template
+				break
+			}
+		}
+		if current.TemplateID == "" {
+			t.Fatal("current fallback template missing")
+		}
+		current.Document = json.RawMessage(`{"schemaVersion":2,"content":[{"type":"paragraph","content":[{"type":"text","text":"更新模板"}]}]}`)
+		if err := store.SaveDocumentTemplate(ctx, current, meta); err != nil {
+			t.Fatal(err)
+		}
+		after, _, err := store.Documents(ctx, false, "", fallbackID, 1, 10)
+		if err != nil || len(after) != 1 || before[0].Version == after[0].Version {
+			t.Fatalf("fallback template change must invalidate public document version: before=%+v after=%+v err=%v", before, after, err)
+		}
+		// Unconfigured tier: neither old rule nor current rule has a binding.
+		missingID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO discipline_cases(id,semester_id,student_number,group_key,tier_code,report_version_id,rule_version_id,accumulated_amount,evidence,status,decision_source,decided_at)
+            VALUES($1,$2,'missing-template-student','evening','UNCONFIGURED',$3,$4,5,'{"student":{"name":"缺模板学生"},"tier":{"authority_number":"旧版文号","clause_reference":"旧版条款"}}','APPROVED','RULE',timestamptz '2026-03-25 11:00+08')`, missingID, semesterID, versionID, oldRuleID); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.ProcessDisciplineDocument(ctx, missingID, reportoutput.DocumentRequest{}, meta, false); !errors.Is(err, reportoutput.ErrDisciplineTemplateNotConfigured) {
+			t.Fatalf("expected ErrDisciplineTemplateNotConfigured, got: %v", err)
+		}
 	})
 }

@@ -283,7 +283,9 @@ INSERT INTO dictionary_items(id,type_id,value,label) SELECT '{uuid.uuid4()}',id,
         if template_suite:
             run(sql_command('-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE document_templates'))
             database_url = database_url.replace('/browser?', '/document_templates?')
-            subprocess.run(['go', 'test', './internal/store', '-run', '^TestReportOutputSettingsPostgresMigrationAndVersion$', '-skip', '/concurrent_issuance_and_semester_scoped_counters$', '-count=1'],
+            # Seed only the published template and approved case. The other subtests
+            # issue extra numbers and replace the live template on this same database.
+            subprocess.run(['go', 'test', './internal/store', '-run', '^TestReportOutputSettingsPostgresMigrationAndVersion$/^(published_discipline_template_and_stale_save|approved_case_generates_Word.*)$', '-count=1'],
                            cwd=ROOT / 'server', env=dict(ENV, REPORT_OUTPUT_TEST_DATABASE_URL=database_url,
                            DISCIPLINE_WORD_SAMPLE_PATH=str(OUTPUT / 'discipline-example.docx')), check=True)
         if phase4_roles:

@@ -17,9 +17,11 @@ import (
 func (p *Postgres) Documents(ctx context.Context, reports bool, student, id string, page, size int) ([]documentpreview.Item, int, error) {
 	query := `SELECT d.id::text, '关于给予学生'||COALESCE(d.evidence->'tier'->>'name','')||'处分的决定',
  to_char(n.issued_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'), n.issue_number, s.name,0,true,
- COALESCE(d.evidence->'tier'->>'name','处分'),md5(concat_ws(':','raster-v2',d.id,n.issue_number,n.issued_at,d.decided_at,b.template_id)),count(*) over()
+ COALESCE(d.evidence->'tier'->>'name','处分'),md5(concat_ws(':','raster-v3',d.id,n.issue_number,n.issued_at,d.decided_at,COALESCE(b.template_id,cb.template_id))),count(*) over()
  FROM discipline_cases d JOIN discipline_issue_numbers n ON n.case_id=d.id JOIN semesters s ON s.id=d.semester_id
  LEFT JOIN discipline_tier_template_bindings b ON (b.rule_id,b.group_key,b.tier_code)=(d.rule_version_id,d.group_key,d.tier_code)
+ LEFT JOIN discipline_rule_current c ON c.singleton=true
+ LEFT JOIN discipline_tier_template_bindings cb ON b.template_id IS NULL AND (cb.rule_id,cb.group_key,cb.tier_code)=(c.version_id,d.group_key,d.tier_code)
  WHERE d.status='APPROVED' AND ($1='' OR d.id::text=$1)
  AND ($2='' OR COALESCE(d.evidence->'student'->>'id'=$2,
  EXISTS(SELECT 1 FROM jsonb_array_elements(d.evidence->'sources') src

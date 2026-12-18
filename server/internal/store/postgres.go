@@ -70,6 +70,9 @@ func (p *Postgres) Ready(ctx context.Context) error {
 		AND to_regclass('public.weekly_report_version_zero_receipts') IS NOT NULL
 		AND to_regclass('public.weekly_report_version_adjustments') IS NOT NULL
 		AND to_regclass('public.discipline_rule_versions') IS NOT NULL
+		AND to_regclass('public.uq_inspection_records_daily_hygiene_person') IS NOT NULL
+		AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.inspection_responsibility_students')
+			AND tgname='inspection_responsibility_students_responsibility_guard' AND tgenabled IN ('O','A') AND NOT tgisinternal)
 		AND to_regclass('public.master_data_import_batches') IS NOT NULL
 		AND to_regclass('public.academic_week_import_batches') IS NOT NULL
 		AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.department_submission_revisions')
@@ -309,6 +312,10 @@ func (p *Postgres) Create(ctx context.Context, a auth.Account, mutation audit.Mu
 			a.SystemRole, a.MustChangePassword, a.RequestedDepartmentID, a.RequestedOrgRoleID, a.CreatedAt)
 		return execErr
 	})
+	return mapAccountUniqueViolation(err)
+}
+
+func mapAccountUniqueViolation(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return auth.ErrStudentNoExists
@@ -378,7 +385,7 @@ func (p *Postgres) UpdateAccount(ctx context.Context, account auth.Account, muta
 		return execErr
 	})
 	if err != nil {
-		return auth.Account{}, err
+		return auth.Account{}, mapAccountUniqueViolation(err)
 	}
 	return updated, nil
 }

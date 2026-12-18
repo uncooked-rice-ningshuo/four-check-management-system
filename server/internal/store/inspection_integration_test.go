@@ -1009,14 +1009,16 @@ func TestInspectionPostgresCRUD(t *testing.T) {
 			}
 		})
 	}
-	t.Run("hygiene cannot be re-inspected by assigning another student", func(t *testing.T) {
+	t.Run("hygiene re-inspection rules by object", func(t *testing.T) {
+		// 宿舍卫生、公共宿舍卫生、教室卫生均为「对象 + 责任人」每日唯一：
+		// 同一对象同一天不同责任学生必须各自成立，同一对象同一天同一责任学生仍拒绝重复录入。
 		for _, scenario := range []struct {
 			code     string
 			location map[string]any
 		}{
 			{inspection.InspectionTypeDormitoryHygiene, map[string]any{"dormitoryId": rf("12")}},
-			{inspection.InspectionTypeClassroomHygiene, map[string]any{"classroomId": rf("09")}},
 			{inspection.InspectionTypePublicDormitoryHygiene, map[string]any{"responsibleDormitoryIds": []string{rf("12")}}},
+			{inspection.InspectionTypeClassroomHygiene, map[string]any{"classroomId": rf("09")}},
 		} {
 			firstExtra := map[string]any{"date": "2026-09-05"}
 			for key, value := range scenario.location {
@@ -1030,11 +1032,17 @@ func TestInspectionPostgresCRUD(t *testing.T) {
 			for key, value := range scenario.location {
 				secondExtra[key] = value
 			}
-			if _, err = departmentSvc.Create(ctx, departmentActor, makeInput(scenario.code, secondExtra), audit.Metadata{}); !errors.Is(err, inspection.ErrAttendanceDuplicate) {
-				t.Fatalf("same object/date accepted with another responsible student (%s): %v", scenario.code, err)
+			second, err := departmentSvc.Create(ctx, departmentActor, makeInput(scenario.code, secondExtra), audit.Metadata{})
+			if err != nil {
+				t.Fatalf("same object/date with another responsible student must be accepted (%s): %v", scenario.code, err)
 			}
-			if err = svc.Delete(ctx, admin, inspection.DeleteAttendanceInput{Items: []inspection.VersionedRecord{{ID: first.ID, Version: first.RowVersion}}, Reason: "fixture cleanup"}, audit.Metadata{}); err != nil {
-				t.Fatal("cleanup", err)
+			if _, err = departmentSvc.Create(ctx, departmentActor, makeInput(scenario.code, firstExtra), audit.Metadata{}); !errors.Is(err, inspection.ErrAttendanceDuplicate) {
+				t.Fatalf("same object/date/responsible student accepted twice (%s): %v", scenario.code, err)
+			}
+			for _, record := range []inspection.InspectionRecord{first, second} {
+				if err = svc.Delete(ctx, admin, inspection.DeleteAttendanceInput{Items: []inspection.VersionedRecord{{ID: record.ID, Version: record.RowVersion}}, Reason: "fixture cleanup"}, audit.Metadata{}); err != nil {
+					t.Fatal("cleanup", err)
+				}
 			}
 		}
 	})

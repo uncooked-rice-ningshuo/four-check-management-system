@@ -183,8 +183,8 @@ func (h *handler) writeOutputError(c *gin.Context, err error) {
 		writeError(c, http.StatusUnprocessableEntity, "DISCIPLINE_TEMPLATE_FIELD_RETIRED", "旧依据字段已停用，请改用文书依据和依据条款")
 	case errors.Is(err, reportoutput.ErrDisciplineBasisRetired):
 		writeError(c, http.StatusConflict, "DISCIPLINE_BASIS_RETIRED", "此处分所用规则已失效，无法再次生成文书")
-	case errors.Is(err, reportoutput.ErrTemplateUnchanged):
-		writeError(c, http.StatusUnprocessableEntity, "TEMPLATE_EDIT_REQUIRED", "请先修改来源模板的正文、字段或版式，再启用")
+	case errors.Is(err, reportoutput.ErrDisciplineTemplateNotConfigured):
+		writeError(c, http.StatusConflict, "DISCIPLINE_TEMPLATE_NOT_CONFIGURED", "当前处分档位尚未配置文书模板，请先在处分文件配置中保存模板")
 	case errors.Is(err, reportoutput.ErrConfigConflict):
 		writeError(c, http.StatusConflict, "REPORT_OUTPUT_CONFIG_CONFLICT", "输出设置已更新，请刷新后重试")
 	case errors.Is(err, reportoutput.ErrIssueDateMissing):
@@ -222,7 +222,8 @@ func (h *handler) documentTemplates(c *gin.Context) {
 			sources = append(sources, item)
 		}
 	}
-	c.JSON(200, gin.H{"items": items, "sources": sources})
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(200, gin.H{"items": items, "sources": sources, "sealPng": reportoutput.TemplateSealPNG()})
 }
 func (h *handler) saveDocumentTemplate(c *gin.Context) {
 	if h.reportOutput == nil {
@@ -254,11 +255,19 @@ func (h *handler) processDisciplineDocument(c *gin.Context, export bool) {
 	}
 	preview, data, err := h.reportOutput.DisciplineDocument(c, c.Param("id"), input, requestMetadata(c, ""), export)
 	if err != nil {
+		if errors.Is(err, reportoutput.ErrNotFound) {
+			writeError(c, http.StatusNotFound, "DISCIPLINE_DOCUMENT_NOT_FOUND", "未找到对应处分记录或文书模板")
+			return
+		}
 		h.writeOutputError(c, err)
 		return
 	}
 	if !export {
-		c.JSON(200, preview)
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(200, struct {
+			reportoutput.DocumentPreview
+			SealPNG string `json:"sealPng,omitempty"`
+		}{preview, reportoutput.DisciplineSealPreview(preview.Document)})
 		return
 	}
 	if input.Variant == "both" {

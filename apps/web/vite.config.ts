@@ -30,5 +30,5 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: { output: { format: 'iife', inlineDynamicImports: true } },
   } : undefined,
   server: { proxy: { '/api': 'http://localhost:8080' } },
-  test: { include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)', '../../packages/**/*.{test,spec}.?(c|m)[jt]s?(x)'], environment: 'jsdom', setupFiles: ['./src/test/setup.ts'], testTimeout: 10_000, fileParallelism: false, exclude: ['**/node_modules/**', '**/.git/**', 'midscene/**'] },
+  test: { include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)', '../../packages/**/*.{test,spec}.?(c|m)[jt]s?(x)'], environment: 'jsdom', setupFiles: ['./src/test/setup.ts'], testTimeout: 10_000, fileParallelism: false, exclude: ['**/node_modules/**', '**/.git/**', 'midscene/**', 'e2e/**'] },
 }))

@@ -21,11 +21,11 @@ const inspectionActions = [
 const reportActions = [
   ['canView', '查看周期与汇总'], ['canGenerate', '生成草稿'], ['canFileOutput', '生成并下载 Word／Excel'], ['canCorrect', '草稿修正'],
   ['canReview', '审核'], ['canReturn', '退回'], ['canFinalize', '定稿'],
-  ['canOutputSettings', '文件输出设置'], ['canArchive', '查看归档'],
+  ['canPublication', '通报公示'], ['canRemovalHandle', '销记录办理'], ['canOutputSettings', '文件输出设置'], ['canArchive', '查看归档'],
 ] as const
 const roleName = (code: string) => ({ TEACHER: '老师', MEMBER: '委员', PRESIDIUM: '主席团', MINISTER: '部长', VICE_MINISTER: '副部长' })[code as 'TEACHER' | 'MEMBER' | 'PRESIDIUM' | 'MINISTER' | 'VICE_MINISTER'] ?? code
 const inspectionShortNames = { canView: '查看', canEnter: '录入', canManage: '管理', canReview: '审核' } as const
-const reportShortNames = { canView: '查看', canGenerate: '草稿', canFileOutput: '文件下载', canCorrect: '修正', canReview: '审核', canReturn: '退回', canFinalize: '定稿', canOutputSettings: '输出设置', canArchive: '归档' } as const
+const reportShortNames = { canPublication: '公示', canRemovalHandle: '销记录', canView: '查看', canGenerate: '草稿', canFileOutput: '文件下载', canCorrect: '修正', canReview: '审核', canReturn: '退回', canFinalize: '定稿', canOutputSettings: '输出设置', canArchive: '归档' } as const
 
 function enabledActions(scope: Record<keyof typeof inspectionShortNames, boolean>, role: Record<keyof typeof inspectionShortNames, boolean>) {
   return inspectionActions.filter(([key]) => scope[key] && role[key]).map(([key]) => inspectionShortNames[key]).join('、') || '无'
@@ -46,7 +46,7 @@ function normalize(source: DepartmentDefaultPermissions, catalogs: OrganizationC
     })),
     reportRoles: reportRoleCodes.map(roleCode => source.reportRoles.find(role => role.roleCode === roleCode) ?? {
       roleCode, canView: false, canGenerate: false, canFileOutput: false, canForceGenerate: false, canObligationManage: false, canCorrect: false, canReview: false, canReturn: false,
-      canFinalize: false, canPublish: false, canOutputSettings: false, canArchive: false,
+      canFinalize: false, canPublish: false, canPublication: false, canRemovalHandle: false, canOutputSettings: false, canArchive: false,
     }),
   }
 }

@@ -296,8 +296,8 @@ WHERE report_version_id=(SELECT id FROM weekly_report_versions WHERE report_id=$
 	}
 	const receiptID = "b0000000-0000-0000-0000-000000000002"
 	if _, err := pool.Exec(ctx, `INSERT INTO department_submissions(
- id,semester_id,week_id,department_id,inspection_type_id,submission_kind,status,revision_no,row_version,created_by,submitted_by,reviewed_by,request_fingerprint,submitted_at,reviewed_at)
-VALUES($1,$2,$3,$4,$5,'ZERO_RECORD','CONFIRMED',1,2,$6,$6,$6,repeat('e',64),now(),now())`, receiptID, semesterID, weekID, departmentID, attendanceID, actorID); err != nil {
+ id,semester_id,week_id,department_id,inspection_type_id,submission_kind,status,zero_receipt_state,revision_no,row_version,created_by,submitted_by,reviewed_by,request_fingerprint,submitted_at,reviewed_at)
+VALUES($1,$2,$3,$4,$5,'ZERO_RECORD','CONFIRMED','ACTIVE',1,2,$6,$6,$6,repeat('e',64),now(),now())`, receiptID, semesterID, weekID, departmentID, attendanceID, actorID); err != nil {
 		t.Fatal("create confirmed zero-record receipt:", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO department_submission_revisions(id,submission_id,revision_no,submitted_by,submission_kind,record_ids,records_snapshot)
@@ -568,6 +568,10 @@ INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,upper_bound,tea
 		reporting.ReportTransitionInput{RowVersion: finalizing.RowVersion}, audit.Metadata{})
 	if err != nil || finalized.Status != reporting.ReportStatusFinalized || finalized.RowVersion != 7 {
 		t.Fatalf("finalize structured data without output files = %+v, %v", finalized, err)
+	}
+	var published bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM weekly_report_publications WHERE report_id=$1)", draft.ID).Scan(&published); err != nil || published {
+		t.Fatalf("finalization started a publication for an unpublished week: %t, %v", published, err)
 	}
 	var crossed, pendingWithDeadline int
 	err = pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE status='PENDING' AND due_at-created_at=interval '48 hours'
@@ -965,7 +969,8 @@ INSERT INTO discipline_rule_tiers(group_id,code,name,lower_bound,upper_bound,tea
 		t.Fatal(err)
 	}
 	checkEveningProgress(downgraded, 2, "通报批评", "")
-	// An explicit obligation without a confirmed record batch or zero receipt blocks generation.
+	// Before the obligation workflow was retired, an uncovered cell would block
+	// generation. Historical obligation rows must not block a current draft.
 	const nextWeekID = "a0000000-0000-0000-0000-000000000024"
 	if _, err := pool.Exec(ctx, `INSERT INTO semester_weeks(id,semester_id,week_no,start_date,end_date)
 VALUES($1,$2,2,'2026-09-08','2026-09-14')`, nextWeekID, semesterID); err != nil {
@@ -975,8 +980,14 @@ VALUES($1,$2,2,'2026-09-08','2026-09-14')`, nextWeekID, semesterID); err != nil 
 VALUES('d0000000-0000-0000-0000-000000000001',$1,$2,$3,$4,$5,$5)`, semesterID, nextWeekID, departmentID, attendanceID, actorID); err != nil {
 		t.Fatal("create required cell:", err)
 	}
-	if _, err := service.GenerateDraft(ctx, actorID, reporting.GenerateDraftInput{SemesterID: semesterID, WeekID: nextWeekID}, audit.Metadata{}); !errors.Is(err, reporting.ErrReportIncomplete) {
-		t.Fatalf("uncompleted required cell generation error = %v", err)
+	nextDraft, err := service.GenerateDraft(ctx, actorID, reporting.GenerateDraftInput{SemesterID: semesterID, WeekID: nextWeekID}, audit.Metadata{})
+	if err != nil || nextDraft.Content.ConfirmedRecordCount != 0 || len(nextDraft.Content.IncompleteCells) != 0 {
+		t.Fatalf("historical obligation blocked generation or changed empty evidence: %+v, %v", nextDraft, err)
+	}
+	for _, row := range nextDraft.Content.Rows {
+		if row.InspectionTypeID == attendanceID && row.DepartmentID == departmentID && row.DataStatus != "NO_CONFIRMED_DATA" {
+			t.Fatalf("historical obligation changed the cell evidence status: %+v", row)
+		}
 	}
 	// A configured grade remains selectable even when no student has a finalized finding.
 	if _, err := pool.Exec(ctx, `INSERT INTO academic_year_rosters(academic_year_id,version)

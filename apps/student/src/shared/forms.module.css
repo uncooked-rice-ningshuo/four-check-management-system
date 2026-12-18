@@ -64,3 +64,80 @@
     transition: none;
   }
 }
+
+.settings {
+  width: min(100%, 580px);
+  padding: 0 clamp(16px, 5vw, 28px) 24px;
+  color: var(--mobile-heading);
+}
+.settings form {
+  margin-top: 24px;
+}
+.settings .field {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  align-items: center;
+  padding: 6px 6px 6px 16px;
+  margin: 0;
+  background: white;
+  border-radius: 16px;
+}
+.settings label {
+  font-weight: 500;
+  margin: 0;
+}
+.settings .field:nth-child(2) {
+  margin-top: 18px;
+  border-radius: 16px 16px 0 0;
+}
+.settings .field:nth-child(3) {
+  border-radius: 0 0 16px 16px;
+  border-top: 1px solid #e6edf7;
+}
+.settings .control > svg {
+  display: none;
+}
+.settings .control input {
+  padding: 10px 46px 10px 8px;
+  background: transparent;
+  border-radius: 10px;
+  font-size: 1rem;
+}
+.settings input[aria-invalid="false"] {
+  border-color: transparent;
+}
+.settings :global(.field-note) {
+  grid-column: 2;
+  padding-left: 8px;
+}
+.settings :global(.field-note):empty {
+  display: none;
+}
+.notice {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 14px 4px 26px;
+  color: var(--mobile-secondary);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.notice svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.settings .submit {
+  margin: 0;
+  width: 100%;
+  font-size: 1.0625rem;
+  box-shadow: none;
+}
+@media (max-width: 365px) {
+  .settings .field {
+    grid-template-columns: 1fr;
+    padding: 12px 10px 4px;
+  }
+  .settings label { padding-left: 8px; }
+  .settings :global(.field-note) { grid-column: 1; }
+}

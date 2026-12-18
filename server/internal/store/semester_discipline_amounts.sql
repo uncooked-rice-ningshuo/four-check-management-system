@@ -28,7 +28,10 @@ WITH terms AS (
  JOIN department_submission_revisions rev ON rev.submission_id=f.source_submission_id AND rev.revision_no=f.source_revision_no
  CROSS JOIN LATERAL jsonb_array_elements(rev.records_snapshot) snap
  CROSS JOIN LATERAL jsonb_array_elements(snap->'responsibleStudents') person
- WHERE nullif(f.d->>'studentNumber','') IS NULL AND snap->'record'->>'id'=f.inspection_record_id::text AND nullif(person->>'studentNumber','') IS NOT NULL
+ WHERE (f.d->>'typeCode' NOT IN ('ATTENDANCE_RATE','MORNING_ATTENDANCE','EVENING_SELF_STUDY','LATE_RETURN') OR NOT (f.d ? 'responsibleStudents') OR EXISTS (
+ SELECT 1 FROM jsonb_array_elements(f.d->'responsibleStudents') current_person
+ WHERE current_person->>'id'=person->>'id'))
+ AND nullif(f.d->>'studentNumber','') IS NULL AND snap->'record'->>'id'=f.inspection_record_id::text AND nullif(person->>'studentNumber','') IS NOT NULL
 ), amounts AS (
  SELECT major,student_number AS number,student_name AS name,d->>'className' AS class,
  d->>'grade' AS grade,d->>'classId' AS class_id,d->>'typeCode' AS code,week_no,version_no,d->'details'->>'date' AS date,inspection_record_id,

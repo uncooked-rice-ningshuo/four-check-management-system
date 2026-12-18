@@ -31,6 +31,7 @@ var (
 	ErrObligationVersionConflict   = errors.New("weekly report obligation version conflict")
 	ErrInvalidReportRequest        = errors.New("invalid weekly report request")
 	ErrInvalidReportArchiveQuery   = errors.New("invalid weekly report archive query")
+	ErrReportFinalizationBlocked   = errors.New("report has pending removal or sync items")
 	ErrReportIncomplete            = errors.New("weekly report has incomplete required cells")
 	ErrReportVersionConflict       = errors.New("weekly report version conflict")
 	ErrReportNotFound              = errors.New("weekly report not found")
@@ -39,6 +40,11 @@ var (
 	ErrReportCorrectionNotFound    = errors.New("weekly report correction not found")
 	ErrReportSourceChanged         = errors.New("weekly report source data changed")
 )
+
+type FinalizationBlockedError struct{ Pending, Approved, Manual int }
+
+func (e *FinalizationBlockedError) Error() string { return ErrReportFinalizationBlocked.Error() }
+func (e *FinalizationBlockedError) Unwrap() error { return ErrReportFinalizationBlocked }
 
 type IncompleteReportError struct{ Cells []IncompleteReportCell }
 
@@ -826,11 +832,28 @@ func (s *Service) AddReportCorrection(ctx context.Context, accountID, reportID s
 	if err != nil || input.RowVersion < 1 {
 		return ReportCorrectionResult{}, ErrInvalidReportCorrection
 	}
+	if input.PreviewOnly && input.PoolAction != "" && input.PoolAction != "sync" {
+		return ReportCorrectionResult{}, ErrInvalidReportCorrection
+	}
+	switch input.PoolAction {
+	case "list", "sync", "discard":
+		if len(input.Records) > 0 || input.RecordID != "" || len(input.Changes) > 0 || (input.PoolAction != "list" && input.PoolToken == "") || (input.PoolAction == "discard" && !validSyncID(input.ItemID)) {
+			return ReportCorrectionResult{}, ErrInvalidReportCorrection
+		}
+		input.Records = []CorrectionRecordInput{}
+	case "stage":
+		if len(input.Records) == 0 || input.PreviewOnly {
+			return ReportCorrectionResult{}, ErrInvalidReportCorrection
+		}
+	case "":
+	default:
+		return ReportCorrectionResult{}, ErrInvalidReportCorrection
+	}
 	if input.PreviewOnly && input.Records == nil {
 		return ReportCorrectionResult{}, ErrInvalidReportCorrection
 	}
 	if input.Records != nil {
-		if len(input.Records) == 0 || len(input.Records) > 200 || input.RecordID != "" || input.Reason != "" || len(input.Changes) > 0 {
+		if (len(input.Records) == 0 && input.PoolAction == "") || len(input.Records) > 200 || input.RecordID != "" || input.Reason != "" || len(input.Changes) > 0 {
 			return ReportCorrectionResult{}, ErrInvalidReportCorrection
 		}
 		requestID, err := canonicalUUID(input.RequestID)
@@ -865,8 +888,9 @@ func (s *Service) AddReportCorrection(ctx context.Context, accountID, reportID s
 	if !hasUsableReportGrant(correctionPermissions) {
 		return ReportCorrectionResult{}, ErrForbidden
 	}
-	if input.PreviewOnly {
+	if input.PreviewOnly || input.PoolAction != "" {
 		input.ViewRules = actionPermissions(effective.Permissions, permission.ActionReportView)
+		input.GenerateRules = actionPermissions(effective.Permissions, permission.ActionReportGenerate)
 	}
 	input.AllowFinalizedRevision = canReviseFinalizedReport(effective)
 	metadata.ActorID = accountID
@@ -1141,3 +1165,5 @@ func (s *Service) reportPermissions(ctx context.Context, accountID string) ([]pe
 	}
 	return result, nil
 }
+
+func validSyncID(id string) bool { _, err := canonicalUUID(id); return err == nil }

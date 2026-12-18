@@ -69,10 +69,10 @@ func loadAccessProfile(ctx context.Context, reader departmentDefaultsReader, acc
 			}
 		}
 		live := current.ReportScope
-		department.ReportScope = &permission.ReportScope{Enabled: live.Enabled, ReportRoleDefaults: reportDefaults(live.CanView, live.CanGenerate, live.CanFileOutput, live.CanCorrect, live.CanReview, live.CanReturn, live.CanFinalize, live.CanPublish, live.CanOutputSettings, live.CanArchive, live.CanForceGenerate, live.CanObligationManage)}
+		department.ReportScope = &permission.ReportScope{Enabled: live.Enabled, ReportRoleDefaults: reportDefaults(live.CanView, live.CanGenerate, live.CanFileOutput, live.CanCorrect, live.CanReview, live.CanReturn, live.CanFinalize, live.CanPublish, live.CanOutputSettings, live.CanArchive, live.CanForceGenerate, live.CanObligationManage, live.CanPublication, live.CanRemovalHandle)}
 		for _, role := range m.snapshot.ReportRoles {
 			if role.RoleCode == m.role {
-				defaults := reportDefaults(role.CanView, role.CanGenerate, role.CanFileOutput, role.CanCorrect, role.CanReview, role.CanReturn, role.CanFinalize, role.CanPublish, role.CanOutputSettings, role.CanArchive, role.CanForceGenerate, role.CanObligationManage)
+				defaults := reportDefaults(role.CanView, role.CanGenerate, role.CanFileOutput, role.CanCorrect, role.CanReview, role.CanReturn, role.CanFinalize, role.CanPublish, role.CanOutputSettings, role.CanArchive, role.CanForceGenerate, role.CanObligationManage, role.CanPublication, role.CanRemovalHandle)
 				department.ReportDefaults = &defaults
 			}
 		}
@@ -93,7 +93,7 @@ func loadAccessProfile(ctx context.Context, reader departmentDefaultsReader, acc
 			department.AssignedDepartmentScopes = append(department.AssignedDepartmentScopes, permission.DepartmentScope{DepartmentID: m.id, InspectionTypeID: scope.InspectionTypeID, CanEnter: scope.CanEnter, CanView: scope.CanView, CanManage: scope.CanManage, CanReview: scope.CanReview, CanExport: scope.CanExport, Enabled: scope.Enabled})
 		}
 		saved := m.snapshot.ReportScope
-		department.AssignedReportScope = &permission.ReportScope{Enabled: saved.Enabled, ReportRoleDefaults: reportDefaults(saved.CanView, saved.CanGenerate, saved.CanFileOutput, saved.CanCorrect, saved.CanReview, saved.CanReturn, saved.CanFinalize, saved.CanPublish, saved.CanOutputSettings, saved.CanArchive, saved.CanForceGenerate, saved.CanObligationManage)}
+		department.AssignedReportScope = &permission.ReportScope{Enabled: saved.Enabled, ReportRoleDefaults: reportDefaults(saved.CanView, saved.CanGenerate, saved.CanFileOutput, saved.CanCorrect, saved.CanReview, saved.CanReturn, saved.CanFinalize, saved.CanPublish, saved.CanOutputSettings, saved.CanArchive, saved.CanForceGenerate, saved.CanObligationManage, saved.CanPublication, saved.CanRemovalHandle)}
 		department.AssignedMorningSchedule = m.snapshot.CanManageMorningSchedule
 		if err := reader.QueryRow(ctx, `SELECT id::text FROM inspection_types WHERE code='MORNING_ATTENDANCE'`).Scan(&department.MorningInspectionTypeID); err != nil {
 			return profile, err
@@ -108,6 +108,6 @@ func loadAccessProfile(ctx context.Context, reader departmentDefaultsReader, acc
 	return profile, err
 }
 
-func reportDefaults(view, generate, fileOutput, correct, review, returnReport, finalize, publish, settings, archive, force, obligation bool) permission.ReportRoleDefaults {
-	return permission.ReportRoleDefaults{CanView: view, CanGenerate: generate, CanFileOutput: fileOutput, CanCorrect: correct, CanReview: review, CanReturn: returnReport, CanFinalize: finalize, CanPublish: publish, CanOutputSettings: settings, CanArchive: archive, CanForceGenerate: force, CanObligationManage: obligation}
+func reportDefaults(view, generate, fileOutput, correct, review, returnReport, finalize, publish, settings, archive, force, obligation, publication, removalHandle bool) permission.ReportRoleDefaults {
+	return permission.ReportRoleDefaults{CanView: view, CanGenerate: generate, CanFileOutput: fileOutput, CanCorrect: correct, CanReview: review, CanReturn: returnReport, CanFinalize: finalize, CanPublish: publish, CanOutputSettings: settings, CanArchive: archive, CanForceGenerate: force, CanObligationManage: obligation, CanPublication: publication, CanRemovalHandle: removalHandle}
 }

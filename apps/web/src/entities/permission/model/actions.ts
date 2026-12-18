@@ -18,7 +18,7 @@ export const permissionActionOptions = [
   ['STUDENT_ACCOUNT_VIEW', '查看学生账号'], ['STUDENT_ACCOUNT_MANAGE', '启停学生账号'], ['STUDENT_ACCOUNT_RESET_PASSWORD', '重置学生密码'],
   ['CONFIGURATION_VIEW', '系统配置查看'], ['MORNING_SCHEDULE_MANAGE', '早签计划管理'],
   ['INSPECTION_ENTER', '检查录入'], ['INSPECTION_MANAGE', '管理检查记录'], ['INSPECTION_VIEW', '检查查看'], ['INSPECTION_REVIEW', '检查审核'],
-  ['REPORT_VIEW', '通报工作台查看'], ['REPORT_GENERATE', '生成通报草稿'], ['REPORT_FILE_OUTPUT', '生成并下载 Word／Excel'], ['REPORT_CORRECT', '通报内修正'], ['REPORT_OUTPUT_SETTINGS_MANAGE', '编辑通报文件设置'], ['REPORT_REVIEW', '通报审核'], ['REPORT_RETURN', '通报退回'], ['REPORT_FINALIZE', '通报定稿'], ['REPORT_PUBLISH', '通报发布'], ['ARCHIVE_VIEW', '通报归档查看'],
+  ['REPORT_PUBLICATION', '通报公示'], ['REPORT_REMOVAL_HANDLE', '销记录办理'], ['REPORT_VIEW', '通报工作台查看'], ['REPORT_GENERATE', '生成通报草稿'], ['REPORT_FILE_OUTPUT', '生成并下载 Word／Excel'], ['REPORT_CORRECT', '通报内修正'], ['REPORT_OUTPUT_SETTINGS_MANAGE', '编辑通报文件设置'], ['REPORT_REVIEW', '通报审核'], ['REPORT_RETURN', '通报退回'], ['REPORT_FINALIZE', '通报定稿'], ['REPORT_PUBLISH', '通报发布'], ['ARCHIVE_VIEW', '通报归档查看'],
   ...disciplineActions,
 ].map(([value, label]) => ({ value, label }))
 const retiredPermissionActionNames: Record<string, string> = {

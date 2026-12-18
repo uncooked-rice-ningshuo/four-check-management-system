@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -136,6 +137,15 @@ FROM weekly_reports wr LEFT JOIN weekly_report_versions version ON version.repor
 		(currentVersion > 0 && command.ExpectedRowVersion != rowVersion) {
 		return reporting.ReportDraft{}, reporting.ErrReportVersionConflict
 	}
+	if currentVersion > 0 {
+		var manualPending bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM report_sync_items WHERE report_id=$1::uuid AND synced_version_id IS NULL AND cancelled_at IS NULL)`, reportID).Scan(&manualPending); err != nil {
+			return reporting.ReportDraft{}, err
+		}
+		if manualPending {
+			return reporting.ReportDraft{}, reporting.ErrReportVersionConflict
+		}
+	}
 	if currentVersion > 0 && status != reporting.ReportStatusDraft && status != reporting.ReportStatusReturned &&
 		status != reporting.ReportStatusFinalized {
 		return reporting.ReportDraft{}, reporting.ErrInvalidReportTransition
@@ -219,6 +229,11 @@ FROM weekly_reports wr LEFT JOIN weekly_report_versions version ON version.repor
 		currentSourceFingerprint == fingerprintHex {
 		return reporting.ReportDraft{}, reporting.ErrInvalidReportTransition
 	}
+	if currentVersion > 0 {
+		if err := carryRemovalDecisions(ctx, tx, reportID, currentVersion, &command.Content, recordSnapshots, rows); err != nil {
+			return reporting.ReportDraft{}, err
+		}
+	}
 	if !command.Content.ScopeLimited {
 		indicatorInputs, err := reportIndicatorInputs(ctx, tx, command.Content.Period.SemesterID, command.Content.Period.WeekID, true)
 		if err != nil {
@@ -226,7 +241,9 @@ FROM weekly_reports wr LEFT JOIN weekly_report_versions version ON version.repor
 		}
 		indicatorRecords := make([]reporting.Record, 0, len(recordSnapshots))
 		for _, snapshot := range command.Records {
-			indicatorRecords = append(indicatorRecords, snapshot.Record)
+			if revised, ok := recordSnapshots[snapshot.Record.ID]; ok {
+				indicatorRecords = append(indicatorRecords, revised.Record)
+			}
 		}
 		command.Content.Indicators, err = reporting.CalculateReportIndicators(indicatorInputs, command.Content.Rows, indicatorRecords)
 		if err != nil {
@@ -263,6 +280,9 @@ VALUES($1::uuid,$2::uuid,$3)`, command.VersionID, receipt.ID, receipt.RevisionNo
 		if tag.RowsAffected() != 1 {
 			return reporting.ReportDraft{}, reporting.ErrReportVersionConflict
 		}
+		if _, ok := recordSnapshots[row.ID]; !ok {
+			continue
+		}
 		includedData, err := json.Marshal(snapshot.Record)
 		if err != nil {
 			return reporting.ReportDraft{}, err
@@ -271,6 +291,39 @@ VALUES($1::uuid,$2::uuid,$3)`, command.VersionID, receipt.ID, receipt.RevisionNo
  report_version_id,inspection_record_id,source_submission_id,source_revision_no,record_version,included_data_json)
  VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::jsonb)`, command.VersionID, row.ID, row.SubmissionID,
 			row.RevisionNo, row.RowVersion, includedData); err != nil {
+			return reporting.ReportDraft{}, err
+		}
+	}
+	// A regenerated source can invalidate an earlier approval. Preserve only
+	// approvals whose original public responsibility and source revision are
+	// identical; return all others to verification within this transaction.
+	staleRows, err := tx.Query(ctx, `UPDATE student_removal_applications a SET status='PENDING',row_version=row_version+1,approved_periods='[]'::jsonb,updated_at=now()
+ WHERE a.report_id=$1::uuid AND a.status='APPROVED' AND NOT EXISTS (
+ SELECT 1 FROM student_removal_submissions s
+ JOIN weekly_report_version_records old ON old.report_version_id=s.publication_version_id AND old.inspection_record_id=a.inspection_record_id
+ JOIN weekly_report_version_records fresh ON fresh.report_version_id=$2::uuid AND fresh.inspection_record_id=a.inspection_record_id
+ WHERE s.application_id=a.id AND s.version=a.submission_version
+ AND old.source_submission_id=fresh.source_submission_id AND old.source_revision_no=fresh.source_revision_no AND old.record_version=fresh.record_version AND old.included_data_json=fresh.included_data_json)
+ RETURNING a.id::text`, reportID, command.VersionID)
+	if err != nil {
+		return reporting.ReportDraft{}, err
+	}
+	staleIDs := []string{}
+	for staleRows.Next() {
+		var id string
+		if err = staleRows.Scan(&id); err != nil {
+			staleRows.Close()
+			return reporting.ReportDraft{}, err
+		}
+		staleIDs = append(staleIDs, id)
+	}
+	err = staleRows.Err()
+	staleRows.Close()
+	if err != nil {
+		return reporting.ReportDraft{}, err
+	}
+	for _, id := range staleIDs {
+		if err = insertAuditTx(ctx, tx, command.Metadata, audit.Entry{Action: audit.Action("STUDENT_REMOVAL_APPROVAL_INVALIDATED"), ResourceType: "studentRemoval", ResourceID: id, Before: map[string]any{"status": "APPROVED"}, After: map[string]any{"status": "PENDING", "reason": "SOURCE_CHANGED", "reportVersionId": command.VersionID}, CreatedAt: createdAt}); err != nil {
 			return reporting.ReportDraft{}, err
 		}
 	}
@@ -410,7 +463,7 @@ func currentReportSourceFingerprint(ctx context.Context, tx pgx.Tx, semesterID, 
 // submissions remain immutable; the reviewed values apply to this report snapshot directly.
 func (p *Postgres) AddReportCorrection(ctx context.Context, reportID, actorID string, input reporting.AddReportCorrectionInput,
 	permissions []permission.EffectivePermission, metadata audit.Metadata) (reporting.ReportCorrectionResult, error) {
-	if len(input.Changes) == 0 && len(input.Records) == 0 {
+	if input.PoolAction == "" && len(input.Changes) == 0 && len(input.Records) == 0 {
 		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
 	}
 	tx, err := p.Pool.Begin(ctx)
@@ -436,11 +489,12 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 	}
 	// The report lock serializes retries with the original commit.
 	var requestHash [sha256.Size]byte
-	if input.RequestID != "" && !input.PreviewOnly {
+	if input.RequestID != "" && !input.PreviewOnly && input.PoolAction != "list" {
 		payload, err := json.Marshal(struct {
-			RowVersion int
-			Records    []reporting.CorrectionRecordInput
-		}{input.RowVersion, input.Records})
+			RowVersion                    int
+			Records                       []reporting.CorrectionRecordInput
+			PoolAction, PoolToken, ItemID string
+		}{input.RowVersion, input.Records, input.PoolAction, input.PoolToken, input.ItemID})
 		if err != nil {
 			return reporting.ReportCorrectionResult{}, err
 		}
@@ -455,6 +509,16 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 			var result reporting.ReportCorrectionResult
 			if err := json.Unmarshal(resultJSON, &result); err != nil {
 				return reporting.ReportCorrectionResult{}, err
+			}
+			if input.PoolAction == "sync" {
+				for _, grant := range []struct {
+					rules  []permission.EffectivePermission
+					action string
+				}{{input.ViewRules, permission.ActionReportView}, {input.GenerateRules, permission.ActionReportGenerate}} {
+					if err := authorizePoolReplay(ctx, tx, result.Report, academicYearID, grant.rules, grant.action); err != nil {
+						return reporting.ReportCorrectionResult{}, err
+					}
+				}
 			}
 			if err := authorizeCorrectionReplay(ctx, tx, result.Report, academicYearID, permissions); err != nil {
 				return reporting.ReportCorrectionResult{}, err
@@ -491,8 +555,70 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 	} else if state.Status != reporting.ReportStatusDraft && state.Status != reporting.ReportStatusReturned {
 		return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportTransition
 	}
+	pool, token, err := readSyncPool(ctx, tx, reportID, currentVersionID)
+	if err != nil {
+		return reporting.ReportCorrectionResult{}, err
+	}
+	var published bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM weekly_report_publications WHERE report_id=$1)", reportID).Scan(&published); err != nil {
+		return reporting.ReportCorrectionResult{}, err
+	}
+	if input.PoolAction == "" && !input.PreviewOnly && (len(pool) > 0 || (published && state.Status != reporting.ReportStatusFinalized)) {
+		return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+	}
+	if input.PoolAction != "" {
+		if state.Status == reporting.ReportStatusFinalized {
+			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportTransition
+		}
+		var c reporting.ReportVersionContent
+		if err = json.Unmarshal([]byte(oldContentJSON), &c); err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
+		for _, row := range c.Rows {
+			scope := permission.Scope{AcademicYearID: academicYearID, SemesterID: state.SemesterID, WeekID: state.WeekID, DepartmentID: row.DepartmentID, InspectionTypeID: row.InspectionTypeID}
+			if (input.PoolAction == "sync" && !permission.AllowsWholeScope(input.GenerateRules, permission.ActionReportGenerate, scope)) || !permission.AllowsWholeScope(input.ViewRules, permission.ActionReportView, scope) || !permission.AllowsWholeScope(permissions, permission.ActionReportCorrect, scope) {
+				return reporting.ReportCorrectionResult{}, reporting.ErrForbidden
+			}
+		}
+		if input.PoolAction == "sync" {
+			current, err := currentReportSourceFingerprint(ctx, tx, state.SemesterID, state.WeekID, c)
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			if current != sourceFingerprint {
+				return reporting.ReportCorrectionResult{}, reporting.ErrReportSourceChanged
+			}
+		}
+		if input.PoolAction == "list" {
+			return reporting.ReportCorrectionResult{Report: state, Items: pool, PoolToken: token}, nil
+		}
+		if input.PoolAction != "stage" && token != input.PoolToken {
+			return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+		}
+		if input.PoolAction == "discard" {
+			tag, err := tx.Exec(ctx, "UPDATE report_sync_items SET cancelled_at=now() WHERE id=$1 AND report_id=$2 AND synced_version_id IS NULL AND cancelled_at IS NULL", input.ItemID, reportID)
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			if tag.RowsAffected() != 1 {
+				return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+			}
+			return commitPoolEdit(ctx, tx, state, metadata, input)
+		}
+	}
+	removals := map[string][]reporting.SyncItem{}
+	if input.PoolAction == "sync" {
+		if len(pool) == 0 {
+			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
+		}
+		records = mergePool(pool, removals)
+	}
+	poolSync := input.PoolAction == "sync"
+	manualExclusions := map[string]reporting.ReportAdjustmentSummary{}
+	excluded := []string{}
 	updatedRecords := map[string]json.RawMessage{}
 	type correctionAudit struct {
+		applicationID                  string
 		recordID, submissionID, reason string
 		id                             string
 		field                          string
@@ -526,7 +652,15 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 		if json.Unmarshal([]byte(recordJSON), &recordData) != nil {
 			return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
 		}
+		details, _ := recordData["details"].(map[string]any)
+		originalPeriod, _ := details["period"].(string)
 		for _, change := range input.Changes {
+			if change.Field == "excludeRecord" && len(input.Changes) == 1 && poolSync {
+				manualExclusions[input.RecordID] = reporting.ReportAdjustmentSummary{ID: uuid.NewString(), RecordID: input.RecordID, Operation: "EXCLUDE", Reason: input.Reason, AdjustedBy: actorID, AdjustedAt: time.Now().UTC()}
+				excluded = append(excluded, input.RecordID)
+				audits = append(audits, correctionAudit{recordID: input.RecordID, submissionID: submissionID, reason: input.Reason, id: uuid.NewString(), field: change.Field, beforeJSON: []byte("true"), afterJSON: []byte(`{"field":"excludeRecord","value":false}`)})
+				continue
+			}
 			path, ok := reporting.ReportCorrectionFieldPath(change.Field)
 			if !ok || !reporting.ReportCorrectionValueAllowed(typeCode, change.Field, change.AfterValue) {
 				return reporting.ReportCorrectionResult{}, reporting.ErrInvalidReportCorrection
@@ -551,11 +685,43 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 			audits = append(audits, correctionAudit{recordID: input.RecordID, submissionID: submissionID, reason: input.Reason, id: uuid.NewString(), field: change.Field, beforeJSON: beforeJSON, afterJSON: afterJSON})
 			fields = append(fields, change.Field)
 		}
+		for _, removal := range removals[input.RecordID] {
+			before, err := json.Marshal(removalSummary(recordData, false))
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			omit, err := mergePeriodEdits(originalPeriod, recordData, input.Changes, removal)
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			if omit {
+				// A full student reduction must never be reversible as a manual exclusion.
+				delete(manualExclusions, input.RecordID)
+				excluded = append(excluded, input.RecordID)
+			}
+			after, err := json.Marshal(map[string]any{"field": "studentRemoval", "value": removalSummary(recordData, omit)})
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			audits = append(audits, correctionAudit{recordID: input.RecordID, submissionID: submissionID, applicationID: removal.ID, reason: "销记录申请 " + removal.ID, id: uuid.NewString(), field: "studentRemoval", beforeJSON: before, afterJSON: after})
+		}
 		encoded, err := json.Marshal(recordData)
 		if err != nil {
 			return reporting.ReportCorrectionResult{}, err
 		}
 		updatedRecords[input.RecordID] = encoded
+	}
+	if input.PoolAction == "stage" {
+		for _, rec := range records {
+			tag, err := tx.Exec(ctx, `INSERT INTO report_sync_items(id,report_id,record_id,actor_id,base_version_id,changes,reason) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, uuid.NewString(), reportID, rec.RecordID, actorID, currentVersionID, rec.Changes, rec.Reason)
+			if err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			if tag.RowsAffected() != 1 {
+				return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+			}
+		}
+		return commitPoolEdit(ctx, tx, state, metadata, input)
 	}
 	var content reporting.ReportVersionContent
 	if err := json.Unmarshal([]byte(oldContentJSON), &content); err != nil {
@@ -564,7 +730,7 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 	versionID := uuid.NewString()
 	for _, item := range audits {
 		content.Corrections = append(content.Corrections, reporting.ReportCorrectionSummary{
-			ID: item.id, RecordID: item.recordID, Field: item.field,
+			ID: item.id, RecordID: item.recordID, Field: item.field, ApplicationID: item.applicationID,
 		})
 	}
 	updatedRecordJSON, err := json.Marshal(updatedRecords)
@@ -578,7 +744,33 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 	}
 	indicatorRecords := make([]reporting.Record, 0, len(versionRecords))
 	for _, item := range versionRecords {
+		if slices.Contains(excluded, item.ID) {
+			if adjustment, ok := manualExclusions[item.ID]; ok {
+				if err := json.Unmarshal(updatedRecords[item.ID], &adjustment.Record); err != nil {
+					return reporting.ReportCorrectionResult{}, err
+				}
+				content.Adjustments = append(content.Adjustments, adjustment)
+			}
+			var dept, kind string
+			if err := tx.QueryRow(ctx, "SELECT coalesce(ds.department_id::text,''),ds.inspection_type_id::text FROM weekly_report_version_records vr JOIN department_submissions ds ON ds.id=vr.source_submission_id WHERE vr.report_version_id=$1 AND vr.inspection_record_id=$2", currentVersionID, item.ID).Scan(&dept, &kind); err != nil {
+				return reporting.ReportCorrectionResult{}, err
+			}
+			found := false
+			for i, row := range content.Rows {
+				if row.DepartmentID == dept && row.InspectionTypeID == kind && row.RecordCount > 0 {
+					content.Rows[i].RecordCount--
+					content.ConfirmedRecordCount--
+					found = true
+					break
+				}
+			}
+			if !found {
+				return reporting.ReportCorrectionResult{}, reporting.ErrReportVersionConflict
+			}
+			continue
+		}
 		if raw, ok := updatedRecords[item.ID]; ok {
+			item.Record = reporting.Record{}
 			if err := json.Unmarshal(raw, &item.Record); err != nil {
 				return reporting.ReportCorrectionResult{}, err
 			}
@@ -612,6 +804,13 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
 		contentJSON, sourceFingerprint, forceReason, scopeLimited, actorID, createdAt); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
+	for _, adjustment := range manualExclusions {
+		if _, err := tx.Exec(ctx, `INSERT INTO weekly_report_version_adjustments(
+ id,report_id,report_version_id,inspection_record_id,operation,reason,record_data_json,adjusted_by,adjusted_at)
+ VALUES($1,$2,$3,$4,'EXCLUDE',$5,$6::jsonb,$7,$8)`, adjustment.ID, reportID, versionID, adjustment.RecordID, adjustment.Reason, updatedRecords[adjustment.RecordID], actorID, adjustment.AdjustedAt); err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO weekly_report_version_zero_receipts(report_version_id,submission_id,source_revision_no)
  SELECT $1,submission_id,source_revision_no FROM weekly_report_version_zero_receipts WHERE report_version_id=$2`, versionID, currentVersionID); err != nil {
 		return reporting.ReportCorrectionResult{}, err
@@ -631,13 +830,21 @@ WHERE version_record.report_version_id=$1::uuid AND version_record.inspection_re
  report_version_id,inspection_record_id,source_submission_id,source_revision_no,record_version,included_data_json)
 SELECT $1::uuid,inspection_record_id,source_submission_id,source_revision_no,record_version,
  COALESCE(($3::jsonb)->(inspection_record_id::text),included_data_json)
-FROM weekly_report_version_records WHERE report_version_id=$2::uuid`, versionID, currentVersionID, updatedRecordJSON); err != nil {
+FROM weekly_report_version_records WHERE report_version_id=$2::uuid AND NOT(inspection_record_id=ANY($4::uuid[]))`, versionID, currentVersionID, updatedRecordJSON, excluded); err != nil {
 		return reporting.ReportCorrectionResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE weekly_reports SET status='DRAFT',current_version=$2,row_version=row_version+1,
  finalized_by=NULL,finalized_at=NULL,updated_by=$3::uuid,updated_at=$4
  WHERE id=$1::uuid AND row_version=$5`, reportID, newVersionNo, actorID, createdAt, state.RowVersion); err != nil {
 		return reporting.ReportCorrectionResult{}, err
+	}
+	if input.PoolAction == "sync" {
+		if _, err = tx.Exec(ctx, `UPDATE report_sync_items SET synced_version_id=$2 WHERE report_id=$1 AND synced_version_id IS NULL AND cancelled_at IS NULL`, reportID, versionID); err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE student_removal_applications SET status='APPLIED',applied_version_id=$2,row_version=row_version+1,updated_at=now() WHERE report_id=$1 AND status='APPROVED'`, reportID, versionID); err != nil {
+			return reporting.ReportCorrectionResult{}, err
+		}
 	}
 	auditAfter := map[string]any{"status": reporting.ReportStatusDraft, "rowVersion": state.RowVersion + 1, "versionNo": newVersionNo}
 	if input.Records == nil {
@@ -755,6 +962,16 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&state.ID, &state.Semeste
 	if state.RowVersion != input.RowVersion {
 		return reporting.ReportAdjustmentResult{}, reporting.ErrReportVersionConflict
 	}
+	var published bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM weekly_report_publications WHERE report_id=$1)", reportID).Scan(&published); err != nil {
+		return reporting.ReportAdjustmentResult{}, err
+	}
+	stageExclusion := published && input.Operation == "EXCLUDE" && state.Status != reporting.ReportStatusFinalized
+	if !stageExclusion {
+		if err := checkNoPool(ctx, tx, reportID); err != nil {
+			return reporting.ReportAdjustmentResult{}, err
+		}
+	}
 	if state.Status != reporting.ReportStatusDraft && state.Status != reporting.ReportStatusReturned &&
 		state.Status != reporting.ReportStatusFinalized {
 		return reporting.ReportAdjustmentResult{}, reporting.ErrInvalidReportTransition
@@ -845,7 +1062,35 @@ WHERE record.id=$1::uuid AND record.semester_id=$2::uuid AND record.week_id=$3::
 	if !cellFound {
 		return reporting.ReportAdjustmentResult{}, reporting.ErrForbidden
 	}
+	// Only this validated adjustment path can enqueue a whole-record exclusion.
+	if stageExclusion {
+		id := uuid.NewString()
+		tag, err := tx.Exec(ctx, `INSERT INTO report_sync_items(id,report_id,record_id,actor_id,base_version_id,changes,reason)
+ VALUES($1,$2,$3,$4,$5,'[{"field":"excludeRecord","afterValue":"整条排除"}]'::jsonb,$6) ON CONFLICT DO NOTHING`, id, reportID, input.RecordID, actorID, currentVersionID, input.Reason)
+		if err != nil {
+			return reporting.ReportAdjustmentResult{}, err
+		}
+		if tag.RowsAffected() != 1 {
+			return reporting.ReportAdjustmentResult{}, reporting.ErrReportVersionConflict
+		}
+		_, err = commitPoolEdit(ctx, tx, state, metadata, reporting.AddReportCorrectionInput{PoolAction: "stage", ItemID: id})
+		return reporting.ReportAdjustmentResult{AdjustmentID: id, Report: state}, err
+	}
 	if input.Operation == "INCLUDE" {
+		// Restore only the latest manual exclusion, using its post-reduction snapshot.
+		var exclusionID string
+		for i := len(content.Adjustments) - 1; i >= 0; i-- {
+			a := content.Adjustments[i]
+			if a.RecordID == input.RecordID {
+				if a.Operation == "EXCLUDE" {
+					exclusionID = a.ID
+				}
+				break
+			}
+		}
+		if exclusionID == "" {
+			return reporting.ReportAdjustmentResult{}, reporting.ErrInvalidReportAdjustment
+		}
 		var previousData, previousSubmissionID string
 		var previousRevisionNo, previousRecordVersion int
 		previousErr := tx.QueryRow(ctx, `SELECT source_submission_id::text,source_revision_no,record_version,included_data_json::text
@@ -855,7 +1100,10 @@ WHERE version.report_id=$1::uuid AND version_record.inspection_record_id=$2::uui
 ORDER BY version.version_no DESC LIMIT 1`, reportID, input.RecordID).Scan(
 			&previousSubmissionID, &previousRevisionNo, &previousRecordVersion, &previousData)
 		if previousErr == nil {
-			sourceSubmissionID, sourceRevisionNo, recordVersion, recordDataJSON = previousSubmissionID, previousRevisionNo, previousRecordVersion, previousData
+			sourceSubmissionID, sourceRevisionNo, recordVersion = previousSubmissionID, previousRevisionNo, previousRecordVersion
+			if err := tx.QueryRow(ctx, `SELECT record_data_json::text FROM weekly_report_version_adjustments WHERE id=$1 AND report_id=$2 AND inspection_record_id=$3 AND operation='EXCLUDE'`, exclusionID, reportID, input.RecordID).Scan(&recordDataJSON); err != nil {
+				return reporting.ReportAdjustmentResult{}, err
+			}
 		} else if errors.Is(previousErr, pgx.ErrNoRows) {
 			// The source row may be newly confirmed. It can be added only after the
 			// report is regenerated from current sources, so a matching fingerprint
@@ -1036,6 +1284,19 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&current.ID, &current.Sem
 			return reporting.ReportState{}, reporting.ErrForbidden
 		}
 	}
+	if action == reporting.ReportActionFinalized {
+		var pending, approved, manual int
+		err := tx.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM student_removal_applications WHERE report_id=$1::uuid AND status='PENDING'),
+ (SELECT count(*) FROM student_removal_applications WHERE report_id=$1::uuid AND status='APPROVED'),
+ (SELECT count(*) FROM report_sync_items WHERE report_id=$1::uuid AND synced_version_id IS NULL AND cancelled_at IS NULL)`, reportID).Scan(&pending, &approved, &manual)
+		if err != nil {
+			return reporting.ReportState{}, err
+		}
+		if pending+approved+manual > 0 {
+			return reporting.ReportState{}, &reporting.FinalizationBlockedError{Pending: pending, Approved: approved, Manual: manual}
+		}
+	}
 	if action == reporting.ReportActionSubmit || action == reporting.ReportActionApprove || action == reporting.ReportActionFinalized {
 		currentFingerprint, fingerprintErr := currentReportSourceFingerprint(ctx, tx, current.SemesterID, current.WeekID, content)
 		if fingerprintErr != nil {
@@ -1047,6 +1308,14 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&current.ID, &current.Sem
 	}
 	if action == reporting.ReportActionReturn && strings.TrimSpace(input.Comment) == "" {
 		return reporting.ReportState{}, reporting.ErrInvalidReportRequest
+	}
+	// A late approval needs an authorized return to revision even after review.
+	if current.Status == reporting.ReportStatusFinalizing && action == reporting.ReportActionReturn {
+		if err := checkNoPool(ctx, tx, reportID); err == nil {
+			return reporting.ReportState{}, reporting.ErrInvalidReportTransition
+		} else if !errors.Is(err, reporting.ErrReportVersionConflict) {
+			return reporting.ReportState{}, err
+		}
 	}
 	nextStatus, err := reporting.NextReportStatus(current.Status, action)
 	if err != nil {
@@ -1063,6 +1332,12 @@ WHERE wr.id=$1::uuid FOR UPDATE OF wr`, reportID).Scan(&current.ID, &current.Sem
 	}
 	if tag.RowsAffected() != 1 {
 		return reporting.ReportState{}, reporting.ErrReportVersionConflict
+	}
+	if finalized {
+		_, err := tx.Exec(ctx, `UPDATE weekly_report_publications SET report_version_id=$2::uuid,published_by=$3::uuid,published_at=$4 WHERE report_id=$1::uuid`, reportID, versionID, actorID, updatedAt)
+		if err != nil {
+			return reporting.ReportState{}, err
+		}
 	}
 	var revisesFinal bool
 	if finalized {

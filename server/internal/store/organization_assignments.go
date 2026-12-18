@@ -16,6 +16,11 @@ import (
 )
 
 func (p *Postgres) AssignUserRole(ctx context.Context, value organization.UserAssignment, mutation audit.Mutation) error {
+	roleID, err := uuid.Parse(value.OrganizationRoleID)
+	if err != nil {
+		return organization.ErrInvalidInput
+	}
+	value.OrganizationRoleID = roleID.String()
 	return p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		var roleCode string
 		if err := tx.QueryRow(ctx, `SELECT code FROM organization_roles WHERE id=$1 AND enabled FOR SHARE`, value.OrganizationRoleID).Scan(&roleCode); err != nil {

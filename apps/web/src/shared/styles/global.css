@@ -2564,7 +2564,6 @@ body {
   .admin-header { padding: 0 18px; }
   .page-heading { flex-direction: column; }
   .attendance-page-heading { flex-direction: column; }
-  .weekly-report-summary-table-toolbar { align-items: flex-start; flex-direction: column; }
   .weekly-report-period-controls { width: 100%; justify-content: flex-start; }
   .weekly-report-period-select { width: 100%; }
   .account-copy, .account-trigger .ant-tag { display: none; }

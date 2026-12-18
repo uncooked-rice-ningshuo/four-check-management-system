@@ -674,3 +674,46 @@ func TestStudentAccountActionsDefaultToSuperAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovalAndPublicationAreIndependentGlobalGrants(t *testing.T) {
+	live := *officeReportScope
+	live.CanPublication = true
+	live.CanRemovalHandle = true
+	department := AccessProfile{DepartmentID: "office", SystemRole: SystemRoleMember, ReportScope: &live}
+	for _, tc := range []struct {
+		action                string
+		publication, handling bool
+	}{{ActionReportPublication, true, false}, {ActionReportRemovalHandle, false, true}} {
+		profile := AccessProfile{AccountID: "actor", SystemRole: SystemRoleMember, Departments: []AccessProfile{department}, Rules: []Rule{{AccountID: "actor", Action: tc.action, Effect: EffectAllow, Enabled: true, SourceDepartmentID: "office"}}}
+		result, err := NewService(&memoryRepository{profile: profile}).Effective(context.Background(), "actor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := AllowsWholeScope(result.Permissions, ActionReportPublication, Scope{}); got != tc.publication {
+			t.Errorf("%s publication=%v", tc.action, got)
+		}
+		if got := AllowsWholeScope(result.Permissions, ActionReportRemovalHandle, Scope{}); got != tc.handling {
+			t.Errorf("%s handling=%v", tc.action, got)
+		}
+		if AllowsWholeScope(result.Permissions, ActionReportFinalize, Scope{}) {
+			t.Errorf("%s unexpectedly grants finalization", tc.action)
+		}
+	}
+	for _, action := range []string{ActionReportPublication, ActionReportRemovalHandle} {
+		if validRule(Rule{AccountID: "a", Action: action, Effect: EffectAllow, Scope: Scope{InspectionTypeID: "type"}}) {
+			t.Errorf("%s accepts scoped rule", action)
+		}
+	}
+}
+
+func TestRemovalDefaultsNeedLiveDepartmentAndAssignedRole(t *testing.T) {
+	for _, tc := range []struct{ live, assigned bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+		profile := AccessProfile{AccountID: "member", SystemRole: SystemRoleMember, ReportScope: &ReportScope{Enabled: true, ReportRoleDefaults: ReportRoleDefaults{CanPublication: tc.live, CanRemovalHandle: tc.live}}, ReportDefaults: &ReportRoleDefaults{CanPublication: tc.assigned, CanRemovalHandle: tc.assigned}}
+		effective := effectiveProfile(profile)
+		for _, action := range []string{ActionReportPublication, ActionReportRemovalHandle} {
+			if got := effective.Allowed(action, Scope{}); got != (tc.live && tc.assigned) {
+				t.Errorf("%s live=%v assigned=%v got=%v", action, tc.live, tc.assigned, got)
+			}
+		}
+	}
+}

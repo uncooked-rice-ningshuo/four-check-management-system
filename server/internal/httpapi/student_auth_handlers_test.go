@@ -37,7 +37,7 @@ func TestStudentRoutesOriginAndAnonymousFailures(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	svc := studentauth.New(studentRejectRepo{}, []byte("01234567890123456789012345678901"), time.Minute, time.Hour, "default-password")
-	registerStudentRoutes(router.Group("/api/v1"), svc, false)
+	registerStudentRoutes(router.Group("/api/v1"), svc, nil, false)
 	send := func(path, origin string, body []byte) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "http://example.test"+path, bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -57,6 +57,19 @@ func TestStudentRoutesOriginAndAnonymousFailures(t *testing.T) {
 	}
 	if got := send("/api/v1/student/auth/login", "http://example.test", []byte(`{"studentNo":"fixture","password":"longpassword123"}`)); got.Code != 401 {
 		t.Fatalf("login: %d", got.Code)
+	}
+	for _, path := range []string{"/api/v1/student/removal-applications", "/api/v1/student/removal-applications/id/resubmit", "/api/v1/student/removal-applications/id/withdraw", "/api/v1/student/removal-attachments"} {
+		if got := send(path, "http://example.test", []byte(`{}`)); got.Code != 401 {
+			t.Errorf("anonymous %s: %d", path, got.Code)
+		}
+	}
+	for _, path := range []string{"/api/v1/student/records", "/api/v1/student/removal-attachments/id"} {
+		req := httptest.NewRequest(http.MethodGet, "http://example.test"+path, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != 401 {
+			t.Errorf("anonymous %s: %d", path, w.Code)
+		}
 	}
 	if got := send("/api/v1/student/auth/refresh", "http://example.test", nil); got.Code != 401 {
 		t.Fatalf("refresh: %d", got.Code)
@@ -119,5 +132,12 @@ func TestStudentAdminAuthorizationAndConflict(t *testing.T) {
 	result := performJSON(router, "POST", "/api/v1/admin/student-accounts/status", body, tokens.AccessToken)
 	if result.Code != 409 || !bytes.Contains(result.Body.Bytes(), []byte(`"path":"targets[0]"`)) {
 		t.Fatalf("conflict: %d %s", result.Code, result.Body.String())
+	}
+}
+
+func TestStudentProfileMasked(t *testing.T) {
+	profile := studentProfileResponse(studentauth.Principal{Name: "测试", StudentNo: "12345678", Grade: "2026级", Gender: "FEMALE", ClassName: "一班", Major: "测试专业"})
+	if len(profile) != 7 || profile["studentNo"] != "****5678" || profile["name"] != "*试" || profile["className"] != "一班" || profile["gender"] != "FEMALE" || profile["grade"] != "2026级" || profile["major"] != "测试专业" {
+		t.Fatal("invalid student profile")
 	}
 }

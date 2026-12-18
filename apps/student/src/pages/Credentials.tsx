@@ -1,10 +1,12 @@
+import { safeReturnTo } from "../features/auth/returnTo";
 import { Input } from "@base-ui/react/input";
 import { Button } from "@base-ui/react/button";
 import { Field } from "@base-ui/react/field";
 import styles from "../shared/forms.module.css";
+import { PageHeader } from "../shared/PageHeader";
 import { Icon } from "../shared/Icon";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { activate, changePassword, login, logout } from "../features/auth/api";
 import { Password, FieldNote } from "../shared/forms";
@@ -17,11 +19,15 @@ import { message } from "../shared/message";
 
 export function Credentials({
   mode,
+  forced = false,
   retryService,
 }: {
   mode: CredentialMode;
+  forced?: boolean;
   retryService?: () => void;
 }) {
+  const location = useLocation();
+  const returnTo = safeReturnTo(location.state);
   const navigate = useNavigate(),
     client = useQueryClient();
   const [error, setError] = useState(""),
@@ -29,12 +35,15 @@ export function Credentials({
     [done, setDone] = useState(false);
   const [fields, setFields] = useState<FieldErrors | null>(null);
   async function exit() {
+    if (busy || !window.confirm("必须修改密码才能继续使用。退出当前账号并返回登录页？")) return;
+    setBusy(true);
     try {
       await logout();
       client.clear();
       navigate("/login", { replace: true });
     } catch (e) {
       setError(message(e));
+      setBusy(false);
     }
   }
   const title =
@@ -67,8 +76,8 @@ export function Credentials({
       if (mode === "login") {
         const result = await login(get("studentNo"), get("password"));
         client.clear();
-        navigate(result.mustChangePassword ? "/change-password" : "/", {
-          replace: true,
+        navigate(result.mustChangePassword ? "/change-password" : returnTo, {
+          replace: true, state: { returnTo },
         });
       } else if (mode === "activate") {
         await activate(
@@ -105,21 +114,30 @@ export function Credentials({
             ? "请使用学号和刚设置的密码登录。"
             : "请使用新密码重新登录。"}
         </p>
-        <Link className="primary link" to="/login">
+        <Link className="primary link" to="/login" state={{ returnTo }}>
           前往登录
         </Link>
       </section>
     );
   return (
-    <section className={"panel " + mode}>
-      <h1>{title}</h1>
-      <p className="intro">
-        {mode === "login"
-          ? "请使用学号和密码登录。"
-          : mode === "activate"
-            ? "请填写与学校档案一致的学号和姓名。"
-            : "修改后，所有设备都需要重新登录。"}
-      </p>
+    <section className={mode === "change" ? styles.settings : "panel " + mode}>
+      {mode === "change" ? (
+        <>
+          <PageHeader
+            title="修改密码"
+            backLabel={forced ? "退出并返回登录" : "账号与安全"}
+            back={forced ? () => void exit() : "/me?view=security"}
+          />
+          {forced && <p className={styles.notice}>密码已重置，请设置新密码后继续。</p>}
+        </>
+      ) : (
+        <>
+          <h1>{title}</h1>
+          <p className="intro">
+            {mode === "login" ? "请使用学号和密码登录。" : "请填写与学校档案一致的学号和姓名。"}
+          </p>
+        </>
+      )}
       {retryService && (
         <div role="alert" className="unavailable">
           学生账号服务未启用，请联系管理员。
@@ -200,6 +218,11 @@ export function Credentials({
               error={fields?.confirmPassword}
             />
           )}
+          {mode === "change" && (
+            <p className={styles.notice}>
+              <Icon name="shield" />修改后，所有设备都需要重新登录。
+            </p>
+          )}
           {error && (
             <p className="error" role="alert">
               {error}
@@ -209,26 +232,21 @@ export function Credentials({
             type="submit"
             className={`primary ${styles.submit}`}
             disabled={busy}
-            aria-label={busy ? undefined : title}
+            aria-label={busy || mode === "change" ? undefined : title}
           >
-            {busy ? "正在处理…" : mode === "login" ? "登录" : title}
-            {!busy && <Icon name="arrow" />}
+            {busy ? "正在处理…" : mode === "login" ? "登录" : mode === "change" ? "确认修改" : title}
+            {!busy && mode !== "change" && <Icon name="arrow" />}
           </Button>
         </fieldset>
       </form>
-      {mode === "change" && (
-        <button type="button" className="exit" onClick={() => void exit()}>
-          退出登录
-        </button>
-      )}
       {mode === "login" && (
         <p className="secondary">
-          还没有账号？<Link to="/activate">首次激活</Link>
+          还没有账号？<Link to="/activate" state={{ returnTo }}>首次激活</Link>
         </p>
       )}
       {mode === "activate" && (
         <p className="secondary">
-          已有账号？<Link to="/login">返回登录</Link>
+          已有账号？<Link to="/login" state={{ returnTo }}>返回登录</Link>
         </p>
       )}
     </section>

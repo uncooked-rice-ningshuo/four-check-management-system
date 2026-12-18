@@ -93,7 +93,7 @@ export function AppLayout() {
     ...(canAccessType(publicHygieneContext.data?.inspectionTypeId) ? [{ key: '/inspections/public-dormitory-hygiene', icon: <EnvironmentOutlined />, label: <Link to="/inspections/public-dormitory-hygiene">公共宿舍卫生</Link> }] : []),
   ]
   const reportItems = [
-    ...(user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'REPORT_VIEW') ? [
+    ...(user?.isSuperAdmin || ['REPORT_VIEW','REPORT_PUBLICATION','REPORT_REMOVAL_HANDLE'].some(action=>hasNavigableInspectionAction(effectivePermissions.data?.permissions, action)) ? [
       { key: '/reports/workbench', icon: <Icon icon={filePenIcon} />, label: <Link to="/reports/workbench">通报工作台</Link> },
     ] : []),
     ...(user?.isSuperAdmin || hasNavigableInspectionAction(effectivePermissions.data?.permissions, 'ARCHIVE_VIEW') ? [

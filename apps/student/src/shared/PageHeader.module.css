@@ -1,0 +1,29 @@
+.bar {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  min-height: 56px;
+  padding-top: env(safe-area-inset-top);
+  margin: 0 -8px 12px;
+}
+.bar h1 {
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  text-align: center;
+  margin: 0;
+}
+.bar :is(a, button) {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  color: var(--mobile-heading);
+  border-radius: 50%;
+}
+.bar :is(a, button):active {
+  background: #ffffffa8;
+}
+.bar svg {
+  transform: rotate(180deg);
+  width: 23px;
+  height: 23px;
+}

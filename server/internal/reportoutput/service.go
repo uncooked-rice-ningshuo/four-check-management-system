@@ -536,3 +536,19 @@ func (s *Service) Download(ctx context.Context, actorID, semesterID, weekID stri
 	}
 	return output, content, nil
 }
+
+// PublicWord uses the combined Word template and configured section order.
+func PublicWord(content reporting.ReportVersionContent, records []reporting.Record, settings Settings, date string) ([]byte, error) {
+	if date == "" {
+		return nil, ErrIssueDateMissing
+	}
+	intro := settings.IntroductionDocument
+	if len(intro) == 0 {
+		intro = legacyIntroduction(settings.Introduction)
+	}
+	intro, _, err := resolveIntroductionDate(intro, date)
+	if err != nil {
+		return nil, err
+	}
+	return RenderWordDocument(content, records, settings.WordTypeCodes, intro, true)
+}

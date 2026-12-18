@@ -1,3 +1,4 @@
+import { safeReturnTo } from "../features/auth/returnTo";
 import { showStudentNavigation } from "./navigation";
 import { Icon } from "../shared/Icon";
 import { useEffect, useState } from "react";
@@ -18,6 +19,8 @@ import {
   refresh,
 } from "../features/auth/api";
 import { Credentials } from "../pages/Credentials";
+import { Records } from "../pages/Records";
+import { Documents } from "../pages/Documents";
 import { Home } from "../pages/Home";
 import { Account } from "../pages/Account";
 
@@ -53,13 +56,14 @@ export function App() {
   const retry = () => {
     setPhase("loading");
   };
-  if (phase === "loading")
+  const isPublic = /^\/(?:public\/)?(?:reports|disciplines)(?:\/|$)/i.test(location.pathname) || location.pathname === "/";
+  if (phase === "loading" && !isPublic)
     return (
       <main>
         <p role="status">正在恢复登录状态…</p>
       </main>
     );
-  if (phase === "failed")
+  if (phase === "failed" && !isPublic && !showStudentNavigation(location.pathname, false))
     return (
       <main>
         <section className="panel">
@@ -85,9 +89,13 @@ export function App() {
   const unavailable = phase === "unavailable" ? retry : undefined;
   const logged = hasSession();
   const forced = mustChangePassword();
-  const inPortal = showStudentNavigation(location.pathname, logged, forced);
+  const inPortal = showStudentNavigation(location.pathname, forced);
+  const changing = /^\/change-password\/?$/i.test(location.pathname) && logged;
+  const documents = /^\/(?:public\/)?(?:reports|disciplines|my-disciplines)(?:\/|$)/i.test(location.pathname);
+  const records =
+    /^\/records\/?$/i.test(location.pathname) && logged && !forced;
   return (
-    <main className={inPortal ? "portal" : undefined}>
+    <main className={changing || records || documents || inPortal ? "portal" : undefined}>
       {inPortal && (
         <nav className="student-nav" aria-label="学生导航">
           <NavLink to="/" end aria-label="首页">
@@ -101,15 +109,28 @@ export function App() {
         </nav>
       )}
       <Routes>
+        <Route path="/public/reports/:id?" element={<Documents kind="reports" />} />
+        <Route path="/public/disciplines/:id?" element={<Documents kind="disciplines" />} />
+        <Route path="/reports/:id?" element={<Documents kind="reports" />} />
+        <Route path="/disciplines/:id?" element={<Documents kind="disciplines" />} />
+        <Route path="/my-disciplines/:id?" element={logged && !forced ? <Documents kind="my-disciplines" /> : <Navigate to={forced ? "/change-password" : "/login"} state={{ returnTo: location.pathname + location.search }} replace />} />
+        <Route
+          path="/records"
+          element={
+            records ? (
+              <Records />
+            ) : (
+              <Navigate to={forced ? "/change-password" : "/login"} state={{ returnTo: location.pathname + location.search }} replace />
+            )
+          }
+        />
         <Route
           path="/"
           element={
-            !logged ? (
-              <Navigate to="/login" replace />
-            ) : forced ? (
+            forced ? (
               <Navigate to="/change-password" replace />
             ) : (
-              <Home />
+              <Home recovering={phase === "loading"} />
             )
           }
         />
@@ -117,7 +138,7 @@ export function App() {
           path="/login"
           element={
             logged ? (
-              <Navigate to={forced ? "/change-password" : "/"} replace />
+              <Navigate to={forced ? "/change-password" : safeReturnTo(location.state)} state={location.state} replace />
             ) : (
               <Credentials
                 key="login"
@@ -131,7 +152,7 @@ export function App() {
           path="/activate"
           element={
             logged ? (
-              <Navigate to={forced ? "/change-password" : "/"} replace />
+              <Navigate to={forced ? "/change-password" : safeReturnTo(location.state)} state={location.state} replace />
             ) : (
               <Credentials
                 key="activate"
@@ -144,12 +165,10 @@ export function App() {
         <Route
           path="/me"
           element={
-            !logged ? (
-              <Navigate to="/login" replace />
-            ) : forced ? (
+            forced ? (
               <Navigate to="/change-password" replace />
             ) : (
-              <Account />
+              <Account logged={logged} />
             )
           }
         />
@@ -157,18 +176,18 @@ export function App() {
           path="/change-password"
           element={
             logged ? (
-              <Credentials key="change" mode="change" />
+              <Credentials key="change" mode="change" forced={forced} />
             ) : (
-              <Navigate to="/login" replace />
+              <Navigate to="/login" state={location.state} replace />
             )
           }
         />
         <Route
           path="*"
-          element={<Navigate to={logged ? "/" : "/login"} replace />}
+          element={<Navigate to="/" replace />}
         />
       </Routes>
-      {!inPortal && (
+      {!changing && !inPortal && !records && !documents && (
         <footer>
           <Icon name="help" />{" "}
           {logged

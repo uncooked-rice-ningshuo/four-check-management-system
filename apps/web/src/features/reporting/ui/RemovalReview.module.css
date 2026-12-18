@@ -1,0 +1,160 @@
+.review {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-top: 6px;
+}
+.review > * {
+  min-width: 0;
+}
+.student {
+  padding: 14px 16px;
+  color: #455871;
+  background: linear-gradient(110deg, #eff5ff, #f6f9fd);
+  border-radius: 12px;
+}
+.identity,
+.context,
+.row,
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.identity {
+  margin-bottom: 4px;
+}
+.identity strong {
+  font-size: 18px;
+  color: #132f52;
+}
+.identity > :last-child {
+  margin-inline: auto 0;
+}
+.context {
+  border-top: 1px solid #dbe5f2;
+  padding-top: 10px;
+  margin-top: 10px;
+  color: #263d59;
+}
+.review h3,
+.review label[for] {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.review p {
+  white-space: pre-wrap;
+  margin: 6px 0 10px;
+  line-height: 1.7;
+}
+.request,
+.review label[for] span {
+  color: #606e80;
+  font-weight: 400;
+}
+.request b {
+  margin-left: 12px;
+  color: #185ab9;
+}
+.decision {
+  border-top: 1px solid #e8ecf2;
+  padding-top: 16px;
+  display: grid;
+  gap: 12px;
+}
+.row {
+  gap: 8px 18px;
+}
+.row :global(.ant-radio-button-wrapper) {
+  min-width: 78px;
+  text-align: center;
+}
+.review label[for] span {
+  margin-left: 10px;
+  font-size: 12px;
+}
+.decision textarea {
+  margin-top: -5px;
+}
+.footer {
+  justify-content: space-between;
+  gap: 12px;
+}
+.footer > :first-child {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.footer button {
+  margin-left: auto;
+}
+
+.poolHeading,
+.poolTitle,
+.poolFooter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.poolHeading {
+  background: linear-gradient(105deg, #eaf2ff, #f6faff);
+  padding: 18px 20px;
+  border-radius: 12px;
+  color: #4c627f;
+}
+.poolHeading strong {
+  display: block;
+  font-size: 17px;
+  color: #102d57;
+  margin-bottom: 3px;
+}
+.poolHeading > span {
+  font-size: 26px;
+  color: #2461dd;
+  background: white;
+  padding: 12px;
+  border-radius: 12px;
+}
+.changes {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+.changes li {
+  border: 1px solid #dfe7f3;
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.poolTitle strong {
+  font-size: 16px;
+  color: #102d57;
+}
+.poolTitle button {
+  margin-left: auto;
+}
+.changeText {
+  margin-top: 10px;
+  color: #294467;
+  font-size: 15px;
+}
+.basis {
+  border-top: 1px dashed #e2e8ef;
+  margin-top: 12px;
+  padding-top: 10px;
+  color: #526581;
+  white-space: pre-wrap;
+}
+.poolFooter {
+  justify-content: space-between;
+  padding: 6px 0;
+  color: #536480;
+}
+.poolFooter button {
+  height: 38px;
+  margin-left: auto;
+}

@@ -9,7 +9,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /out/api ./cmd/a
 FROM registry-1.docker.io/library/alpine:3.21
 ARG SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$SOURCE_COMMIT
-RUN apk add --no-cache ca-certificates wget && adduser -D -H app
+RUN apk add --no-cache ca-certificates wget libreoffice-writer poppler-utils font-noto-cjk \
+    && adduser -D -H app
 COPY --from=build /out/ /usr/local/bin/
 USER app
 EXPOSE 8080

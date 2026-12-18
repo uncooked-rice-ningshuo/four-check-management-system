@@ -84,6 +84,9 @@ FROM weekly_reports WHERE semester_id=$1::uuid AND week_id=$2::uuid`, semesterID
 		}
 		return reporting.ReportWorkflow{}, err
 	}
+	if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT report_version_id::text FROM weekly_report_publications WHERE report_id=$1),'')", state.ID).Scan(&state.PublishedVersionID); err != nil {
+		return reporting.ReportWorkflow{}, err
+	}
 	workflow.Report = &state
 
 	versionRows, err := tx.Query(ctx, `SELECT id::text,version_no,content_json::text,created_by::text,created_at

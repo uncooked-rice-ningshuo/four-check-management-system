@@ -388,7 +388,7 @@ func TestAccountMutationAtomicPostgres(t *testing.T) {
 			staleService := organization.NewService(repository)
 			result := make(chan error, 1)
 			go func() {
-				result <- staleService.AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, Name: "Forged name", Status: "DISABLED", SystemRole: "SUPER_ADMIN", IsSuperAdmin: true, DepartmentID: firstDepartment, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
+				result <- staleService.AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, Name: "Forged name", Status: "DISABLED", SystemRole: "SUPER_ADMIN", IsSuperAdmin: true, DepartmentID: firstDepartment, DepartmentIDs: []string{firstDepartment}, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
 			}()
 			select {
 			case <-repository.reached:
@@ -396,7 +396,7 @@ func TestAccountMutationAtomicPostgres(t *testing.T) {
 				t.Fatal("assignment did not reach repository")
 			}
 			if winnerKind == "assignment" {
-				e = organization.NewService(db).AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, Name: "Forged winner", DepartmentID: secondDepartment, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
+				e = organization.NewService(db).AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, Name: "Forged winner", DepartmentID: secondDepartment, DepartmentIDs: []string{secondDepartment}, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
 			} else {
 				_, e = svc.AdminSetUserStatus(ctx, admin, user.ID, auth.StatusDisabled, user.SessionVersion+1)
 			}
@@ -471,7 +471,7 @@ func TestAccountMutationAtomicPostgres(t *testing.T) {
 			repository := &pausedAssignmentWrite{Postgres: db, reached: make(chan struct{}), resume: make(chan struct{})}
 			result := make(chan error, 1)
 			go func() {
-				result <- organization.NewService(repository).AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, DepartmentID: department, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
+				result <- organization.NewService(repository).AssignUserRole(ctx, organization.UserAssignment{AccountID: user.ID, DepartmentID: department, DepartmentIDs: []string{department}, OrganizationRoleID: role, Version: user.SessionVersion + 1}, audit.Metadata{ActorID: admin.ID})
 			}()
 			select {
 			case <-repository.reached:

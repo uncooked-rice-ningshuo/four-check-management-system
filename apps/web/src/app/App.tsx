@@ -1,8 +1,9 @@
+import { RemovalWorkbench } from '../pages/report/RemovalWorkbench'
 import { DisciplineDocumentPage } from '../pages/discipline/DisciplineDocumentPage'
 import { DisciplineArchivePage } from '../pages/discipline/DisciplineArchivePage'
 import { InboxPage } from '../pages/notifications/InboxPage'
 import type { ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Outlet, Route, Routes, useSearchParams } from 'react-router-dom'
 import { AcademicCalendarPage } from '../pages/admin/AcademicCalendarPage'
 import { AccountProfilePage } from '../pages/admin/AccountProfilePage'
 import { AccountSecurityPage } from '../pages/admin/AccountSecurityPage'
@@ -40,6 +41,26 @@ import { EffectivePermissionRoute } from './router/EffectivePermissionRoute'
 import { useAuth } from './providers/authContext'
 import { useAttendancePermissions } from '../features/attendance/hooks/useAttendancePermissions'
 import { hasNavigableInspectionAction } from '../features/attendance/hooks/hasNavigableInspectionAction'
+
+function WeeklyWorkspace() {
+  const { user } = useAuth()
+  const effective = useAttendancePermissions()
+  const [params] = useSearchParams()
+  const can = (action: string) => hasNavigableInspectionAction(effective.data?.permissions, action)
+  if (user?.isSuperAdmin) return <WeeklyReportSummaryPage />
+  const publish = can('REPORT_PUBLICATION')
+  const handle = can('REPORT_REMOVAL_HANDLE')
+  const compact = <RemovalWorkbench publish={publish} handle={handle} />
+  if (!can('REPORT_VIEW')) return compact
+  if (!publish && !handle) return <WeeklyReportSummaryPage />
+  const reviewing = params.get('view') === 'removals'
+  return <>
+    <Link to={reviewing ? '/reports/workbench' : '?view=removals'}>
+      {reviewing ? '返回周通报' : '公示与销记录办理'}
+    </Link>
+    {reviewing ? compact : <WeeklyReportSummaryPage />}
+  </>
+}
 
 function AccountInbox() {
   const { user } = useAuth()
@@ -87,7 +108,7 @@ export default function App() {
 				<Route path="security" element={adminOrSystemAdmin(<AccountSecurityPage />)} />
 			</Route>
 			<Route path="inspections/attendance" element={<InspectionTypeRoute typeCode="ATTENDANCE_RATE"><AttendancePage /></InspectionTypeRoute>} />
-			<Route path="reports/workbench" element={<EffectivePermissionRoute action="REPORT_VIEW"><WeeklyReportSummaryPage /></EffectivePermissionRoute>} />
+			<Route path="reports/workbench" element={<EffectivePermissionRoute action={['REPORT_VIEW','REPORT_REMOVAL_HANDLE','REPORT_PUBLICATION']}><WeeklyWorkspace /></EffectivePermissionRoute>} />
 			<Route path="reports/weekly-summary" element={<Navigate to="/reports/workbench" replace />} />
 			<Route path="reports/weekly-draft" element={<Navigate to="/reports/workbench" replace />} />
 			<Route path="reports/archive" element={<EffectivePermissionRoute action="ARCHIVE_VIEW"><WeeklyReportArchivePage /></EffectivePermissionRoute>} />

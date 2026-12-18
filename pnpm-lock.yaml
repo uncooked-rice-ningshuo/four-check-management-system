@@ -19,6 +19,9 @@ importers:
       '@four-check/http-client':
         specifier: workspace:*
         version: link:../../packages/http-client
+      '@four-check/utils':
+        specifier: workspace:*
+        version: link:../../packages/utils
       '@tanstack/react-query':
         specifier: ^5.90.0
         version: 5.101.2(react@19.2.7)

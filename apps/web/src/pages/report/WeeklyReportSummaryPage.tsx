@@ -321,10 +321,8 @@ export function WeeklyReportSummaryPage() {
                   <Button type="text" size="small" aria-label="查看来源与零记录口径" icon={<InfoCircleOutlined aria-hidden="true" />} />
                 </Tooltip>
               </Space>
-              <Typography.Text type="secondary">已确认批次 {summary.totals.confirmedBatchCount} · 已确认记录 {summary.totals.confirmedRecordCount} · 待审核/退回 {summary.totals.pendingReviewBatchCount + summary.totals.returnedBatchCount} · 草稿 {summary.totals.draftBatchCount}</Typography.Text>
             </div>
             <Space wrap>
-              <Typography.Text type="secondary">{typeRows.length} 类检查</Typography.Text>
               {selectedPeriod && <Tooltip title="刷新汇总"><Button className="weekly-report-summary-refresh" type="text" size="small" aria-label="刷新汇总" icon={<Icon icon={refreshCw} aria-hidden="true" />} onClick={() => void summaryQuery.refetch()} loading={summaryQuery.isFetching} /></Tooltip>}
             </Space>
           </div>

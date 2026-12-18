@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"four-check-management-system/server/internal/documentpreview"
 	"four-check-management-system/server/internal/inbox"
 	"io"
 	"log"
@@ -30,6 +31,7 @@ import (
 	"four-check-management-system/server/internal/reportoutput"
 	"four-check-management-system/server/internal/storage"
 	"four-check-management-system/server/internal/studentauth"
+	"four-check-management-system/server/internal/studentremoval"
 	"four-check-management-system/server/internal/workflow"
 	"github.com/gin-gonic/gin"
 )
@@ -37,6 +39,9 @@ import (
 type AdminServices struct {
 	StudentAdmin             *studentauth.AdminService
 	StudentAuth              *studentauth.Service
+	Documents                *documentpreview.Service
+	StudentRemoval           *studentremoval.Service
+	StudentRemovalManagement *studentremoval.ManagementService
 	Inbox                    *inbox.Service
 	Organization             *organization.Service
 	Academic                 *academic.Service
@@ -141,6 +146,7 @@ type readinessChecker interface {
 
 type handler struct {
 	studentAdmin               *studentauth.AdminService
+	studentRemovalManagement   *studentremoval.ManagementService
 	inbox                      *inbox.Service
 	auth                       *auth.Service
 	organization               *organization.Service
@@ -183,6 +189,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	h := &handler{auth: authService, secureCookie: secureCookie}
 	if len(dependencies) > 0 {
 		h.studentAdmin = dependencies[0].StudentAdmin
+		h.studentRemovalManagement = dependencies[0].StudentRemovalManagement
 		h.organization, h.academic, h.permission = dependencies[0].Organization, dependencies[0].Academic, dependencies[0].Permission
 		h.reportGrades = dependencies[0].ReportGrades
 		h.academicWeekImports = dependencies[0].AcademicWeekImports
@@ -213,7 +220,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 
 	v1 := r.Group("/api/v1")
 	if len(dependencies) > 0 {
-		registerStudentRoutes(v1, dependencies[0].StudentAuth, secureCookie)
+		registerStudentRoutes(v1, dependencies[0].StudentAuth, dependencies[0].StudentRemoval, secureCookie, dependencies[0].Documents)
 	}
 	v1.GET("/public/registration-options", h.registrationOptions)
 	v1.GET("/notifications", h.notifications)
@@ -333,6 +340,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	v1.POST("/department-submissions/:id/return", h.returnDepartmentBatch)
 	v1.POST("/department-submissions/:id/confirm", h.confirmDepartmentBatch)
 	v1.POST("/department-submissions/:id/resubmit", h.resubmitDepartmentBatch)
+	v1.GET("/reports/removal-weeks", h.studentRemovalWeeks)
 	v1.GET("/reports/periods", h.reportPeriods)
 	v1.GET("/reports/summary", h.reportSummary)
 	v1.GET("/reports/workflow", h.reportWorkflow)
@@ -354,6 +362,12 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	v1.POST("/reports/:id/return", h.returnReportDraft)
 	v1.POST("/reports/:id/approve", h.approveReportDraft)
 	v1.POST("/reports/:id/finalize", h.finalizeReportDraft)
+	v1.POST("/reports/:id/publication", h.publishStudentReport)
+	v1.GET("/reports/:id/removal-applications", h.listStudentRemovals)
+	v1.POST("/reports/:id/removal-applications/search", h.listStudentRemovals)
+	v1.POST("/reports/:id/removal-applications/:applicationId/approve", h.approveStudentRemoval)
+	v1.POST("/reports/:id/removal-applications/:applicationId/reject", h.rejectStudentRemoval)
+	v1.GET("/reports/:id/removal-attachments/:attachmentId", h.readStaffRemovalAttachment)
 	v1.POST("/reports/:id/corrections", h.addReportCorrection)
 	v1.POST("/reports/:id/corrections/preview", h.previewReportCorrections)
 	v1.POST("/reports/:id/adjustments", h.addReportAdjustment)

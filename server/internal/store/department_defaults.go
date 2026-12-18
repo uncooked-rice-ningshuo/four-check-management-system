@@ -41,10 +41,10 @@ func getDepartmentDefaults(ctx context.Context, reader departmentDefaultsReader,
 		result.ReportMaintenance.State = "assigned"
 	}
 	err := reader.QueryRow(ctx, `SELECT enabled,can_view,can_generate,can_correct,can_review,can_return,can_finalize,
-		can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage FROM department_report_scopes WHERE department_id=$1::uuid`, departmentID).
+		can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage,can_publication,can_removal_handle FROM department_report_scopes WHERE department_id=$1::uuid`, departmentID).
 		Scan(&result.ReportScope.Enabled, &result.ReportScope.CanView, &result.ReportScope.CanGenerate, &result.ReportScope.CanCorrect,
 			&result.ReportScope.CanReview, &result.ReportScope.CanReturn, &result.ReportScope.CanFinalize, &result.ReportScope.CanPublish,
-			&result.ReportScope.CanOutputSettings, &result.ReportScope.CanArchive, &result.ReportScope.CanFileOutput, &result.ReportScope.CanForceGenerate, &result.ReportScope.CanObligationManage)
+			&result.ReportScope.CanOutputSettings, &result.ReportScope.CanArchive, &result.ReportScope.CanFileOutput, &result.ReportScope.CanForceGenerate, &result.ReportScope.CanObligationManage, &result.ReportScope.CanPublication, &result.ReportScope.CanRemovalHandle)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return result, err
 	}
@@ -85,7 +85,7 @@ func getDepartmentDefaults(ctx context.Context, reader departmentDefaultsReader,
 		return result, err
 	}
 	rows, err = reader.Query(ctx, `SELECT role_code,can_view,can_generate,can_correct,can_review,can_return,can_finalize,
-		can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage FROM department_report_role_defaults WHERE department_id=$1::uuid ORDER BY role_code`, departmentID)
+		can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage,can_publication,can_removal_handle FROM department_report_role_defaults WHERE department_id=$1::uuid ORDER BY role_code`, departmentID)
 	if err != nil {
 		return result, err
 	}
@@ -93,7 +93,7 @@ func getDepartmentDefaults(ctx context.Context, reader departmentDefaultsReader,
 	for rows.Next() {
 		var role organization.ReportRoleDefaults
 		if err := rows.Scan(&role.RoleCode, &role.CanView, &role.CanGenerate, &role.CanCorrect, &role.CanReview, &role.CanReturn,
-			&role.CanFinalize, &role.CanPublish, &role.CanOutputSettings, &role.CanArchive, &role.CanFileOutput, &role.CanForceGenerate, &role.CanObligationManage); err != nil {
+			&role.CanFinalize, &role.CanPublish, &role.CanOutputSettings, &role.CanArchive, &role.CanFileOutput, &role.CanForceGenerate, &role.CanObligationManage, &role.CanPublication, &role.CanRemovalHandle); err != nil {
 			return result, err
 		}
 		result.ReportRoles = append(result.ReportRoles, role)
@@ -195,15 +195,15 @@ func (p *Postgres) SaveDepartmentDefaults(ctx context.Context, input organizatio
 			return organization.ErrInvalidInput
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO department_report_scopes
-			(department_id,enabled,can_view,can_generate,can_correct,can_review,can_return,can_finalize,can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage)
-			VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			(department_id,enabled,can_view,can_generate,can_correct,can_review,can_return,can_finalize,can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage,can_publication,can_removal_handle)
+			VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 			ON CONFLICT(department_id) DO UPDATE SET enabled=EXCLUDED.enabled,can_view=EXCLUDED.can_view,
 			can_generate=EXCLUDED.can_generate,can_correct=EXCLUDED.can_correct,can_review=EXCLUDED.can_review,
 			can_return=EXCLUDED.can_return,can_finalize=EXCLUDED.can_finalize,can_publish=EXCLUDED.can_publish,
-			can_output_settings=EXCLUDED.can_output_settings,can_archive=EXCLUDED.can_archive,can_file_output=EXCLUDED.can_file_output,can_force_generate=EXCLUDED.can_force_generate,can_obligation_manage=EXCLUDED.can_obligation_manage`, input.DepartmentID,
+			can_output_settings=EXCLUDED.can_output_settings,can_archive=EXCLUDED.can_archive,can_file_output=EXCLUDED.can_file_output,can_force_generate=EXCLUDED.can_force_generate,can_obligation_manage=EXCLUDED.can_obligation_manage,can_publication=EXCLUDED.can_publication,can_removal_handle=EXCLUDED.can_removal_handle`, input.DepartmentID,
 			input.ReportScope.Enabled, input.ReportScope.CanView, input.ReportScope.CanGenerate, input.ReportScope.CanCorrect,
 			input.ReportScope.CanReview, input.ReportScope.CanReturn, input.ReportScope.CanFinalize, input.ReportScope.CanPublish,
-			input.ReportScope.CanOutputSettings, input.ReportScope.CanArchive, input.ReportScope.CanFileOutput, input.ReportScope.CanForceGenerate, input.ReportScope.CanObligationManage)
+			input.ReportScope.CanOutputSettings, input.ReportScope.CanArchive, input.ReportScope.CanFileOutput, input.ReportScope.CanForceGenerate, input.ReportScope.CanObligationManage, input.ReportScope.CanPublication, input.ReportScope.CanRemovalHandle)
 		if err != nil {
 			return err
 		}
@@ -230,13 +230,13 @@ func (p *Postgres) SaveDepartmentDefaults(ctx context.Context, input organizatio
 		}
 		for _, role := range input.ReportRoles {
 			_, err := tx.Exec(ctx, `INSERT INTO department_report_role_defaults
-				(department_id,role_code,can_view,can_generate,can_correct,can_review,can_return,can_finalize,can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage)
-				VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				(department_id,role_code,can_view,can_generate,can_correct,can_review,can_return,can_finalize,can_publish,can_output_settings,can_archive,can_file_output,can_force_generate,can_obligation_manage,can_publication,can_removal_handle)
+				VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 				ON CONFLICT(department_id,role_code) DO UPDATE SET can_view=EXCLUDED.can_view,can_generate=EXCLUDED.can_generate,
 				can_correct=EXCLUDED.can_correct,can_review=EXCLUDED.can_review,can_return=EXCLUDED.can_return,
 				can_finalize=EXCLUDED.can_finalize,can_publish=EXCLUDED.can_publish,can_output_settings=EXCLUDED.can_output_settings,
-				can_archive=EXCLUDED.can_archive,can_file_output=EXCLUDED.can_file_output,can_force_generate=EXCLUDED.can_force_generate,can_obligation_manage=EXCLUDED.can_obligation_manage`, input.DepartmentID, role.RoleCode, role.CanView, role.CanGenerate, role.CanCorrect,
-				role.CanReview, role.CanReturn, role.CanFinalize, role.CanPublish, role.CanOutputSettings, role.CanArchive, role.CanFileOutput, role.CanForceGenerate, role.CanObligationManage)
+				can_archive=EXCLUDED.can_archive,can_file_output=EXCLUDED.can_file_output,can_force_generate=EXCLUDED.can_force_generate,can_obligation_manage=EXCLUDED.can_obligation_manage,can_publication=EXCLUDED.can_publication,can_removal_handle=EXCLUDED.can_removal_handle`, input.DepartmentID, role.RoleCode, role.CanView, role.CanGenerate, role.CanCorrect,
+				role.CanReview, role.CanReturn, role.CanFinalize, role.CanPublish, role.CanOutputSettings, role.CanArchive, role.CanFileOutput, role.CanForceGenerate, role.CanObligationManage, role.CanPublication, role.CanRemovalHandle)
 			if err != nil {
 				return err
 			}

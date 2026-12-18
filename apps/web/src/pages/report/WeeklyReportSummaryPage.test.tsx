@@ -80,6 +80,8 @@ describe('周通报汇总缓存状态', () => {
     fireEvent.mouseDown(selector)
     fireEvent.click(await screen.findByText(/第 2 周/, { selector: '.ant-select-item-option-content' }))
     const typeSection = await screen.findByRole('region', { name: '按检查类型汇总' })
+    expect(within(typeSection).queryByText(/类检查$/)).not.toBeInTheDocument()
+    expect(within(typeSection).queryByText(/^已确认批次 .*已确认记录/)).not.toBeInTheDocument()
     const typeTable = typeSection.querySelector('.weekly-report-summary-table')
     expect(typeTable).not.toBeNull()
     expect(within(typeTable as HTMLElement).getAllByRole('row').filter(row => row.textContent?.includes('到课率'))).toHaveLength(1)

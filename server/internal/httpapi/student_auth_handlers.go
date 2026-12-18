@@ -4,13 +4,17 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"four-check-management-system/server/internal/documentpreview"
+	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"four-check-management-system/server/internal/studentauth"
+	"four-check-management-system/server/internal/studentremoval"
 	"github.com/gin-gonic/gin"
 )
 
@@ -53,13 +57,27 @@ func maskStudent(s string, keep int) string {
 	}
 	return strings.Repeat("*", len(r)-keep) + string(r[len(r)-keep:])
 }
-func registerStudentRoutes(v1 *gin.RouterGroup, svc *studentauth.Service, secure bool) {
+func studentProfileResponse(p studentauth.Principal) gin.H {
+	return gin.H{"name": maskStudent(p.Name, 1), "studentNo": maskStudent(p.StudentNo, 4), "status": p.Status,
+		"gender": p.Gender, "grade": p.Grade, "major": p.Major, "className": p.ClassName}
+}
+
+func registerStudentRoutes(v1 *gin.RouterGroup, svc *studentauth.Service, removal *studentremoval.Service, secure bool, docs ...*documentpreview.Service) {
+	if len(docs) > 0 && docs[0] != nil {
+		registerDocuments(v1.Group("/public"), docs[0], nil)
+	}
 	if svc == nil {
 		disabled := v1.Group("/student")
 		unavailable := func(c *gin.Context) {
 			writeError(c, http.StatusServiceUnavailable, "STUDENT_AUTH_UNAVAILABLE", "学生账号服务暂不可用")
 		}
 		disabled.GET("/me", unavailable)
+		disabled.GET("/records", unavailable)
+		disabled.GET("/removal-attachments/:id", unavailable)
+		disabled.POST("/removal-attachments", unavailable)
+		disabled.POST("/removal-applications", unavailable)
+		disabled.POST("/removal-applications/:id/resubmit", unavailable)
+		disabled.POST("/removal-applications/:id/withdraw", unavailable)
 		for _, path := range []string{"/auth/activate", "/auth/login", "/auth/refresh", "/auth/logout", "/auth/change-password"} {
 			disabled.POST(path, unavailable)
 		}
@@ -192,6 +210,174 @@ func registerStudentRoutes(v1 *gin.RouterGroup, svc *studentauth.Service, secure
 		clear(c)
 		c.Status(204)
 	})
+	if len(docs) > 0 && docs[0] != nil {
+		registerDocuments(group, docs[0], principal)
+	}
+	group.GET("/records", func(c *gin.Context) {
+		p, ok := principal(c)
+		if !ok {
+			return
+		}
+		if p.MustChangePassword {
+			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
+			return
+		}
+		if removal == nil {
+			writeError(c, 503, "STUDENT_RECORDS_UNAVAILABLE", "记录服务暂不可用")
+			return
+		}
+		page, size := 1, 25
+		if raw := c.Query("page"); raw != "" {
+			n, e := strconv.Atoi(raw)
+			if e != nil {
+				writeError(c, 400, "INVALID_REQUEST", "分页参数无效")
+				return
+			}
+			page = n
+		}
+		if raw := c.Query("pageSize"); raw != "" {
+			n, e := strconv.Atoi(raw)
+			if e != nil {
+				writeError(c, 400, "INVALID_REQUEST", "分页参数无效")
+				return
+			}
+			size = n
+		}
+		result, e := removal.Records(c.Request.Context(), p.StudentID, page, size, c.Query("finalized") == "true")
+		if errors.Is(e, studentremoval.ErrInvalidRequest) {
+			writeError(c, 400, "INVALID_REQUEST", "分页参数无效")
+			return
+		}
+		if e != nil {
+			writeError(c, 500, "STUDENT_RECORDS_FAILED", "记录读取失败，请重试")
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, result)
+	})
+	removalError := func(c *gin.Context, err error) {
+		switch {
+		case errors.Is(err, studentremoval.ErrInvalidRequest):
+			writeError(c, 400, "INVALID_REMOVAL_REQUEST", "请检查申请信息和材料")
+		case errors.Is(err, studentremoval.ErrConflict):
+			writeError(c, 409, "REMOVAL_VERSION_CONFLICT", "公示版本或申请状态已变化，请刷新后核对")
+		case errors.Is(err, studentremoval.ErrNotFound):
+			writeError(c, 404, "REMOVAL_NOT_FOUND", "未找到申请")
+		default:
+			writeError(c, 500, "REMOVAL_FAILED", "申请操作失败，请稍后重试")
+		}
+	}
+	submit := func(c *gin.Context) {
+		p, ok := principal(c)
+		if !ok {
+			return
+		}
+		if p.MustChangePassword {
+			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
+			return
+		}
+		if removal == nil {
+			writeError(c, 503, "STUDENT_RECORDS_UNAVAILABLE", "记录服务暂不可用")
+			return
+		}
+		var in studentremoval.SubmitInput
+		if !bind(c, &in) {
+			return
+		}
+		result, e := removal.Submit(c.Request.Context(), p.StudentID, p.ID, c.Param("id"), c.GetHeader("Idempotency-Key"), in)
+		if e != nil {
+			removalError(c, e)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, result)
+	}
+	group.POST("/removal-attachments", func(c *gin.Context) {
+		p, ok := principal(c)
+		if !ok {
+			return
+		}
+		if p.MustChangePassword {
+			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
+			return
+		}
+		if removal == nil {
+			writeError(c, 503, "STUDENT_RECORDS_UNAVAILABLE", "记录服务暂不可用")
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, (5<<20)+(64<<10))
+		file, e := c.FormFile("file")
+		if e != nil {
+			writeError(c, 400, "INVALID_REMOVAL_REQUEST", "请选择不超过 5 MiB 的图片")
+			return
+		}
+		stream, e := file.Open()
+		if e != nil {
+			writeError(c, 400, "INVALID_REMOVAL_REQUEST", "图片读取失败")
+			return
+		}
+		defer stream.Close()
+		result, e := removal.Upload(c.Request.Context(), p.StudentID, p.ID, stream)
+		if e != nil {
+			removalError(c, e)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, result)
+	})
+	group.GET("/removal-attachments/:id", func(c *gin.Context) {
+		p, ok := principal(c)
+		if !ok {
+			return
+		}
+		if p.MustChangePassword {
+			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
+			return
+		}
+		if removal == nil {
+			writeError(c, 503, "STUDENT_RECORDS_UNAVAILABLE", "记录服务暂不可用")
+			return
+		}
+		stream, mime, e := removal.ReadAttachment(c.Request.Context(), p.StudentID, p.ID, c.Param("id"))
+		if e != nil {
+			removalError(c, e)
+			return
+		}
+		defer stream.Close()
+		c.Header("Cache-Control", "no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Type", mime)
+		if _, e = io.Copy(c.Writer, stream); e != nil {
+			c.Error(e)
+		}
+	})
+	group.POST("/removal-applications", submit)
+	group.POST("/removal-applications/:id/resubmit", submit)
+	group.POST("/removal-applications/:id/withdraw", func(c *gin.Context) {
+		p, ok := principal(c)
+		if !ok {
+			return
+		}
+		if p.MustChangePassword {
+			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
+			return
+		}
+		if removal == nil {
+			writeError(c, 503, "STUDENT_RECORDS_UNAVAILABLE", "记录服务暂不可用")
+			return
+		}
+		var in struct {
+			Version int `json:"version"`
+		}
+		if !bind(c, &in) {
+			return
+		}
+		if e := removal.Withdraw(c.Request.Context(), p.StudentID, p.ID, c.Param("id"), in.Version); e != nil {
+			removalError(c, e)
+			return
+		}
+		c.Status(204)
+	})
 	group.GET("/me", func(c *gin.Context) {
 		p, ok := principal(c)
 		if !ok {
@@ -201,7 +387,12 @@ func registerStudentRoutes(v1 *gin.RouterGroup, svc *studentauth.Service, secure
 			writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改密码")
 			return
 		}
-		c.JSON(200, gin.H{"name": maskStudent(p.Name, 1), "studentNo": maskStudent(p.StudentNo, 4), "status": p.Status})
+		c.Header("Cache-Control", "private, no-store")
+		if c.Query("reveal") == "studentNo" {
+			c.JSON(200, gin.H{"fullStudentNo": p.StudentNo})
+			return
+		}
+		c.JSON(200, studentProfileResponse(p))
 	})
 	group.POST("/auth/change-password", func(c *gin.Context) {
 		if !limiter.allow("ip:"+c.ClientIP(), time.Now(), 120) {

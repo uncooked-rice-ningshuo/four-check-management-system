@@ -24,6 +24,7 @@ var (
 
 // Principal contains server-side authentication state, never a full student record.
 type Principal struct {
+	Gender, Grade, Major, ClassName                                 string `json:"-"`
 	ID, StudentID, StudentNo, Name, PasswordHash, Status, SessionID string
 	MustChangePassword                                              bool
 	Version                                                         int64

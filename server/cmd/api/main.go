@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
+	"four-check-management-system/server/internal/documentpreview"
 	"four-check-management-system/server/internal/inbox"
 	"log"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"four-check-management-system/server/internal/storage"
 	"four-check-management-system/server/internal/store"
 	"four-check-management-system/server/internal/studentauth"
+	"four-check-management-system/server/internal/studentremoval"
 	"four-check-management-system/server/internal/workflow"
 )
 
@@ -58,6 +60,20 @@ func main() {
 	if err != nil {
 		log.Fatal("invalid MinIO configuration")
 	}
+	if len(os.Args) == 2 && os.Args[1] == "expire-removal-proofs" {
+		for count := 0; ; count++ {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			removed, err := db.ExpireRemovalProof(cleanup, objectStorage.Remove)
+			stop()
+			if err != nil {
+				log.Fatal("proof cleanup failed")
+			}
+			if !removed {
+				log.Printf("expired removal proofs: %d", count)
+				return
+			}
+		}
+	}
 	storageService := storage.NewService(db, objectStorage, storageConfig.MaxFileSize)
 	jwtSecret := []byte(mustEnv("JWT_SECRET"))
 	svc := auth.NewService(db, db, jwtSecret, 15*time.Minute, 7*24*time.Hour)
@@ -82,6 +98,10 @@ func main() {
 	}
 	services := newApplicationServices(db, storageService, storageConfig.MaxFileSize)
 	services.StudentAuth = studentService
+	services.Documents = documentpreview.New(db, objectStorage)
+	services.StudentRemoval = studentremoval.New(db)
+	services.StudentRemoval.SetObjects(objectStorage)
+	services.StudentRemovalManagement = studentremoval.NewManagement(db, services.Permission, services.StudentRemoval)
 	if studentService != nil {
 		services.StudentAdmin = studentauth.NewAdmin(store.StudentAuthStore{DB: db}, studentDefault)
 	}
@@ -98,6 +118,7 @@ func main() {
 	log.Printf("api listening on %s", addr)
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
+	go services.Documents.Warm(workerCtx)
 	go runDisciplineDeadlineWorker(workerCtx, db)
 	if err := r.Run(addr); err != nil {
 		log.Fatal(err)

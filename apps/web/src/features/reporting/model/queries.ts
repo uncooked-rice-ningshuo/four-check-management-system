@@ -102,6 +102,7 @@ export function useAddReportAdjustment(query: ReportObligationPeriodQuery) {
     mutationFn: (input: { reportId: string; body: AddReportAdjustmentInput }) => reportingApi.addAdjustment(input.reportId, input.body),
     onSuccess: async () => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['reports', 'sync'] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'workflow', query.semesterId, query.weekId] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'archive'] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'version-records'] }),

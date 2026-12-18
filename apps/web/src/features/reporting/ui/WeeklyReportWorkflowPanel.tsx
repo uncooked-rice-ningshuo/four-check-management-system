@@ -1,3 +1,4 @@
+import { ReportRemovals } from './ReportRemovals'
 import { createIdempotencyKey } from '../../../shared/utils/idempotencyKey'
 import { ExpandableDrawer } from '../../../shared/components/ExpandableDrawer'
 import { useEffect, useState } from 'react'
@@ -88,6 +89,7 @@ function recordPeople(record: ReportingRecord) {
 function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_RESPONSE') return error.message
+    if (error.code === 'REPORT_FINALIZATION_BLOCKED') return error.message
     if (error.code === 'INVALID_REPORT_CORRECTION') return '修正字段或值无效，请检查后重试。'
     if (error.code === 'REPORT_VERSION_CONFLICT') return '通报已被其他操作更新，请刷新后重试。'
     if (error.code === 'REPORT_SOURCE_CHANGED') return '源记录已变化，请重新生成版本后再提交。'
@@ -212,6 +214,7 @@ export function WeeklyReportWorkflowPanel({
     })
   }
 
+  const hasAction = (code: string) => permissions.some(p=>p.action===code&&p.effect==='ALLOW')&&!permissions.some(p=>p.action===code&&p.effect==='DENY')
   const batchMode = report?.status === 'DRAFT' || report?.status === 'RETURNED'
   const staleBatch = batch && (batch.reportId !== report?.id || batch.rowVersion !== report?.rowVersion)
   const pendingLimitReached = (batch?.items.length ?? 0) >= 200
@@ -258,7 +261,7 @@ export function WeeklyReportWorkflowPanel({
   const canCommit = canCorrect && (retryOriginal || (batchMode && !staleBatch && (preview.isSuccess || previewForbidden)))
   const submitBatch = () => {
     if (!batch || !batchBody || !canCommit || addCorrection.isPending) return
-    addCorrection.mutate({ reportId: batch.reportId, body: batchBody }, {
+    addCorrection.mutate({ reportId: batch.reportId, body: report?.publishedVersionId ? {...batchBody,poolAction:"stage"} : batchBody }, {
       onSuccess: () => {
         setReviewOpen(false)
         setBatch(null)
@@ -371,6 +374,7 @@ export function WeeklyReportWorkflowPanel({
     </Space>}
     {stage === 'source' && report && <Typography.Text type="secondary">该周已有 {reportStatusLabel(report.status)} 数据集 V{report.versionNo}。</Typography.Text>}
     {stage !== 'source' && report && workflow && <Space orientation="vertical" style={{ width: '100%' }}>
+      {report.status!=='FINALIZED'&&currentVersion&&(report.publishedVersionId||hasAction('REPORT_PUBLICATION')||hasAction('REPORT_REMOVAL_HANDLE'))&&<ReportRemovals key={report.id+'-'+report.rowVersion} report={report} version={currentVersion} correct={canCorrect} publish={hasAction('REPORT_PUBLICATION')} handle={hasAction('REPORT_REMOVAL_HANDLE')}/>}
       {currentVersion?.content.scopeLimited && <Tooltip title="该版本只覆盖生成账号当时有权查看的范围，不代表完整学院数据。"><Tag color="orange">授权范围版本 ⓘ</Tag></Tooltip>}
       {transition.isError && <Alert type="error" showIcon title={errorMessage(transition.error)} />}
       {addAdjustment.isError && <Alert type="error" showIcon title={errorMessage(addAdjustment.error)} />}
@@ -454,7 +458,7 @@ export function WeeklyReportWorkflowPanel({
         {stage === 'final' && report && <Space wrap>
           {report.status === 'DRAFT' || report.status === 'RETURNED' ? <Button onClick={() => onStageChange?.(1)}>返回草稿修订</Button> : null}
           {report.status === 'PENDING_REVIEW' && canReview && <Button type="primary" loading={transition.isPending} onClick={() => runTransition('approve')}>审核通过</Button>}
-          {report.status === 'PENDING_REVIEW' && canReturn && <Button danger loading={transition.isPending} onClick={() => { setReturnComment(''); setReturnOpen(true) }}>退回草稿</Button>}
+          {(report.status === 'PENDING_REVIEW' || (report.status === 'FINALIZING' && report.publishedVersionId)) && canReturn && <Button danger loading={transition.isPending} onClick={() => { setReturnComment(''); setReturnOpen(true) }}>退回草稿</Button>}
           {report.status === 'FINALIZING' && permissionCoversReportTypes(permissions, 'REPORT_FINALIZE', period, reportRows) && <Button type="primary" loading={transition.isPending} onClick={() => runTransition('finalize')}>确认定稿数据</Button>}
           {finalized && outputControls()}
         </Space>}
@@ -465,7 +469,7 @@ export function WeeklyReportWorkflowPanel({
       onClose={() => { if (!addCorrection.isPending) setReviewOpen(false) }}
       footer={<Space wrap>
         <Button disabled={addCorrection.isPending} onClick={() => setReviewOpen(false)}>继续编辑</Button>
-        <Button type="primary" disabled={!canCommit} loading={addCorrection.isPending} onClick={submitBatch}>生成修订草稿</Button>
+        <Button type="primary" disabled={!canCommit} loading={addCorrection.isPending} onClick={submitBatch}>{report?.publishedVersionId?'加入共享同步池':'生成修订草稿'}</Button>
       </Space>}>
       {staleBatch && !retryOriginal && <Alert type="warning" title="草稿版本已变化，请对照以下修改，撤销旧项后按新版重新核对。" />}
       {addCorrection.isError && <Alert type="error" title={errorMessage(addCorrection.error)} />}
@@ -543,7 +547,7 @@ export function WeeklyReportWorkflowPanel({
       </div>}
     </Modal>
     <Modal title={adjustmentOperation === 'EXCLUDE' ? '从本版排除记录' : '恢复纳入本版'} open={Boolean(adjustmentRecord)}
-      okText={adjustmentOperation === 'EXCLUDE' ? '排除并生成新版本' : '恢复并生成新版本'} cancelText="取消" confirmLoading={addAdjustment.isPending}
+      okText={adjustmentOperation === 'EXCLUDE' ? (report?.publishedVersionId && report.status !== 'FINALIZED' ? '加入共享同步池' : '排除并生成新版本') : '恢复并生成新版本'} cancelText="取消" confirmLoading={addAdjustment.isPending}
       okButtonProps={{ disabled: adjustmentReason.trim().length < 5 }} onCancel={() => setAdjustmentRecord(null)} onOk={saveAdjustment} destroyOnHidden>
       {adjustmentRecord && <Space orientation="vertical" size="middle" style={{ display: 'flex' }}>
         <Typography.Text>{recordPeople(adjustmentRecord)} · {adjustmentRecord.className || '未标注班级'}</Typography.Text>

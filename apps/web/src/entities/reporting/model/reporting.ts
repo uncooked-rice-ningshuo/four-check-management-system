@@ -157,6 +157,7 @@ export type ReportAdjustmentSummary = {
 export type ReportStatus = 'DRAFT' | 'PENDING_REVIEW' | 'RETURNED' | 'FINALIZING' | 'FINALIZED'
 
 export type ReportState = {
+  publishedVersionId?: string
   id: string
   semesterId: string
   weekId: string
@@ -244,7 +245,7 @@ export type ReportVersionRecordsQuery = {
   pageSize: number
 }
 export type ReportRecordCorrection = { recordId: string; changes: { field: string; afterValue: string | number | null }[]; reason: string }
-export type AddReportCorrectionInput = { rowVersion: number } & (ReportRecordCorrection | { requestId: string; records: ReportRecordCorrection[] })
+export type AddReportCorrectionInput = { rowVersion: number; poolAction?: string } & (ReportRecordCorrection | { requestId: string; records: ReportRecordCorrection[] })
 export type ReportCorrectionResult = { correctionId: string; report: ReportState }
 export type AddReportAdjustmentInput = { rowVersion: number; recordId: string; operation: 'INCLUDE' | 'EXCLUDE'; reason: string }
 export type ReportAdjustmentResult = { adjustmentId: string; report: ReportState }

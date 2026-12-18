@@ -42,11 +42,14 @@ func (s StudentAuthStore) Activate(ctx context.Context, number, name, hash strin
 	return tx.Commit(ctx)
 }
 
-const studentPrincipalQuery = `SELECT a.id,a.student_id,s.student_no,s.name,a.password_hash,a.status,a.must_change_password,a.version FROM student_accounts a JOIN students s ON s.id=a.student_id`
+const studentPrincipalQuery = `SELECT a.id,a.student_id,s.student_no,s.name,a.password_hash,a.status,a.must_change_password,a.version,
+ s.gender,g.name,COALESCE(m.name,''),COALESCE(c.name,'')
+ FROM student_accounts a JOIN students s ON s.id=a.student_id
+ JOIN grades g ON g.id=s.grade_id LEFT JOIN majors m ON m.id=s.major_id LEFT JOIN classes c ON c.id=s.class_id`
 
 func scanStudent(row pgx.Row) (studentauth.Principal, error) {
 	var p studentauth.Principal
-	err := row.Scan(&p.ID, &p.StudentID, &p.StudentNo, &p.Name, &p.PasswordHash, &p.Status, &p.MustChangePassword, &p.Version)
+	err := row.Scan(&p.ID, &p.StudentID, &p.StudentNo, &p.Name, &p.PasswordHash, &p.Status, &p.MustChangePassword, &p.Version, &p.Gender, &p.Grade, &p.Major, &p.ClassName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, studentauth.ErrInvalidCredentials
 	}

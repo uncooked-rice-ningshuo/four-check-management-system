@@ -369,9 +369,10 @@ type ReportMorningAttendanceMetric struct {
 }
 
 type ReportCorrectionSummary struct {
-	ID       string `json:"id"`
-	RecordID string `json:"recordId"`
-	Field    string `json:"field"`
+	ApplicationID string `json:"applicationId,omitempty"`
+	ID            string `json:"id"`
+	RecordID      string `json:"recordId"`
+	Field         string `json:"field"`
 }
 
 // ReportAdjustmentSummary records an include/exclude choice made for one
@@ -412,7 +413,23 @@ type CorrectionRecordInput struct {
 	Reason   string                   `json:"reason"`
 }
 
+type SyncItem struct {
+	ID        string                   `json:"id"`
+	RecordID  string                   `json:"recordId"`
+	Source    string                   `json:"source"`
+	Reason    string                   `json:"reason"`
+	Changes   []ReportCorrectionChange `json:"changes"`
+	Periods   []int                    `json:"periods,omitempty"`
+	StudentID string                   `json:"-"`
+	Stamp     int                      `json:"-"`
+	Name      string                   `json:"name"`
+}
 type AddReportCorrectionInput struct {
+	GenerateRules []permission.EffectivePermission `json:"-"`
+	PoolAction    string                           `json:"poolAction,omitempty"`
+	PoolToken     string                           `json:"poolToken,omitempty"`
+	ItemID        string                           `json:"itemId,omitempty"`
+
 	PreviewOnly            bool                             `json:"-"`
 	ViewRules              []permission.EffectivePermission `json:"-"`
 	Records                []CorrectionRecordInput          `json:"records,omitempty"`
@@ -425,6 +442,9 @@ type AddReportCorrectionInput struct {
 }
 
 type ReportCorrectionResult struct {
+	PoolToken string     `json:"poolToken,omitempty"`
+	Items     []SyncItem `json:"items,omitempty"`
+
 	Indicators   *ReportIndicators `json:"indicators,omitempty"`
 	CorrectionID string            `json:"correctionId"`
 	Report       ReportState       `json:"report"`
@@ -512,13 +532,14 @@ type ReportTransitionInput struct {
 }
 
 type ReportState struct {
-	ID         string    `json:"id"`
-	SemesterID string    `json:"semesterId"`
-	WeekID     string    `json:"weekId"`
-	Status     string    `json:"status"`
-	VersionNo  int       `json:"versionNo"`
-	RowVersion int       `json:"rowVersion"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	PublishedVersionID string    `json:"publishedVersionId,omitempty"`
+	ID                 string    `json:"id"`
+	SemesterID         string    `json:"semesterId"`
+	WeekID             string    `json:"weekId"`
+	Status             string    `json:"status"`
+	VersionNo          int       `json:"versionNo"`
+	RowVersion         int       `json:"rowVersion"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 type ReportRevisionIntent struct {

@@ -52,6 +52,8 @@ const (
 	ActionReportReturn                = "REPORT_RETURN"
 	ActionReportFinalize              = "REPORT_FINALIZE"
 	ActionReportPublish               = "REPORT_PUBLISH"
+	ActionReportPublication           = "REPORT_PUBLICATION"
+	ActionReportRemovalHandle         = "REPORT_REMOVAL_HANDLE"
 	ActionArchiveView                 = "ARCHIVE_VIEW"
 )
 
@@ -68,7 +70,7 @@ func IsDisciplineAction(action string) bool { return slices.Contains(disciplineA
 var allActions = append([]string{
 	ActionUserManage, ActionPermissionManage, ActionMasterDataManage, ActionDictionaryManage, ActionConfigurationView, ActionStudentAccountView, ActionStudentAccountManage, ActionStudentAccountResetPassword,
 	ActionInspectionEnter, ActionInspectionManage, ActionInspectionView, ActionInspectionReview, ActionInspectionExport, ActionMorningScheduleManage,
-	ActionReportView, ActionReportGenerate, ActionReportFileOutput, ActionReportCorrect, ActionReportForceGenerate, ActionReportObligationManage, ActionReportOutputSettingsManage, ActionReportReview, ActionReportReturn, ActionReportFinalize, ActionReportPublish, ActionArchiveView,
+	ActionReportView, ActionReportGenerate, ActionReportFileOutput, ActionReportCorrect, ActionReportForceGenerate, ActionReportObligationManage, ActionReportOutputSettingsManage, ActionReportReview, ActionReportReturn, ActionReportFinalize, ActionReportPublish, ActionReportPublication, ActionReportRemovalHandle, ActionArchiveView,
 }, disciplineActions...)
 
 type Scope struct {
@@ -153,7 +155,7 @@ type InspectionRoleDefaults struct {
 type ReportRoleDefaults struct {
 	CanView, CanGenerate, CanFileOutput, CanCorrect, CanReview, CanReturn, CanFinalize bool
 	CanForceGenerate, CanObligationManage                                              bool
-	CanPublish, CanOutputSettings, CanArchive                                          bool
+	CanPublish, CanOutputSettings, CanArchive, CanPublication, CanRemovalHandle        bool
 }
 
 type ReportScope struct {
@@ -512,6 +514,7 @@ func effectiveProfile(profile AccessProfile) EffectiveResult {
 			{ActionReportCorrect, reportScope.CanCorrect && defaults.CanCorrect}, {ActionArchiveView, reportScope.CanArchive && defaults.CanArchive},
 			{ActionReportReview, reportScope.CanReview && defaults.CanReview}, {ActionReportReturn, reportScope.CanReturn && defaults.CanReturn},
 			{ActionReportFinalize, reportScope.CanFinalize && defaults.CanFinalize}, {ActionReportPublish, reportScope.CanPublish && defaults.CanPublish},
+			{ActionReportPublication, reportScope.CanPublication && defaults.CanPublication}, {ActionReportRemovalHandle, reportScope.CanRemovalHandle && defaults.CanRemovalHandle},
 			{ActionReportOutputSettingsManage, reportScope.CanOutputSettings && defaults.CanOutputSettings},
 		} {
 			if entry.enabled {
@@ -706,7 +709,7 @@ func reportGrantEligible(profile AccessProfile, action string) bool {
 }
 func requiresReportMaintenance(action string) bool {
 	switch action {
-	case ActionReportGenerate, ActionReportFileOutput, ActionReportCorrect, ActionReportForceGenerate, ActionReportObligationManage, ActionReportReview, ActionReportReturn, ActionReportFinalize, ActionReportPublish, ActionReportOutputSettingsManage:
+	case ActionReportGenerate, ActionReportFileOutput, ActionReportCorrect, ActionReportForceGenerate, ActionReportObligationManage, ActionReportReview, ActionReportReturn, ActionReportFinalize, ActionReportPublish, ActionReportPublication, ActionReportRemovalHandle, ActionReportOutputSettingsManage:
 		return true
 	default:
 		return false
@@ -752,7 +755,7 @@ func validRule(rule Rule) bool {
 	if rule.Action == ActionInspectionExport {
 		return false
 	}
-	if (rule.Action == ActionReportOutputSettingsManage || rule.Action == ActionStudentAccountView || rule.Action == ActionStudentAccountManage || rule.Action == ActionStudentAccountResetPassword) && !isGlobalScope(rule.Scope) {
+	if (rule.Action == ActionReportPublication || rule.Action == ActionReportRemovalHandle || rule.Action == ActionReportOutputSettingsManage || rule.Action == ActionStudentAccountView || rule.Action == ActionStudentAccountManage || rule.Action == ActionStudentAccountResetPassword) && !isGlobalScope(rule.Scope) {
 		return false
 	}
 	for _, action := range allActions {
@@ -813,6 +816,10 @@ func departmentSupports(profile AccessProfile, action, inspectionType string) bo
 			return scope.CanFinalize
 		case ActionReportPublish:
 			return scope.CanPublish
+		case ActionReportPublication:
+			return scope.CanPublication
+		case ActionReportRemovalHandle:
+			return scope.CanRemovalHandle
 		case ActionArchiveView:
 			return scope.CanArchive
 		case ActionReportForceGenerate:

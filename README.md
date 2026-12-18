@@ -187,3 +187,25 @@ docker build --build-arg WEB_BUILD_MODE=webvpn -f apps/web/Dockerfile -t four-ch
 离线试运行环境使用 `deploy/ip-trial/Dockerfile.web` 时可传入相同参数，并使用独立的发布标签。默认构建模式为 `production`。本地可在 `apps/web/` 执行 `pnpm build:webvpn`，生成目录与 `pnpm build` 相同，均为 `dist/`。兼容模式将脚本合并为单个入口，构建时检查其经典脚本语法。部署后使用有效的学校 WebVPN 会话验证登录、登录后导航及深层页面刷新。
 
 使用根目录 Compose 时，执行 `WEB_BUILD_MODE=webvpn docker compose build web`。本地构建后可在 `apps/web/` 运行 `node scripts/verify-build.mjs webvpn` 或 `node scripts/verify-build.mjs production` 检查对应产物。
+
+### 5.2 学生销记录与周通报修订
+
+升级 API 前按顺序应用 `server/migrations/091_student_record_removal.sql`、`server/migrations/092_report_sync_items.sql`、`server/migrations/093_complete_removal_schema.sql`。已执行早期 091、092 的开发库只需追加 093。若旧幂等表已有请求但缺少结果快照，迁移会停止，需先核实历史响应。使用现有私有对象存储。管理员分别分配公示、办理权限，手工修订和生成权限仍单独校验。工作台明确公示后，学生在「我的记录」中查看本人记录并申请。通过项和公示后的手工修订进入共享同步池，全部同步后按新版本重新公示或送审。
+
+补迁移时请核对实际 API 数据库角色。若迁移账号与运行账号不同，使用运行账号执行下方零行写入检查。若报权限不足，由表所有者仅对运行角色补授审核表的 INSERT 权限。不要给审核历史授予更新、删除权限。
+
+```sql
+INSERT INTO public.student_removal_reviews(id) SELECT NULL::uuid WHERE false;
+```
+
+材料清理为一次性命令。在与 API 相同的数据库和对象存储配置下，从 server 目录运行 `go run ./cmd/api expire-removal-proofs`，或对已构建的 API 可执行文件传入 `expire-removal-proofs`。需由部署环境定期调度。清理会删除符合四年期限、已办结并定稿的证明对象，保留申请及审计历史。先在隔离环境核对目标。
+
+### 学生文书预览
+
+[5.3 范围和接口](docs/plans/2026-12-19-student-services.md)。API 镜像内置 LibreOffice Writer、Poppler 和 Noto CJK。直接运行 Go 时需确保 soffice、pdftoppm 和中文字体可用，临时目录可写，配置私有 MinIO 和已发布模板。公示会匿名展示完整文件内容。
+
+在仓库根运行 `python3 server/scripts/verify-student-documents.py` 可启动一次性 PostgreSQL 16、MinIO 与 API，需具备脚本头部列出的工具。学生浏览器验证在 apps/web 运行 `pnpm exec playwright test -c playwright.student.config.ts`。
+
+宿主机启动前，在实际启动 API 的终端检查 `command -v soffice` 和 `command -v pdftoppm`，并在管理端配置公示周对应的 Word 发文日期。若本机已安装 LibreOffice.app 和 Homebrew Poppler，可在同一终端执行 `export PATH="/Applications/LibreOffice.app/Contents/MacOS:/opt/homebrew/bin:$PATH"` 后复查，再按原业务配置启动。API 健康检查不验证发文日期与文书转换链路。
+
+macOS 无头转换在临时目录生成独立 Fontconfig 配置，读取系统字体。预览缓存标识含 raster-v2，转换策略更改后应更新该标识。用 `cd server && go test -count=1 -v ./internal/documentpreview -run TestMacChinesePreview` 检查中文栅格输出，缺少命令或非 macOS 时跳过。只检查 PDF 提取文字或图片响应状态无法发现空白字形。

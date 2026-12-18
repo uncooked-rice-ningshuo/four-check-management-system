@@ -132,7 +132,7 @@ func TestReportingEndpointsRequireAuthenticationAndReturnContracts(t *testing.T)
 	}}
 	router := NewRouter(authService, false, AdminServices{Reporting: stub})
 
-	for _, path := range []string{"/api/v1/reports/periods", "/api/v1/reports/summary?semesterId=semester&weekId=week", "/api/v1/reports/workflow?semesterId=semester&weekId=week", "/api/v1/reports/archive?page=1&pageSize=20", "/api/v1/reports/archive/semester/week"} {
+	for _, path := range []string{"/api/v1/reports/periods", "/api/v1/reports/summary?semesterId=semester&weekId=week", "/api/v1/reports/workflow?semesterId=semester&weekId=week", "/api/v1/reports/archive?page=1&pageSize=20", "/api/v1/reports/archive/semester/week", "/api/v1/reports/report-id/removal-applications", "/api/v1/reports/report-id/removal-attachments/attachment-id"} {
 		if response := performJSON(router, http.MethodGet, path, nil, ""); response.Code != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated %s response = %d %s", path, response.Code, response.Body.String())
 		}
@@ -161,6 +161,10 @@ func TestReportingEndpointsRequireAuthenticationAndReturnContracts(t *testing.T)
 	}{
 		{path: "/api/v1/discipline/ledger/search", body: reporting.LedgerFilter{}},
 		{path: "/api/v1/discipline/ledger/export", body: reporting.LedgerFilter{}},
+		{path: "/api/v1/reports/report-id/publication", body: map[string]any{}},
+		{path: "/api/v1/reports/report-id/removal-applications/search", body: map[string]any{"keyword": "test"}},
+		{path: "/api/v1/reports/report-id/removal-applications/application-id/approve", body: map[string]any{}},
+		{path: "/api/v1/reports/report-id/removal-applications/application-id/reject", body: map[string]any{}},
 		{path: "/api/v1/reports/weekly-report/finalize", body: reporting.ReportTransitionInput{RowVersion: 1}},
 		{path: "/api/v1/reports/weekly-report/corrections", body: reporting.AddReportCorrectionInput{RowVersion: 1}},
 	} {

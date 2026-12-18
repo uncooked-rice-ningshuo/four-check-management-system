@@ -266,6 +266,13 @@ func (h *handler) writeReportError(c *gin.Context, err error) {
 			return
 		}
 		writeError(c, http.StatusConflict, "REPORT_INCOMPLETE", "存在未完成的应交单元，当前不能生成通报")
+	case errors.Is(err, reporting.ErrReportFinalizationBlocked):
+		var blocked *reporting.FinalizationBlockedError
+		if errors.As(err, &blocked) {
+			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "REPORT_FINALIZATION_BLOCKED", "message": fmt.Sprintf("待核验 %d 项，待同步申请 %d 项，手动修正 %d 项。请先处理，有待同步项时请退回草稿。", blocked.Pending, blocked.Approved, blocked.Manual), "details": gin.H{"pending": blocked.Pending, "approved": blocked.Approved, "manual": blocked.Manual}}})
+			return
+		}
+		writeError(c, http.StatusConflict, "REPORT_FINALIZATION_BLOCKED", "存在待办理申请或未同步修正，请处理后定稿")
 	case errors.Is(err, reporting.ErrReportVersionConflict):
 		writeError(c, http.StatusConflict, "REPORT_VERSION_CONFLICT", "通报已被其他操作更新，请刷新后重试")
 	case errors.Is(err, reporting.ErrInvalidReportTransition):

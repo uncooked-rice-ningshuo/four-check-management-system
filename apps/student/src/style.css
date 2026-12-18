@@ -178,11 +178,6 @@ form .primary {
   a.primary:hover {
     background: #064ada;
   }
-  a:not(.primary):hover,
-  .exit:hover {
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
 }
 fieldset {
   min-inline-size: 0;

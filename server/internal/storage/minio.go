@@ -181,3 +181,19 @@ func (r cancelReadCloser) Close() error {
 	r.cancel()
 	return err
 }
+
+// PreviewKeys limits reconciliation to derived previews in the private bucket.
+func (m *MinIO) PreviewKeys(ctx context.Context) ([]string, error) {
+	sdk, ok := m.client.(minioSDK)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	var keys []string
+	for item := range sdk.core.Client.ListObjects(ctx, m.bucket, minio.ListObjectsOptions{Prefix: "document-previews/", Recursive: true}) {
+		if item.Err != nil {
+			return nil, mapMinIOError(item.Err)
+		}
+		keys = append(keys, item.Key)
+	}
+	return keys, ctx.Err()
+}

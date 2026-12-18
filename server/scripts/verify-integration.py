@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory(prefix='four-check-isolated-') as directory:
             return f"postgres://postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:{port}/{label}?sslmode=disable"
         for (key, label) in [('READINESS_TEST_DATABASE_URL', 'readiness'), ('INSPECTION_TEST_DATABASE_URL', 'inspection'), ('WORK_CONTEXT_TEST_DATABASE_URL', 'workcontext'), ('EXTENSION_TEST_DATABASE_URL', 'extensions'), ('MANUAL_TEST_DATABASE_URL', 'manual'), ('MUTATION_TEST_DATABASE_URL', 'mutations'), ('ORPHAN_SOURCE_TEST_DATABASE_URL', 'orphan_source'), ('REPORT_WORKFLOW_TEST_DATABASE_URL', 'report_workflow'), ('REPORT_OUTPUT_TEST_DATABASE_URL', 'report_output')]:
             env[key] = database(label)
+        env['REPORT_SYNC_TEST_DATABASE_URL'] = database('report_sync')
+        env['REMOVAL_PROOF_TEST_DATABASE_URL'] = database('removal_proof')
+        env['REMOVAL_PERMISSION_TEST_DATABASE_URL'] = database('removal_permission')
         env['TEST_DATABASE_URL'] = database('store_tests')
         for migration in sorted((repo / 'migrations').glob('*.sql')):
             run(['docker', 'exec', '-i', name, 'psql', '-U', 'postgres', '-d', 'store_tests', '-v', 'ON_ERROR_STOP=1'], input=migration.read_bytes())

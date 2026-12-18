@@ -1,5 +1,6 @@
 # 阶段 5.1 共享基础能力与学生自主激活
 
+> **2026-12-15**　2026-12-18 更新，访客默认进入首页，可浏览个人中心与帮助。身份卡引导登录，账号与安全、修改密码、本人记录仍需认证。退出登录位于账号与安全，成功后回首页。公共内容待接入。5.2 已确认自主激活登录后可查看本人已公示记录并申请销记录，无额外身份审批。见[销记录方案](2026-12-13-student-record-removal.md)。
 
 2026-12-13 · 执行基线 v1.0。基于 [5.0 工作区迁移](2026-12-13-pnpm-workspace-migration.md)、[三端方案](2026-12-02-mobile-architecture.md)和[学生开放窗口](2026-11-29-student-public-portal.md)。本阶段先验证学生身份与后台账号管控。销记录和个人处分读取另按业务准入条件开放。
 
@@ -84,7 +85,7 @@
 |---|---|---|
 | 自主激活 | /student/activate → POST /api/v1/student/auth/activate | 明示字段、重复提交保护、成功引导登录、失败不泄露档案存在性 |
 | 登录与恢复 | /student/login → /api/v1/student/auth 下的 login、refresh、logout | 只允许站内学生路径回跳，刷新失败可重登，管理 Token 访问学生接口被拒绝 |
-| 本人账号 | /student/me、/student/change-password → GET /api/v1/student/me、POST /api/v1/student/auth/change-password | 仅返回当前允许的账号字段，改密校验原密码并撤销旧会话 |
+| 本人账号 | /student/me、/student/change-password → GET /api/v1/student/me、POST /api/v1/student/auth/change-password | 默认返回脱敏姓名、脱敏学号、状态和本人 gender、grade、major、className。主动查看时 GET /api/v1/student/me?reveal=studentNo 仅返回 fullStudentNo，禁止缓存，强制改密期间不可访问。改密校验原密码并撤销旧会话 |
 | 后台账号列表 | 系统管理 → 学生账号管理 /admin/student-accounts，POST /api/v1/admin/student-accounts/search | 基于学生档案分页，按学号、姓名、年级、专业、班级、账号状态筛选，明确区分档案停用和账号禁用 |
 | 后台操作 | POST /api/v1/admin/student-accounts/status 单人及批量启停，POST /api/v1/admin/student-accounts/:id/reset-password 单人重置 | 查看、启停、重置分别授权，服务端限制范围。版本冲突刷新，批量操作预览人数、明确失败项，逐项审计 |
 

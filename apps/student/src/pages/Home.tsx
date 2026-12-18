@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { Icon } from "../shared/Icon";
+import { Link, useNavigate } from "react-router-dom";
+import { Dialog } from "@base-ui/react/dialog";
+import { hasSession } from "../features/auth/api";
+
 import styles from "./portal.module.css";
 import { currentWeek } from "./week";
 
-export function Home() {
+export function Home({ recovering = false }: { recovering?: boolean }) {
+  const navigate = useNavigate();
+  const [target, setTarget] = useState("");
   const [today, setToday] = useState(() => new Date());
   useEffect(() => {
     const update = () => setToday(new Date());
@@ -31,7 +35,9 @@ export function Home() {
               month: "long",
               day: "numeric",
             })}{" "}
-            <span>{today.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
+            <span>
+              {today.toLocaleDateString("zh-CN", { weekday: "long" })}
+            </span>
           </h2>
           <ol aria-label="本周日期">
             {currentWeek(today).map(({ label, day, current }) => (
@@ -43,32 +49,55 @@ export function Home() {
           </ol>
         </div>
         <div>
-          <h2>账号服务</h2>
-          <div className={styles.group}>
-            <Link className={styles.row} to="/change-password">
-              <Icon name="lock" />
-              修改密码
-              <Icon name="next" />
-            </Link>
-            <details>
-              <summary className={styles.row}>
-                <Icon name="devices" />
-                可以同时登录几台设备？
-                <Icon name="next" />
-              </summary>
-              <p>
-                最多保留两个登录会话。第三次独立登录时，最久未使用的会话会退出。
-              </p>
-            </details>
-            <details>
-              <summary className={styles.row}>
-                <Icon name="shield" />
-                发现账号异常怎么办？
-                <Icon name="next" />
-              </summary>
-              <p>请立即联系学院管理员停用账号，线下核验身份后重置密码。</p>
-            </details>
+          <h2>日常管理</h2>
+          <div className={styles.grid}>
+            {(
+              [
+                ["通报公示", "/reports", false],
+                ["处分公示", "/disciplines", false],
+                ["我的通报", "/records", true],
+                ["我的处分", "/my-disciplines", true],
+              ] as const
+            ).map(([label, path, privateEntry]) =>
+              privateEntry && !hasSession() ? (
+                <button
+                  key={String(path)}
+                  disabled={recovering}
+                  onClick={() => setTarget(String(path))}
+                >
+                  {label}
+                </button>
+              ) : (
+                <Link key={String(path)} to={String(path)}>
+                  {label}
+                </Link>
+              ),
+            )}
           </div>
+          <Dialog.Root
+            open={!!target}
+            onOpenChange={(open) => {
+              if (!open) setTarget("");
+            }}
+          >
+            <Dialog.Portal>
+              <Dialog.Backdrop className={styles.shade} />
+              <Dialog.Popup className={styles.loginDialog}>
+                <Dialog.Title>请先登录</Dialog.Title>
+                <Dialog.Description>登录后查看个人信息。</Dialog.Description>
+                <div>
+                  <Dialog.Close>取消</Dialog.Close>
+                  <button
+                    onClick={() =>
+                      navigate("/login", { state: { returnTo: target } })
+                    }
+                  >
+                    去登录
+                  </button>
+                </div>
+              </Dialog.Popup>
+            </Dialog.Portal>
+          </Dialog.Root>
         </div>
       </div>
     </section>

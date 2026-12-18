@@ -67,6 +67,8 @@ type ReportRoleDefaults struct {
 	CanReturn           bool   `json:"canReturn"`
 	CanFinalize         bool   `json:"canFinalize"`
 	CanPublish          bool   `json:"canPublish"`
+	CanPublication      bool   `json:"canPublication"`
+	CanRemovalHandle    bool   `json:"canRemovalHandle"`
 	CanOutputSettings   bool   `json:"canOutputSettings"`
 	CanArchive          bool   `json:"canArchive"`
 }
@@ -85,6 +87,8 @@ type DepartmentReportScope struct {
 	CanReturn           bool `json:"canReturn"`
 	CanFinalize         bool `json:"canFinalize"`
 	CanPublish          bool `json:"canPublish"`
+	CanPublication      bool `json:"canPublication"`
+	CanRemovalHandle    bool `json:"canRemovalHandle"`
 	CanOutputSettings   bool `json:"canOutputSettings"`
 	CanArchive          bool `json:"canArchive"`
 }

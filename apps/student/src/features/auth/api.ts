@@ -69,6 +69,11 @@ export function mustChangePassword() {
 export function hasSession() {
   return token !== null;
 }
+/** Bind sequential uploads and the final submit to the same login. */
+export function sessionGuard() {
+  const snapshot = generation;
+  return () => sameSession(snapshot);
+}
 function sameSession(snapshot: number) {
   if (generation !== snapshot)
     throw new ApiError(401, "SESSION_CHANGED", "登录状态已变化，请重新登录");
@@ -150,7 +155,7 @@ export async function refresh() {
       await withRefreshLock(run);
     } catch (e) {
       sameSession(snapshot);
-      if (e instanceof ApiError && e.status === 401) clear(true);
+      if (e instanceof ApiError && e.status === 401 && (token !== null || forcedChange)) clear(true);
       throw e;
     } finally {
       refreshInFlight = null;
@@ -161,12 +166,13 @@ export async function refresh() {
 export async function request<T>(
   path: string,
   init: RequestInit = {},
+  format: "json" | "blob" = "json",
 ): Promise<T> {
   const snapshot = generation,
     previous = token;
   try {
     const r = await send(`/api/v1/student${path}`, init, previous);
-    const value = await readResponse<T>(r, "json");
+    const value = await readResponse<T>(r, format);
     sameSession(snapshot);
     return value;
   } catch (e) {
@@ -175,7 +181,7 @@ export async function request<T>(
     if (token === previous) await refresh();
     sameSession(snapshot);
     const r = await send(`/api/v1/student${path}`, init, token);
-    const value = await readResponse<T>(r, "json");
+    const value = await readResponse<T>(r, format);
     sameSession(snapshot);
     return value;
   }

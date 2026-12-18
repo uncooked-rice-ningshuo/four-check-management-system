@@ -31,7 +31,7 @@ func NextReportStatus(current, action string) (string, error) {
 			return ReportStatusPending, nil
 		}
 	case ReportActionReturn:
-		if current == ReportStatusPending {
+		if current == ReportStatusPending || current == ReportStatusFinalizing {
 			return ReportStatusReturned, nil
 		}
 	case ReportActionApprove:

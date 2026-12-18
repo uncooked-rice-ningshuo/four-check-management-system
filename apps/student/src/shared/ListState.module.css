@@ -1,0 +1,2 @@
+div.state[role] {display:grid;justify-items:center;text-align:center;gap:14px;margin:32px auto;padding:18px 8px;color:#435b7d;font-size:15px;line-height:1.6}
+div.state[role] button {display:block;margin:12px auto 0;background:white;color:#155bea;padding:0 20px;min-height:44px;border-radius:22px;font-size:15px}

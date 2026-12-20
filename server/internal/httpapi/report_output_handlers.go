@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -164,12 +165,16 @@ func (h *handler) generateReportOutput(c *gin.Context) {
 		h.writeOutputError(c, err)
 		return
 	}
-	mime, ext := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+	contentType, ext := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
 	if result.Format == "WORD" {
-		mime, ext = "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
+		contentType, ext = "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
 	}
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=report-v%d.%s", version, ext))
-	c.Data(http.StatusOK, mime, data)
+	fileName := result.FileName
+	if fileName == "" {
+		fileName = fmt.Sprintf("report-v%d.%s", version, ext)
+	}
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
+	c.Data(http.StatusOK, contentType, data)
 }
 func (h *handler) writeOutputError(c *gin.Context, err error) {
 	switch {

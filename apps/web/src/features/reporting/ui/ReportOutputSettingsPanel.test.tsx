@@ -58,6 +58,24 @@ describe('ReportOutputSettingsPanel', () => {
     })))
   })
 
+  it('inserts page breaks between multiple report tables when converting a legacy template', async () => {
+    vi.mocked(reportOutputApi.editorSettings).mockResolvedValue({ ...savedSettings, wordTypeCodes: ['ATTENDANCE_RATE', 'LATE_RETURN'] })
+    renderSettings()
+    fireEvent.click(await screen.findByRole('button', { name: '编辑模板' }))
+    expect(await screen.findByRole('toolbar', { name: '模板编辑工具' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '保存并完成' }))
+    await waitFor(() => expect(reportOutputApi.updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      introductionDocument: expect.objectContaining({
+        schemaVersion: 2,
+        content: expect.arrayContaining([
+          { type: 'reportTable', attrs: { key: 'ATTENDANCE_RATE' } },
+          { type: 'pageBreak' },
+          { type: 'reportTable', attrs: { key: 'LATE_RETURN' } },
+        ]),
+      }),
+    })))
+  })
+
   it('opens the Word introduction editor', async () => {
     renderSettings()
     expect(await screen.findByText('通报模板')).toBeVisible()

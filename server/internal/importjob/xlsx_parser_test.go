@@ -434,3 +434,91 @@ func TestAttendanceHeaderAcceptsNewAndPublishedLegacyWording(t *testing.T) {
 		t.Fatal("published legacy wording rejected")
 	}
 }
+
+func TestXLSXParserAcceptsTencentDocsBackslashEntriesAndBlocksUnsafeBackslashPaths(t *testing.T) {
+	// Tencent Docs saves directory entries with Windows backslashes such as "xl\theme/".
+	content := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+		`xl\theme/`:            "",
+		`xl\worksheets/`:       "",
+		`xl\drawings/`:         "",
+		`xl\_rels/`:            "",
+		`xl\worksheets\_rels/`: "",
+	})
+	workbook, err := attendanceParser(defaultTestLimits()).Parse("晚自习导入模板-v2.xlsx", content)
+	if err != nil {
+		t.Fatalf("expected Tencent Docs directory entries to succeed, got %v", err)
+	}
+	if len(workbook.Rows) != 1 || workbook.Rows[0].Values["student_no"] != "S20260001" {
+		t.Fatalf("unexpected rows: %+v", workbook.Rows)
+	}
+
+	// File entries using backslashes should also be normalized and readable by excelize.
+	backslashedFiles := rewriteZipNames(t, makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, nil), func(name string) string {
+		if name == "xl/worksheets/sheet1.xml" {
+			return `xl\worksheets\sheet1.xml`
+		}
+		return name
+	})
+	workbook, err = attendanceParser(defaultTestLimits()).Parse("attendance.xlsx", backslashedFiles)
+	if err != nil {
+		t.Fatalf("expected backslashed worksheet entry to succeed, got %v", err)
+	}
+	if len(workbook.Rows) != 1 {
+		t.Fatalf("unexpected row count: %d", len(workbook.Rows))
+	}
+
+	// Unsafe backslash paths (traversal, absolute, drive letter, duplicate after normalization) must still be rejected.
+	unsafePaths := []string{
+		`..\outside.xml`,
+		`xl\..\outside.xml`,
+		`\etc\passwd`,
+		`C:\Windows\win.ini`,
+		`xl\worksheets\sheet1.xml`, // duplicates existing xl/worksheets/sheet1.xml
+	}
+	for _, bad := range unsafePaths {
+		t.Run("reject_"+bad, func(t *testing.T) {
+			badZip := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+				bad: "unsafe",
+			})
+			requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", badZip, ErrorXLSXArchiveLimitExceeded)
+		})
+	}
+
+	// Macro parts with backslashes must still be rejected as macro files.
+	macroZip := makeXLSX(t, []workbookSheet{{Name: "旷课导入", Rows: attendanceRows(validDataRow())}}, map[string]string{
+		`xl\vbaProject.bin`: "macro payload",
+	})
+	requireParserCode(t, attendanceParser(defaultTestLimits()), "attendance.xlsx", macroZip, ErrorInvalidFileType)
+}
+
+func rewriteZipNames(t *testing.T, content []byte, rename func(string) string) []byte {
+	t.Helper()
+	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result bytes.Buffer
+	writer := zip.NewWriter(&result)
+	for _, file := range archive.File {
+		input, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = input.Close()
+		output, err := writer.Create(rename(file.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = output.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return result.Bytes()
+}

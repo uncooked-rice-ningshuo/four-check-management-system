@@ -72,8 +72,8 @@ func TestLongRemarkLayoutReservesSpaceAndRepeatsHeaders(t *testing.T) {
 		}
 	}
 	tables := strings.Count(document, "<w:tbl>")
-	if tables < 2 || tables > 12 || strings.Count(document, "<w:tblHeader/>") != tables {
-		t.Fatalf("unexpected page grouping: tables=%d headers=%d", tables, strings.Count(document, "<w:tblHeader/>"))
+	if tables != 1 || strings.Count(document, "<w:tblHeader/>") != 1 || strings.Contains(document, `w:type="page"`) {
+		t.Fatalf("single subtable must stay continuous without intra-table page breaks: tables=%d headers=%d", tables, strings.Count(document, "<w:tblHeader/>"))
 	}
 	if !strings.Contains(parts["word/settings.xml"], `w:val="15"`) || !strings.Contains(parts["word/footer1.xml"], `w:instr="PAGE"`) {
 		t.Fatal("missing modern compatibility mode or page footer")
@@ -212,16 +212,21 @@ func TestLandscapePageFillsItsUsableHeight(t *testing.T) {
 	}
 }
 
-func TestWordTableWritesUniformRegularRowHeights(t *testing.T) {
+func TestWordTableWritesNaturalRowHeightsWithoutSplittingTable(t *testing.T) {
 	columns := []column{{title: "年级"}, {title: "备注"}}
 	lines := [][]string{{"2026级", "短"}, {"2026级", strings.Repeat("甲", 40)}, {"2026级", strings.Repeat("乙", 80)}}
 	widths := wordColumnWidths(columns, false)
-	expectedHeight := estimatedRowHeight(lines[2], widths)
 	var document strings.Builder
 	renderWordTablePages(&document, "测试表格", "LATE_RETURN", columns, lines, false, wordLayout{width: 15000, usable: 10106})
-	want := fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="atLeast"/>`, expectedHeight)
-	if strings.Count(document.String(), want) != len(lines) {
-		t.Fatalf("regular row heights are not uniform: %s", document.String())
+	xml := document.String()
+	if strings.Count(xml, "<w:tbl>") != 1 || strings.Contains(xml, `w:type="page"`) {
+		t.Fatalf("subtable unexpectedly split or inserted page break: %s", xml)
+	}
+	for _, line := range lines {
+		want := fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="atLeast"/>`, estimatedRowHeight(line, widths))
+		if !strings.Contains(xml, want) {
+			t.Fatalf("missing natural row height %s in %s", want, xml)
+		}
 	}
 }
 

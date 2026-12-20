@@ -32,3 +32,11 @@ export function reportWordTitle(code: string, weekNo: number, fallback: string):
   const title = wordTitles[code] ?? fallback
   return weekNo > 0 ? `第${chineseReportNumber(weekNo)}周${title}` : title
 }
+
+export function reportOutputFileName(weekNo: number, finalized: boolean, format: 'WORD' | 'EXCEL'): string {
+  const ext = format === 'WORD' ? 'docx' : 'xlsx'
+  const stage = finalized ? '定稿' : '草稿'
+  return weekNo > 0
+    ? `第${chineseReportNumber(weekNo)}周日常管理通报（${stage}）.${ext}`
+    : `日常管理通报（${stage}）.${ext}`
+}

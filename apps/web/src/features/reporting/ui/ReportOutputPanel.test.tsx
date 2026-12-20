@@ -17,9 +17,9 @@ const version: ReportVersion = { id: 'v1', versionNo: 1, createdBy: 'actor', cre
   incompleteCells: [], corrections: [], generatedAt: '2026-01-08',
 } }
 
-function renderActions(canOutput = true, reportVersion = version) {
+function renderActions(canOutput = true, reportVersion = version, finalized = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><ReportOutputPanel version={reportVersion} semesterId="semester" weekId="week" canOutput={canOutput} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><ReportOutputPanel version={reportVersion} semesterId="semester" weekId="week" canOutput={canOutput} finalized={finalized} /></QueryClientProvider>)
 }
 
 describe('ReportOutputPanel', () => {
@@ -92,5 +92,27 @@ describe('ReportOutputPanel', () => {
     await waitFor(() => expect(reportOutputApi.generate).toHaveBeenCalledOnce())
     expect(within(dialog).getByRole('button', { name: '生成并下载 Excel' })).toBeVisible()
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
+  })
+
+  it('names exported Word and Excel files by Chinese week number and draft/finalized stage', async () => {
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+    const week11: ReportVersion = { ...version, content: { ...version.content, period: { ...version.content.period, weekNo: 11 } } }
+    renderActions(true, week11, false)
+    fireEvent.click(screen.getByRole('button', { name: '生成 Word' }))
+    const draftDialog = await screen.findByRole('dialog', { name: 'V1 · Word 文件' })
+    await waitFor(() => expect(within(draftDialog).getByRole('button', { name: '生成并下载 Word' })).toBeEnabled())
+    fireEvent.click(within(draftDialog).getByRole('button', { name: '生成并下载 Word' }))
+    await waitFor(() => expect(downloads).toContain('第十一周日常管理通报（草稿）.docx'))
+
+    renderActions(true, week11, true)
+    const excelButtons = screen.getAllByRole('button', { name: '生成 Excel' })
+    fireEvent.click(excelButtons[excelButtons.length - 1])
+    const finalDialog = await screen.findByRole('dialog', { name: 'V1 · Excel 文件' })
+    await waitFor(() => expect(within(finalDialog).getByRole('button', { name: '生成并下载 Excel' })).toBeEnabled())
+    fireEvent.click(within(finalDialog).getByRole('button', { name: '生成并下载 Excel' }))
+    await waitFor(() => expect(downloads).toContain('第十一周日常管理通报（定稿）.xlsx'))
   })
 })

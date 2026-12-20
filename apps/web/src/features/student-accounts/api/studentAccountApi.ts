@@ -59,19 +59,40 @@ export async function listStudentAccounts(
 export async function studentAccountOptions(): Promise<StudentAccountOptions> {
   const value: unknown = await apiRequest("/admin/student-account-options");
   if (!object(value)) invalid();
-  const options = (key: string) => {
+  const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((item) => typeof item === "string");
+  const isOptionalString = (v: unknown) =>
+    v === undefined || typeof v === "string";
+  const baseOptions = (key: "grades" | "majors") => {
     const entries = value[key];
-    const valid = (entry: unknown): entry is { id: string; name: string } =>
+    const valid = (
+      entry: unknown,
+    ): entry is StudentAccountOptions["grades"][number] =>
       object(entry) &&
       typeof entry.id === "string" &&
-      typeof entry.name === "string";
+      typeof entry.name === "string" &&
+      (entry.gradeIds === undefined || isStringArray(entry.gradeIds));
+    if (!Array.isArray(entries) || !entries.every(valid)) invalid();
+    return entries;
+  };
+  const classOptions = () => {
+    const entries = value.classes;
+    const valid = (
+      entry: unknown,
+    ): entry is StudentAccountOptions["classes"][number] =>
+      object(entry) &&
+      typeof entry.id === "string" &&
+      typeof entry.name === "string" &&
+      isOptionalString(entry.grade) &&
+      isOptionalString(entry.gradeId) &&
+      isOptionalString(entry.majorId);
     if (!Array.isArray(entries) || !entries.every(valid)) invalid();
     return entries;
   };
   return {
-    grades: options("grades"),
-    majors: options("majors"),
-    classes: options("classes"),
+    grades: baseOptions("grades"),
+    majors: baseOptions("majors"),
+    classes: classOptions(),
   };
 }
 export function setStudentAccountStatus(

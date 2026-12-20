@@ -31,9 +31,21 @@ export type StudentAccountPage = {
   page: number;
   pageSize: number;
 };
+export type StudentAccountOption = {
+  id: string;
+  name: string;
+  gradeIds?: string[];
+};
+export type StudentAccountClassOption = {
+  id: string;
+  name: string;
+  grade?: string;
+  gradeId?: string;
+  majorId?: string;
+};
 export type StudentAccountOptions = {
-  grades: { id: string; name: string }[];
-  majors: { id: string; name: string }[];
-  classes: { id: string; name: string }[];
+  grades: StudentAccountOption[];
+  majors: StudentAccountOption[];
+  classes: StudentAccountClassOption[];
 };
 export type StudentAccountTarget = { accountId: string; version: number };

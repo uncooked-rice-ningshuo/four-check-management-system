@@ -112,32 +112,78 @@ func (s StudentAuthStore) ResetStudentAccountPassword(ctx context.Context, actor
 
 func (s StudentAuthStore) ListStudentAccountOptions(ctx context.Context) (studentauth.DirectoryOptions, error) {
 	out := studentauth.DirectoryOptions{Grades: []studentauth.DirectoryOption{}, Majors: []studentauth.DirectoryOption{}, Classes: []studentauth.DirectoryOption{}}
-	queries := []struct {
-		sql  string
-		dest *[]studentauth.DirectoryOption
-	}{
-		{`SELECT DISTINCT g.id,g.name FROM grades g JOIN students s ON s.grade_id=g.id ORDER BY g.name,g.id`, &out.Grades},
-		{`SELECT DISTINCT m.id,m.name FROM majors m JOIN students s ON s.major_id=m.id ORDER BY m.name,m.id`, &out.Majors},
-		{`SELECT DISTINCT c.id,c.name FROM classes c JOIN students s ON s.class_id=c.id ORDER BY c.name,c.id`, &out.Classes},
+	gradeRows, err := s.DB.Pool.Query(ctx, `SELECT DISTINCT g.id,g.name FROM grades g JOIN students s ON s.grade_id=g.id ORDER BY g.name,g.id`)
+	if err != nil {
+		return out, err
 	}
-	for _, q := range queries {
-		rows, err := s.DB.Pool.Query(ctx, q.sql)
-		if err != nil {
+	for gradeRows.Next() {
+		var option studentauth.DirectoryOption
+		if err = gradeRows.Scan(&option.ID, &option.Name); err != nil {
+			gradeRows.Close()
 			return out, err
 		}
-		for rows.Next() {
-			var option studentauth.DirectoryOption
-			if err = rows.Scan(&option.ID, &option.Name); err != nil {
-				rows.Close()
-				return out, err
-			}
-			*q.dest = append(*q.dest, option)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		out.Grades = append(out.Grades, option)
+	}
+	err = gradeRows.Err()
+	gradeRows.Close()
+	if err != nil {
+		return out, err
+	}
+
+	majorGradeIDs := map[string][]string{}
+	mgRows, err := s.DB.Pool.Query(ctx, `SELECT DISTINCT s.major_id::text,s.grade_id::text FROM students s WHERE s.major_id IS NOT NULL ORDER BY s.major_id::text,s.grade_id::text`)
+	if err != nil {
+		return out, err
+	}
+	for mgRows.Next() {
+		var majorID, gradeID string
+		if err = mgRows.Scan(&majorID, &gradeID); err != nil {
+			mgRows.Close()
 			return out, err
 		}
+		majorGradeIDs[majorID] = append(majorGradeIDs[majorID], gradeID)
+	}
+	err = mgRows.Err()
+	mgRows.Close()
+	if err != nil {
+		return out, err
+	}
+
+	majorRows, err := s.DB.Pool.Query(ctx, `SELECT DISTINCT m.id,m.name FROM majors m JOIN students s ON s.major_id=m.id ORDER BY m.name,m.id`)
+	if err != nil {
+		return out, err
+	}
+	for majorRows.Next() {
+		var option studentauth.DirectoryOption
+		if err = majorRows.Scan(&option.ID, &option.Name); err != nil {
+			majorRows.Close()
+			return out, err
+		}
+		option.GradeIDs = majorGradeIDs[option.ID]
+		out.Majors = append(out.Majors, option)
+	}
+	err = majorRows.Err()
+	majorRows.Close()
+	if err != nil {
+		return out, err
+	}
+
+	classRows, err := s.DB.Pool.Query(ctx, `SELECT DISTINCT c.id,c.name,c.grade_id::text,g.name,COALESCE(c.major_id::text,'') FROM classes c JOIN students s ON s.class_id=c.id JOIN grades g ON g.id=c.grade_id ORDER BY g.name,c.name,c.id`)
+	if err != nil {
+		return out, err
+	}
+	for classRows.Next() {
+		var option studentauth.DirectoryOption
+		if err = classRows.Scan(&option.ID, &option.Name, &option.GradeID, &option.Grade, &option.MajorID); err != nil {
+			classRows.Close()
+			return out, err
+		}
+		out.Classes = append(out.Classes, option)
+	}
+	err = classRows.Err()
+	classRows.Close()
+	if err != nil {
+		return out, err
 	}
 	return out, nil
 }

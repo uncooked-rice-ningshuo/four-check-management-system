@@ -1111,7 +1111,8 @@ func masterDataError(err error) error {
 	switch databaseError.ConstraintName {
 	case "staff_employee_no_key", "students_student_no_key":
 		return masterdata.ErrDuplicateCode
-	case "faculties_name_key", "grades_name_key", "classes_name_key", "classes_scope_name_key":
+	case "faculties_name_key", "grades_name_key", "classes_name_key", "classes_scope_name_key",
+		"classrooms_building_room_key", "dormitories_building_room_key":
 		return masterdata.ErrDuplicateName
 	// PostgreSQL truncates this composite constraint name, including the name column.
 	case "public_dormitory_hygiene_area_dormitory_building_id_floor_u_key":

@@ -169,11 +169,12 @@ func (p *XLSXParser) Parse(filename string, content []byte) (ParsedWorkbook, err
 	if len(content) < 4 || !bytes.Equal(content[:4], []byte{'P', 'K', 0x03, 0x04}) {
 		return ParsedWorkbook{}, parseError(ErrorInvalidXLSXSignature, "文件不是有效的 XLSX 压缩包")
 	}
-	if err := preflightXLSXArchive(content, p.config.Limits); err != nil {
+	normalizedContent, err := preflightXLSXArchive(content, p.config.Limits)
+	if err != nil {
 		return ParsedWorkbook{}, err
 	}
 
-	book, err := excelize.OpenReader(bytes.NewReader(content), excelize.Options{
+	book, err := excelize.OpenReader(bytes.NewReader(normalizedContent), excelize.Options{
 		UnzipSizeLimit:    excelizeLimit(p.config.Limits.MaxTotalUncompressedBytes),
 		UnzipXMLSizeLimit: excelizeLimit(p.config.Limits.MaxEntryUncompressedBytes),
 	})
@@ -293,78 +294,128 @@ func (p *XLSXParser) validHeaders(codes, headers []string) bool {
 	return true
 }
 
-func preflightXLSXArchive(content []byte, limits XLSXLimits) error {
+func preflightXLSXArchive(content []byte, limits XLSXLimits) ([]byte, error) {
 	reader, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
-		return parseError(ErrorInvalidXLSXSignature, "XLSX 压缩包目录无效")
+		return nil, parseError(ErrorInvalidXLSXSignature, "XLSX 压缩包目录无效")
 	}
 	if len(reader.File) == 0 || len(reader.File) > limits.MaxEntries {
-		return parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 压缩条目数量超过限制")
+		return nil, parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 压缩条目数量超过限制")
 	}
 	seen := make(map[string]struct{}, len(reader.File))
+	normalizedNames := make([]string, len(reader.File))
 	var totalUncompressed uint64
-	for _, file := range reader.File {
-		if unsafeArchiveName(file.Name) || file.Mode()&os.ModeSymlink != 0 {
-			return parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 包含不安全的压缩路径")
+	needsRewrite := false
+	for index, file := range reader.File {
+		normalized, ok := normalizeArchiveName(file.Name)
+		if !ok || file.Mode()&os.ModeSymlink != 0 {
+			return nil, parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 包含不安全的压缩路径")
 		}
-		if _, exists := seen[file.Name]; exists {
-			return parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 包含重复压缩条目")
+		if _, exists := seen[normalized]; exists {
+			return nil, parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 包含重复压缩条目")
 		}
-		seen[file.Name] = struct{}{}
-		lowerName := strings.ToLower(file.Name)
+		seen[normalized] = struct{}{}
+		normalizedNames[index] = normalized
+		if normalized != file.Name {
+			needsRewrite = true
+		}
+		lowerName := strings.ToLower(normalized)
 		if strings.Contains(lowerName, "vbaproject") || strings.HasPrefix(lowerName, "xl/macrosheets/") {
-			return parseError(ErrorInvalidFileType, "不允许包含宏的工作簿")
+			return nil, parseError(ErrorInvalidFileType, "不允许包含宏的工作簿")
 		}
 		if file.Flags&0x1 != 0 {
-			return parseError(ErrorInvalidFileType, "不允许加密的工作簿")
+			return nil, parseError(ErrorInvalidFileType, "不允许加密的工作簿")
 		}
 		if file.UncompressedSize64 > limits.MaxEntryUncompressedBytes {
-			return parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 解压大小超过限制")
+			return nil, parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 解压大小超过限制")
 		}
 		if totalUncompressed > limits.MaxTotalUncompressedBytes || file.UncompressedSize64 > limits.MaxTotalUncompressedBytes-totalUncompressed {
-			return parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 解压总量超过限制")
+			return nil, parseError(ErrorXLSXArchiveLimitExceeded, "XLSX 解压总量超过限制")
 		}
 		totalUncompressed += file.UncompressedSize64
 	}
 	// Inspect bounded worksheet XML before GetRows: cached formula results can
 	// otherwise look like literal input, including formulas outside visible rows.
-	for _, file := range reader.File {
-		if !strings.HasPrefix(file.Name, "xl/worksheets/") || !strings.HasSuffix(file.Name, ".xml") {
+	var contentTypes *zip.File
+	for index, file := range reader.File {
+		normalized := normalizedNames[index]
+		if normalized == "[Content_Types].xml" {
+			contentTypes = file
+		}
+		if !strings.HasPrefix(normalized, "xl/worksheets/") || !strings.HasSuffix(normalized, ".xml") {
 			continue
 		}
-		content, err := readLimitedZipEntry(file, limits.MaxEntryUncompressedBytes)
+		entryContent, err := readLimitedZipEntry(file, limits.MaxEntryUncompressedBytes)
 		if err != nil {
-			return parseError(ErrorXLSXArchiveLimitExceeded, "无法安全读取 XLSX 工作表")
+			return nil, parseError(ErrorXLSXArchiveLimitExceeded, "无法安全读取 XLSX 工作表")
 		}
-		decoder := xml.NewDecoder(bytes.NewReader(content))
+		decoder := xml.NewDecoder(bytes.NewReader(entryContent))
 		for {
 			token, err := decoder.Token()
 			if err == io.EOF {
 				break
 			}
 			if err != nil {
-				return parseError(ErrorInvalidWorkbook, "工作表 XML 无效")
+				return nil, parseError(ErrorInvalidWorkbook, "工作表 XML 无效")
 			}
 			if start, ok := token.(xml.StartElement); ok && start.Name.Local == "f" {
-				return parseError(ErrorInvalidWorkbook, "导入工作表不允许公式，请转换为文本或数值后重试")
+				return nil, parseError(ErrorInvalidWorkbook, "导入工作表不允许公式，请转换为文本或数值后重试")
 			}
 		}
 	}
-	contentTypes, ok := zipEntry(reader.File, "[Content_Types].xml")
-	if !ok {
-		return parseError(ErrorInvalidWorkbook, "XLSX 缺少内容类型声明")
+	if contentTypes == nil {
+		return nil, parseError(ErrorInvalidWorkbook, "XLSX 缺少内容类型声明")
 	}
 	declaration, err := readLimitedZipEntry(contentTypes, limits.MaxEntryUncompressedBytes)
 	if err != nil {
-		return parseError(ErrorXLSXArchiveLimitExceeded, "无法安全读取 XLSX 内容类型")
+		return nil, parseError(ErrorXLSXArchiveLimitExceeded, "无法安全读取 XLSX 内容类型")
 	}
 	lowerDeclaration := strings.ToLower(string(declaration))
 	// Excelize declares a generic .bin content type even for macro-free files. An actual
 	// vbaProject part is rejected above; only a macro-enabled workbook declaration is fatal here.
 	if strings.Contains(lowerDeclaration, "macroenabled") {
-		return parseError(ErrorInvalidFileType, "不允许包含宏的工作簿")
+		return nil, parseError(ErrorInvalidFileType, "不允许包含宏的工作簿")
 	}
-	return nil
+	if !needsRewrite {
+		return content, nil
+	}
+	rewritten, err := rewriteNormalizedZip(reader, normalizedNames, limits)
+	if err != nil {
+		return nil, parseError(ErrorXLSXArchiveLimitExceeded, "无法安全读取 XLSX 压缩包")
+	}
+	return rewritten, nil
+}
+
+func rewriteNormalizedZip(reader *zip.Reader, normalizedNames []string, limits XLSXLimits) ([]byte, error) {
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	var totalWritten uint64
+	for index, file := range reader.File {
+		header := file.FileHeader
+		header.Name = normalizedNames[index]
+		entryWriter, err := writer.CreateHeader(&header)
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(header.Name, "/") {
+			continue
+		}
+		data, err := readLimitedZipEntry(file, limits.MaxEntryUncompressedBytes)
+		if err != nil {
+			return nil, err
+		}
+		if uint64(len(data)) > limits.MaxTotalUncompressedBytes-totalWritten {
+			return nil, fmt.Errorf("zip total uncompressed size exceeds limit")
+		}
+		totalWritten += uint64(len(data))
+		if _, err := entryWriter.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func defaultXLSXLimits(limits XLSXLimits) XLSXLimits {
@@ -386,21 +437,34 @@ func defaultXLSXLimits(limits XLSXLimits) XLSXLimits {
 	return limits
 }
 
-func unsafeArchiveName(name string) bool {
-	if name == "" || strings.Contains(name, "\\") || path.IsAbs(name) {
-		return true
+// normalizeArchiveName normalizes Windows backslash separators produced by tools
+// such as Tencent Docs (e.g. "xl\theme/") into POSIX "/" and rejects empty names,
+// drive-qualified paths, absolute paths, and traversal segments.
+func normalizeArchiveName(name string) (string, bool) {
+	if name == "" {
+		return "", false
 	}
-	cleaned := path.Clean(name)
-	return cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned != strings.TrimSuffix(name, "/")
+	normalized := strings.ReplaceAll(name, "\\", "/")
+	if strings.HasPrefix(normalized, "/") || hasWindowsDrivePrefix(normalized) {
+		return "", false
+	}
+	trimmed := strings.TrimSuffix(normalized, "/")
+	if trimmed == "" {
+		return "", false
+	}
+	cleaned := path.Clean(trimmed)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned != trimmed {
+		return "", false
+	}
+	return normalized, true
 }
 
-func zipEntry(files []*zip.File, name string) (*zip.File, bool) {
-	for _, file := range files {
-		if file.Name == name {
-			return file, true
-		}
+func hasWindowsDrivePrefix(name string) bool {
+	if len(name) < 2 || name[1] != ':' {
+		return false
 	}
-	return nil, false
+	c := name[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
 func readLimitedZipEntry(file *zip.File, limit uint64) ([]byte, error) {

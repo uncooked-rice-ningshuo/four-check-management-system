@@ -517,10 +517,14 @@ func TestSubmitDepartmentBatchPostgres(t *testing.T) {
 			t.Fatalf("snapshot %s detail: %v %v", item.code, hasDetail, err)
 		}
 		if item.code == "CLASSROOM_HYGIENE" || item.code == "PUBLIC_DORMITORY_HYGIENE" {
-			var responsibleStudent string
-			if err := pool.QueryRow(ctx, `SELECT records_snapshot->0->'responsibleStudents'->0->>'label'
- FROM department_submission_revisions WHERE submission_id=$1 AND revision_no=1`, batch.ID).Scan(&responsibleStudent); err != nil || responsibleStudent != "Synthetic student" {
-				t.Fatalf("snapshot %s responsible student %q: %v", item.code, responsibleStudent, err)
+			var responsibleStudent, responsibleClassID, responsibleClassName, responsibleGrade string
+			if err := pool.QueryRow(ctx, `SELECT records_snapshot->0->'responsibleStudents'->0->>'label',
+ COALESCE(records_snapshot->0->'responsibleStudents'->0->>'classId',''),
+ COALESCE(records_snapshot->0->'responsibleStudents'->0->>'className',''),
+ COALESCE(records_snapshot->0->'responsibleStudents'->0->>'grade','')
+ FROM department_submission_revisions WHERE submission_id=$1 AND revision_no=1`, batch.ID).Scan(&responsibleStudent, &responsibleClassID, &responsibleClassName, &responsibleGrade); err != nil ||
+				responsibleStudent != "Synthetic student" || responsibleClassID != class || responsibleClassName != "Fixture class" || responsibleGrade != "2026" {
+				t.Fatalf("snapshot %s responsible student %q class=(%q,%q,%q): %v", item.code, responsibleStudent, responsibleClassID, responsibleClassName, responsibleGrade, err)
 			}
 			confirmed, err := reviewService.Decide(ctx, reviewActor, batch.ID, workflow.Confirm, workflow.DecisionInput{Version: 1}, audit.Metadata{})
 			if err != nil || confirmed.Status != workflow.Confirmed || len(confirmed.Records) != 1 || confirmed.Records[0].Status != "CONFIRMED" {

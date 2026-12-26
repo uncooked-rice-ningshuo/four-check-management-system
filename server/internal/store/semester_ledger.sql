@@ -1,6 +1,6 @@
 , identities AS (
  SELECT DISTINCT ON(number) number,name,class,grade,major,class_id FROM amounts
- ORDER BY number,week_no DESC,version_no DESC,class_id,name
+ ORDER BY number,(class_id=''),week_no DESC,version_no DESC,class_id,name
 ), filtered AS (
  SELECT i.*,g.sort_order AS grade_order,c.major_order,c.class_order FROM identities i CROSS JOIN selected s
  LEFT JOIN academic_report_classes c ON c.academic_year_id=s.year_id AND c.class_id::text=i.class_id

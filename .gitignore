@@ -37,3 +37,6 @@ output/
 .workbuddy/
 midscene_run/
 draft_a90de984_folder/
+
+/deploy/observability/api/
+/deploy/observability/gateway/

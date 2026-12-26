@@ -1,7 +1,7 @@
 import { Alert, Button, Form, Input, Modal } from 'antd'
 import { useRef, useState } from 'react'
 import type { ImportBatch } from '../../../entities/import-job/model/importJob'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { useImportRollback } from '../hooks/useImportRollback'
 
 export function ImportRollbackPanel({ batch, onBusyChange }: { batch: ImportBatch; onBusyChange: (busy: boolean) => void }) {
@@ -18,7 +18,7 @@ export function ImportRollbackPanel({ batch, onBusyChange }: { batch: ImportBatc
       await mutation.mutateAsync({ version: selection.version, reason })
       setSelection(undefined)
     } catch (failure) {
-      setError(failure instanceof ApiError && failure.status < 500 ? failure.message : '回滚失败，请稍后重试。')
+      setError(failure instanceof ApiError && failure.status < 500 ? failure.message : withDiagnostic(failure, '回滚失败，请稍后重试。'))
     } finally {
       pending.current = false
       onBusyChange(false)

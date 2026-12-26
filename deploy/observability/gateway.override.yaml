@@ -1,0 +1,20 @@
+# Merge with deploy/ip-trial/compose.yaml. Paths resolve from the first file.
+services:
+  web:
+    volumes:
+      - ../observability/gateway.conf:/etc/nginx/conf.d/00-observe.conf:ro
+      - ../observability/gateway:/var/log/four-check
+  api:
+    group_add: ["${OBSERVABILITY_LOG_GID:-65534}"]
+    environment:
+      OBSERVABILITY_OTLP_ENDPOINT: http://collector:4318/v1/traces
+      OBSERVABILITY_TRACE_SAMPLE_RATE: ${OBSERVABILITY_TRACE_SAMPLE_RATE:-0.1}
+      OBSERVABILITY_RUM_ENABLED: ${OBSERVABILITY_RUM_ENABLED:-false}
+      OBSERVABILITY_LOG_PATH: /var/log/four-check-observe/api.log
+    volumes:
+      - ../observability/api:/var/log/four-check-observe
+    networks: [default, observe]
+networks:
+  observe:
+    external: true
+    name: four-check-observe

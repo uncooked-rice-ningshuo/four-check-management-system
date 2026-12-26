@@ -12,6 +12,7 @@ import (
 )
 
 const requestMetadataKey = "auditRequestMetadata"
+const diagnosticIDKey = "diagnosticID"
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
@@ -26,7 +27,7 @@ func ConfigureTrustedProxies(router *gin.Engine, rawCIDRs string) error {
 	return router.SetTrustedProxies(trusted)
 }
 
-func requestMetadataMiddleware() gin.HandlerFunc {
+func requestMetadataMiddleware(registries ...*diagnosticRegistry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		requestID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
 		if !validRequestID.MatchString(requestID) {
@@ -38,6 +39,12 @@ func requestMetadataMiddleware() gin.HandlerFunc {
 			UserAgent: truncateRequestValue(c.Request.UserAgent(), 512),
 		}
 		c.Set(requestMetadataKey, metadata)
+		diagnosticID := uuid.NewString()
+		if len(registries) > 0 {
+			registries[0].add(diagnosticID)
+		}
+		c.Set(diagnosticIDKey, diagnosticID)
+		c.Header("X-Diagnostic-ID", diagnosticID)
 		c.Header("X-Request-ID", requestID)
 		c.Next()
 	}

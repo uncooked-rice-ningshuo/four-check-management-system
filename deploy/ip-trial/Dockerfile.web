@@ -16,6 +16,8 @@ COPY packages/ packages/
 COPY server/internal/inspection/catalog.json /app/server/internal/inspection/catalog.json
 # Tests are run separately before release; image creation only emits production assets.
 ARG WEB_BUILD_MODE=production
+ARG VITE_OBSERVABILITY_ENABLED=false
+ARG VITE_OBSERVABILITY_SAMPLE_RATE=0.1
 RUN case "$WEB_BUILD_MODE" in production) pnpm build:web && pnpm build:student ;; webvpn) pnpm build:webvpn && pnpm build:student:webvpn ;; *) exit 2 ;; esac
 FROM registry-1.docker.io/library/nginx:1.27-alpine
 COPY deploy/ip-trial/nginx.conf /etc/nginx/conf.d/default.conf

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"four-check-management-system/server/internal/documentpreview"
 	"four-check-management-system/server/internal/inbox"
+	"four-check-management-system/server/internal/observability"
 	"log"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +44,36 @@ type storageRuntimeConfig struct {
 }
 
 func main() {
+	if path := os.Getenv("OBSERVABILITY_LOG_PATH"); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			log.Print("observability log unavailable")
+		} else {
+			httpapi.SetObservationLog(observability.AsyncLogSink(f))
+		}
+	}
+	sampleRate := 0.1
+	tracingEndpoint := os.Getenv("OBSERVABILITY_OTLP_ENDPOINT")
+	if raw := os.Getenv("OBSERVABILITY_TRACE_SAMPLE_RATE"); raw != "" {
+		parsed, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || math.IsNaN(parsed) || parsed < 0 || parsed > 1 {
+			log.Print("observability tracing disabled: invalid sample rate")
+			tracingEndpoint = ""
+		} else {
+			sampleRate = parsed
+		}
+	}
+	shutdownTracing, err := observability.Start(context.Background(), tracingEndpoint, sampleRate)
+	if err != nil {
+		log.Print("observability tracing disabled: invalid configuration")
+		shutdownTracing = func(context.Context) error { return nil }
+	}
+
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(ctx)
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	db, err := store.Open(ctx, mustEnv("DATABASE_URL"))
@@ -107,6 +139,7 @@ func main() {
 	}
 	services.PostgresReady = db
 	services.ObjectStorageReady = objectStorage
+	services.RUMEnabled = os.Getenv("OBSERVABILITY_RUM_ENABLED") == "true"
 	r := httpapi.NewRouter(svc, os.Getenv("COOKIE_SECURE") == "true", services)
 	if err := httpapi.ConfigureTrustedProxies(r, os.Getenv("TRUSTED_PROXY_CIDRS")); err != nil {
 		log.Fatal(err)

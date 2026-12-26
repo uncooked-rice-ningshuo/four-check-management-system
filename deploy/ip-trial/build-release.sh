@@ -15,7 +15,7 @@ fi
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
   -f deploy/ip-trial/Dockerfile.api -t four-check-api:ip-trial-20260922 .
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
-  --build-arg "WEB_BUILD_MODE=${WEB_BUILD_MODE:-production}" -f deploy/ip-trial/Dockerfile.web -t four-check-web:ip-trial-20260922 .
+  --build-arg "WEB_BUILD_MODE=${WEB_BUILD_MODE:-production}" --build-arg "VITE_OBSERVABILITY_ENABLED=${VITE_OBSERVABILITY_ENABLED:-false}" --build-arg "VITE_OBSERVABILITY_SAMPLE_RATE=${VITE_OBSERVABILITY_SAMPLE_RATE:-0.1}" -f deploy/ip-trial/Dockerfile.web -t four-check-web:ip-trial-20260922 .
 docker buildx build --platform linux/amd64 --load "${proxy_args[@]}" \
   -f deploy/ip-trial/Dockerfile.minio -t four-check-minio:RELEASE.2025-10-15T17-29-55Z .
 docker pull --platform linux/amd64 registry-1.docker.io/library/postgres:16-alpine

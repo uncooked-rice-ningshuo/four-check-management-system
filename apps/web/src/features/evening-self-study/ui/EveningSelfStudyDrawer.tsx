@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { EveningSelfStudyRecord, EveningSelfStudyRecordInput, InspectionOption } from '../../../entities/inspection/model/eveningSelfStudyRecord'
 import { COLLEGE_DEPARTMENT_OPTION_ID, departmentOptionId } from '../../../entities/inspection/model/inspectionScope'
 import { InspectionAttributionNote } from '../../../shared/components/InspectionAttributionNote'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { useEveningSelfStudyMutation, useInspectionContext, useInspectionEntryOptions } from '../model/queries'
 
 type Values = EveningSelfStudyRecordInput['details'] & { semesterId: string; weekId: string; departmentId: string; reason?: string }
@@ -58,7 +58,7 @@ export function EveningSelfStudyDrawer({ editing: initialEditing, readOnly = fal
   } catch (failure) {
    setError(failure instanceof ApiError && failure.status < 500
     ? failure.code === 'VERSION_CONFLICT' ? '记录已变化，请关闭并重新打开后核对。' : failure.message
-    : '保存失败，请稍后重试。')
+    : withDiagnostic(failure, '保存失败，请稍后重试。'))
   } finally { submitting.current = false }
  }
  const fallback = (id: string, label: string): InspectionOption => ({ id, label })

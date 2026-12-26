@@ -1,3 +1,4 @@
+import { initializeRum } from '@four-check/http-client'
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -6,6 +7,8 @@ import { Campus } from "./shared/Campus";
 import { App } from "./app/App";
 import "@four-check/design-tokens/tokens.css";
 import "./style.css";
+
+initializeRum('student', import.meta.env.VITE_OBSERVABILITY_ENABLED === 'true', Number(import.meta.env.VITE_OBSERVABILITY_SAMPLE_RATE ?? '0.1'))
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },

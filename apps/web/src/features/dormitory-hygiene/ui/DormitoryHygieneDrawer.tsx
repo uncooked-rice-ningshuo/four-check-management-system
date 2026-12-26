@@ -5,7 +5,7 @@ import type { DormitoryHygieneRecord, HygieneResult, InspectionOption } from '..
 import { COLLEGE_DEPARTMENT_OPTION_ID, departmentOptionId } from '../../../entities/inspection/model/inspectionScope'
 import { InspectionAttributionNote } from '../../../shared/components/InspectionAttributionNote'
 import { HygieneSituationSnippets } from '../../../shared/components/HygieneSituationSnippets'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { appendHygieneSituationSnippet } from '../../../shared/utils/hygieneSituation'
 import { useDormitoryHygieneMutation, useInspectionContext, useInspectionEntryOptions, useResponsibleStudentOptions } from '../model/queries'
 
@@ -82,7 +82,7 @@ export function DormitoryHygieneDrawer({ editing: initialEditing, inspectionType
     } catch (failure) {
       setError(failure instanceof ApiError && failure.status < 500
         ? failure.code === 'VERSION_CONFLICT' ? '记录已变化，请关闭并重新打开后核对。' : failure.message
-        : '保存失败，请稍后重试。')
+        : withDiagnostic(failure, '保存失败，请稍后重试。'))
     } finally { submitting.current = false }
   }
   const initialDepartmentId = editing ? departmentOptionId(editing.departmentId) : (isSuperAdmin ? '' : memberDepartmentId ?? COLLEGE_DEPARTMENT_OPTION_ID)

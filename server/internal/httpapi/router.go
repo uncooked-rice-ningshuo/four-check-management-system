@@ -37,6 +37,7 @@ import (
 )
 
 type AdminServices struct {
+	RUMEnabled               bool
 	StudentAdmin             *studentauth.AdminService
 	StudentAuth              *studentauth.Service
 	Documents                *documentpreview.Service
@@ -185,7 +186,11 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
-	r.Use(requestMetadataMiddleware(), requestLogMiddleware(), gin.Recovery())
+	var issued *diagnosticRegistry
+	if len(dependencies) > 0 && dependencies[0].RUMEnabled {
+		issued = &diagnosticRegistry{}
+	}
+	r.Use(requestMetadataMiddleware(issued), tracingMiddleware(), requestLogMiddleware(), gin.Recovery())
 	h := &handler{auth: authService, secureCookie: secureCookie}
 	if len(dependencies) > 0 {
 		h.studentAdmin = dependencies[0].StudentAdmin
@@ -219,6 +224,9 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	r.GET("/health/ready", h.readiness)
 
 	v1 := r.Group("/api/v1")
+	if len(dependencies) > 0 && dependencies[0].RUMEnabled {
+		v1.POST("/observability/events", rumHandler(issued))
+	}
 	if len(dependencies) > 0 {
 		registerStudentRoutes(v1, dependencies[0].StudentAuth, dependencies[0].StudentRemoval, secureCookie, dependencies[0].Documents)
 	}
@@ -1886,7 +1894,7 @@ func writeRegistrationReviewError(c *gin.Context, err error) {
 	writeError(c, http.StatusInternalServerError, "REGISTRATION_REVIEW_FAILED", "审核失败，请稍后重试")
 }
 func writeError(c *gin.Context, status int, code, message string) {
-	c.JSON(status, gin.H{"code": code, "message": message})
+	c.JSON(status, gin.H{"code": code, "message": message, "diagnosticId": c.GetString(diagnosticIDKey)})
 }
 
 // Infrastructure failures do not prove a session is invalid. Keep credentials

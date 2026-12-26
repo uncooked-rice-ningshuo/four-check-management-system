@@ -15,6 +15,8 @@ COPY packages/ packages/
 # types.test.ts 会引用服务端检查目录用于前后端定义一致性校验，构建期需保持在同样的相对路径
 COPY server/internal/inspection/catalog.json /app/server/internal/inspection/catalog.json
 ARG WEB_BUILD_MODE=production
+ARG VITE_OBSERVABILITY_ENABLED=false
+ARG VITE_OBSERVABILITY_SAMPLE_RATE=0.1
 RUN case "$WEB_BUILD_MODE" in production) pnpm build:web && pnpm build:student ;; webvpn) pnpm build:webvpn && pnpm build:student:webvpn ;; *) exit 2 ;; esac
 FROM nginx:1.27-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

@@ -1,0 +1,76 @@
+receivers:
+  filelog/gateway:
+    include: [/gateway/api.log]
+    start_at: end
+    operators:
+      - type: json_parser
+        on_error: drop_quiet
+        timestamp:
+          parse_from: attributes.time
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05Z07:00'
+      - type: add
+        field: body
+        value: gateway_request
+  filelog/api:
+    include: [/api/api.log]
+    start_at: end
+    operators:
+      - type: json_parser
+        on_error: drop_quiet
+      - type: add
+        field: body
+        value: api_request
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 384
+    spike_limit_mib: 64
+  transform/gateway:
+    error_mode: propagate
+    log_statements:
+      - context: log
+        statements:
+          - keep_keys(attributes, ["time", "diagnostic_id", "method", "status", "duration_s", "area"])
+  transform/api:
+    error_mode: propagate
+    log_statements:
+      - context: log
+        statements:
+          - keep_keys(attributes, ["time", "level", "msg", "diagnostic_id", "trace_id", "method", "route", "status", "duration_ms", "aborted", "stage", "result", "app", "kind", "category", "action", "error_type", "client_diagnostic_id"])
+  batch:
+    timeout: 2s
+    send_batch_size: 256
+exporters:
+  otlphttp/gateway:
+    endpoint: http://openobserve:5080/api/default
+    headers:
+      Authorization: "Basic ${env:INGEST_AUTH}"
+      stream-name: gateway
+  otlphttp/api:
+    endpoint: http://openobserve:5080/api/default
+    headers:
+      Authorization: "Basic ${env:INGEST_AUTH}"
+      stream-name: api
+  otlphttp/traces:
+    endpoint: http://openobserve:5080/api/default
+    headers:
+      Authorization: "Basic ${env:INGEST_AUTH}"
+service:
+  pipelines:
+    logs/gateway:
+      receivers: [filelog/gateway]
+      processors: [memory_limiter, transform/gateway, batch]
+      exporters: [otlphttp/gateway]
+    logs/api:
+      receivers: [filelog/api]
+      processors: [memory_limiter, transform/api, batch]
+      exporters: [otlphttp/api]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/traces]

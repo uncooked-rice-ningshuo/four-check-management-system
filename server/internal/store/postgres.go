@@ -15,6 +15,7 @@ import (
 	"four-check-management-system/server/internal/importjob"
 	"four-check-management-system/server/internal/inspection"
 	"four-check-management-system/server/internal/masterdata"
+	"four-check-management-system/server/internal/observability"
 	"four-check-management-system/server/internal/organization"
 	"four-check-management-system/server/internal/permission"
 	"four-check-management-system/server/internal/storage"
@@ -29,7 +30,12 @@ type Postgres struct{ Pool *pgxpool.Pool }
 
 // Open 创建并验证 PostgreSQL 连接池，连接不可用时阻止 API 带病启动。
 func Open(ctx context.Context, url string) (*Postgres, error) {
-	p, err := pgxpool.New(ctx, url)
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	config.ConnConfig.Tracer = observability.QueryTracer{}
+	p, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}

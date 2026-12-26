@@ -5,7 +5,7 @@ import type { PublicDormitoryHygieneRecord, HygieneResult, InspectionOption } fr
 import { COLLEGE_DEPARTMENT_OPTION_ID, departmentOptionId } from '../../../entities/inspection/model/inspectionScope'
 import { InspectionAttributionNote } from '../../../shared/components/InspectionAttributionNote'
 import { HygieneSituationSnippets } from '../../../shared/components/HygieneSituationSnippets'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { appendHygieneSituationSnippet } from '../../../shared/utils/hygieneSituation'
 import { usePublicDormitoryHygieneMutation, useInspectionContext, useInspectionEntryOptions, useResponsibleStudentOptions } from '../model/queries'
 
@@ -70,7 +70,7 @@ export function PublicDormitoryHygieneDrawer({ editing: initialEditing, inspecti
       await mutation.mutateAsync({ id: editing?.id, version: editing?.rowVersion, reason: values.reason, record: { semesterId: values.semesterId, weekId: values.weekId, departmentId: isSuperAdmin && editing?.attributionMode === 'ADMINISTRATOR' ? '' : values.departmentId, inspectionTypeId, ...(!editing && isSuperAdmin ? { attributionMode: 'ADMINISTRATOR' as const } : {}), details } })
       onClose()
     } catch (failure) {
-      setError(failure instanceof ApiError && failure.status < 500 ? failure.code === 'VERSION_CONFLICT' ? '记录已变化，请关闭并重新打开后核对。' : failure.message : '保存失败，请稍后重试。')
+      setError(failure instanceof ApiError && failure.status < 500 ? failure.code === 'VERSION_CONFLICT' ? '记录已变化，请关闭并重新打开后核对。' : failure.message : withDiagnostic(failure, '保存失败，请稍后重试。'))
     } finally { submitting.current = false }
   }
   const chooseStudent = (studentIds: string[]) => {

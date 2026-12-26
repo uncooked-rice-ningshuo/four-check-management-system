@@ -12,10 +12,24 @@ func notifyDisciplineCases(ctx context.Context, tx pgx.Tx, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	const studentIdentityExpr = `nullif(concat_ws('，',
+ nullif(coalesce(nullif(d.evidence->'student'->>'name',''), st.name, ''), ''),
+ nullif(d.student_number, ''),
+ nullif(coalesce(nullif(d.evidence->'student'->>'class',''), c.name, ''), '')
+), '')`
 	_, err := tx.Exec(ctx, `INSERT INTO account_notifications(account_id,category,body,discipline_case_id,discipline_case_version,discipline_event_status)
- SELECT DISTINCT n.account_id,'discipline',CASE d.status WHEN 'VOID' THEN '原处分事项已作废。' WHEN 'DEFERRED' THEN '处分事项已延迟处理。' ELSE '处分事项已确认。' END,d.id,d.row_version,d.status
+ SELECT DISTINCT n.account_id,'discipline',
+   CASE WHEN `+studentIdentityExpr+` IS NOT NULL THEN format('学生 %s ', `+studentIdentityExpr+`) ELSE '' END ||
+   CASE d.status
+     WHEN 'VOID' THEN format('原处分事项（%s）已作废。', coalesce(d.evidence->'tier'->>'name', d.tier_code))
+     WHEN 'DEFERRED' THEN format('处分事项（%s）已延迟处理。', coalesce(d.evidence->'tier'->>'name', d.tier_code))
+     ELSE format('处分事项（%s）已确认。', coalesce(d.evidence->'tier'->>'name', d.tier_code))
+   END,
+   d.id,d.row_version,d.status
  FROM discipline_cases d JOIN account_notifications n ON n.discipline_case_id=d.id
  JOIN accounts a ON a.id=n.account_id AND a.status='ACTIVE'
+ LEFT JOIN LATERAL (SELECT name FROM students WHERE student_no=d.student_number LIMIT 1) st ON TRUE
+ LEFT JOIN classes c ON c.id=d.responsibility_class_id
  WHERE d.id=ANY($1::uuid[]) AND d.status<>'PENDING' ON CONFLICT DO NOTHING`, ids)
 	if err != nil {
 		return err
@@ -40,9 +54,16 @@ func notifyDisciplineCases(ctx context.Context, tx pgx.Tx, ids []string) error {
 		args := []any{account, ids}
 		predicate := disciplineScopeSQL(permission.EvaluateProfile(profile), permission.ActionDisciplineConfirm, &args)
 		_, err = tx.Exec(ctx, `INSERT INTO account_notifications(account_id,category,body,discipline_case_id,discipline_case_version,discipline_event_status,related_deferred_ids)
- SELECT $1,'discipline',CASE d.status WHEN 'PENDING' THEN format('待核对档位：%s。处理截止：%s（北京时间）。',coalesce(d.evidence->'tier'->>'name',d.tier_code),to_char(d.due_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI')) ELSE '处分事项已确认。' END ||
- CASE WHEN cardinality(related.ids)>0 THEN '该学生另有已延迟事项。' ELSE '' END,d.id,d.row_version,d.status,related.ids
+ SELECT $1,'discipline',
+   CASE WHEN `+studentIdentityExpr+` IS NOT NULL THEN format('学生 %s ', `+studentIdentityExpr+`) ELSE '' END ||
+   CASE d.status
+     WHEN 'PENDING' THEN format('待核对档位：%s。处理截止：%s（北京时间）。',coalesce(d.evidence->'tier'->>'name',d.tier_code),to_char(d.due_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'))
+     ELSE format('处分事项（%s）已确认。', coalesce(d.evidence->'tier'->>'name', d.tier_code))
+   END ||
+   CASE WHEN cardinality(related.ids)>0 THEN '该学生另有已延迟事项。' ELSE '' END,
+   d.id,d.row_version,d.status,related.ids
  FROM discipline_cases d JOIN classes c ON c.id=d.responsibility_class_id
+ LEFT JOIN LATERAL (SELECT name FROM students WHERE student_no=d.student_number LIMIT 1) st ON TRUE
  CROSS JOIN LATERAL (SELECT array_agg(old.id ORDER BY old.created_at,old.id) AS ids FROM discipline_cases old
  WHERE d.status='PENDING' AND old.student_number=d.student_number AND old.semester_id=d.semester_id
  AND old.status='DEFERRED' AND old.responsibility_class_id=d.responsibility_class_id) related

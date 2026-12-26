@@ -61,6 +61,8 @@ type Repository interface {
 	ReadInbox(context.Context, string, int64, bool) (bool, error)
 	ReadInboxDetailed(context.Context, string, int64, bool) (bool, int64, error)
 	ReadInboxBatch(context.Context, string, []int64) (bool, int64, error)
+	UnreadInboxDetailed(context.Context, string, int64) (bool, int64, error)
+	UnreadInboxBatch(context.Context, string, []int64) (bool, int64, error)
 }
 type Service struct{ repo Repository }
 
@@ -105,14 +107,36 @@ func (s *Service) ReadDetailed(ctx context.Context, account string, id int64, al
 
 // ReadBatch 批量标记本人消息已读。混入他人编号时原子失败，重复请求保持幂等。
 func (s *Service) ReadBatch(ctx context.Context, account string, ids []int64) (bool, int64, error) {
+	unique, err := normalizeBatchIDs(ids)
+	if err != nil {
+		return false, 0, err
+	}
+	return s.repo.ReadInboxBatch(ctx, account, unique)
+}
+
+// UnreadDetailed 将本人单条已读消息恢复为未读，返回是否命中及本次状态变更条数。
+func (s *Service) UnreadDetailed(ctx context.Context, account string, id int64) (bool, int64, error) {
+	return s.repo.UnreadInboxDetailed(ctx, account, id)
+}
+
+// UnreadBatch 批量将本人消息标为未读。混入他人编号时原子失败，重复请求保持幂等。
+func (s *Service) UnreadBatch(ctx context.Context, account string, ids []int64) (bool, int64, error) {
+	unique, err := normalizeBatchIDs(ids)
+	if err != nil {
+		return false, 0, err
+	}
+	return s.repo.UnreadInboxBatch(ctx, account, unique)
+}
+
+func normalizeBatchIDs(ids []int64) ([]int64, error) {
 	if len(ids) == 0 || len(ids) > 200 {
-		return false, 0, ErrInvalid
+		return nil, ErrInvalid
 	}
 	seen := make(map[int64]struct{}, len(ids))
 	unique := make([]int64, 0, len(ids))
 	for _, id := range ids {
 		if id < 1 {
-			return false, 0, ErrInvalid
+			return nil, ErrInvalid
 		}
 		if _, ok := seen[id]; ok {
 			continue
@@ -120,5 +144,5 @@ func (s *Service) ReadBatch(ctx context.Context, account string, ids []int64) (b
 		seen[id] = struct{}{}
 		unique = append(unique, id)
 	}
-	return s.repo.ReadInboxBatch(ctx, account, unique)
+	return unique, nil
 }

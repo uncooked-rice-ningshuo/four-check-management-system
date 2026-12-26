@@ -108,3 +108,68 @@ func (h *handler) notifications(c *gin.Context) {
 	}
 	c.Data(200, "application/json", result)
 }
+
+func (h *handler) notificationsUnread(c *gin.Context) {
+	a, ok := h.currentAccount(c)
+	if !ok {
+		return
+	}
+	if a.MustChangePassword {
+		writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "请先修改初始密码")
+		return
+	}
+	if h.inbox == nil {
+		writeError(c, 503, "SERVICE_UNAVAILABLE", "消息服务尚未就绪")
+		return
+	}
+	var input struct {
+		ID  string
+		IDs []string
+	}
+	if !bindInspection(c, &input) {
+		return
+	}
+	changed := int64(0)
+	if len(input.IDs) > 0 {
+		ids := make([]int64, 0, len(input.IDs))
+		for _, raw := range input.IDs {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id < 1 {
+				writeError(c, 400, "INVALID_REQUEST", "消息编号无效")
+				return
+			}
+			ids = append(ids, id)
+		}
+		found, count, err := h.inbox.UnreadBatch(c, a.ID, ids)
+		if err != nil {
+			if errors.Is(err, inbox.ErrInvalid) {
+				writeError(c, 400, "INVALID_REQUEST", "消息编号无效")
+			} else {
+				writeError(c, 500, "INBOX_FAILED", "更新未读状态失败")
+			}
+			return
+		}
+		if !found {
+			writeError(c, 404, "NOT_FOUND", "消息不存在")
+			return
+		}
+		changed = count
+	} else {
+		id, err := strconv.ParseInt(input.ID, 10, 64)
+		if err != nil || id < 1 {
+			writeError(c, 400, "INVALID_REQUEST", "消息编号无效")
+			return
+		}
+		found, count, err := h.inbox.UnreadDetailed(c, a.ID, id)
+		if err != nil {
+			writeError(c, 500, "INBOX_FAILED", "更新未读状态失败")
+			return
+		}
+		if !found {
+			writeError(c, 404, "NOT_FOUND", "消息不存在")
+			return
+		}
+		changed = count
+	}
+	c.JSON(200, gin.H{"ok": true, "changed": changed})
+}

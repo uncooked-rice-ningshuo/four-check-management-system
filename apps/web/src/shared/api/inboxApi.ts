@@ -12,22 +12,42 @@ export interface InboxQuery {
   sort: InboxSort
 }
 
+export interface InboxDisciplineMeta {
+  studentName?: string
+  studentNumber?: string
+  className?: string
+  tier?: string
+  groupName?: string
+  dueAt?: string | null
+  caseStatus?: string
+  delayReason?: string
+  voidReason?: string
+}
+
 export interface InboxItem {
   id: string
   category: string
   caseId?: string | null
   eventStatus?: string | null
   relatedDeferredIds?: string[] | null
+  discipline?: InboxDisciplineMeta | null
   action?: string
   body: string
   createdAt: string
   read: boolean
 }
 
+export interface InboxCategoryUnread {
+  discipline?: number
+  permission?: number
+  organization?: number
+}
+
 export interface InboxPage {
   items: InboxItem[]
   total: number
   unread: number
+  categoryUnread?: InboxCategoryUnread
   through: string
   page: number
   pageSize: number
@@ -69,6 +89,13 @@ export function getInbox(query: InboxQuery) {
 // all 使用 { id: through, all: true } 兼容既有冻结边界协议；批量使用 ids。
 export function markInboxRead(input: { id?: string; ids?: string[]; all?: boolean }) {
   return apiRequest<InboxMarkReadResult>('/notifications/read', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function markInboxUnread(input: { id?: string; ids?: string[] }) {
+  return apiRequest<InboxMarkReadResult>('/notifications/unread', {
     method: 'POST',
     body: JSON.stringify(input),
   })

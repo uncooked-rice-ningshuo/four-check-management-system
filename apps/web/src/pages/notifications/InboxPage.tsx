@@ -1,101 +1,105 @@
-import { Link } from 'react-router-dom'
-import { permissionActionName } from '../../entities/permission/model/actions'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ProTable, type ProColumns } from '@ant-design/pro-components'
-import { Alert, Button, Modal, Select, Space, Tag, Typography } from 'antd'
-import { ArrowLeftOutlined, CheckOutlined, FileTextOutlined, ApartmentOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
-import { useInbox, useMarkInboxRead } from '../../features/notifications/useInbox'
+import {
+  ApartmentOutlined,
+  ArrowLeftOutlined,
+  BellOutlined,
+  CheckCircleOutlined,
+  CheckOutlined,
+  ClockCircleOutlined,
+  CloseOutlined,
+  ExclamationCircleOutlined,
+  MailOutlined,
+  ReloadOutlined,
+  RightOutlined,
+  SafetyCertificateOutlined,
+  StopOutlined,
+} from '@ant-design/icons'
+import { Alert, Button, Checkbox, DatePicker, Pagination, Popconfirm, Select, Spin, Switch, Tooltip, Typography } from 'antd'
+import dayjs, { type Dayjs } from 'dayjs'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import {
+  formatFullTime,
+  formatRelativeTime,
+  presentNotification,
+  type NotificationTone,
+} from '../../features/notifications/notificationPresentation'
+import { useInbox, useMarkInboxRead, useMarkInboxUnread } from '../../features/notifications/useInbox'
 import type { InboxItem, InboxSort } from '../../shared/api/inboxApi'
 import './InboxPage.css'
 
 const pageSize = 20
 
-// 后端只支持“全部/仅未读”，阅读状态下拉不得伪造“仅已读”。
-type ReadStatus = 'all' | 'unread'
-
 interface InboxFilters {
-  category: string
+  category: '' | 'discipline' | 'permission' | 'organization'
   from: string
   to: string
   unread: boolean
-}
-
-interface InboxSearchValues {
-  category?: 'all' | 'organization' | 'permission' | 'discipline'
-  createdAt?: [string, string]
-  read?: ReadStatus
 }
 
 const emptyFilters: InboxFilters = { category: '', from: '', to: '', unread: false }
 
 const sortOptions: { value: InboxSort; label: string }[] = [
   { value: 'newest', label: '最新优先' },
-  { value: 'oldest', label: '最早优先' },
   { value: 'unread-first', label: '未读优先' },
+  { value: 'oldest', label: '最早优先' },
   { value: 'read-first', label: '已读优先' },
 ]
 
-const categoryTitle: Record<string, string> = {
-  organization: '部门与角色变更',
-  permission: '个人授权变更',
-  discipline: '处分事项',
-}
+const categoryTabs: { value: InboxFilters['category']; label: string }[] = [
+  { value: '', label: '全部' },
+  { value: 'discipline', label: '处分事项' },
+  { value: 'permission', label: '个人授权' },
+  { value: 'organization', label: '组织变更' },
+]
 
-function categoryIcon(category: string) {
-  if (category === 'discipline') return <FileTextOutlined aria-hidden="true" />
-  return category === 'permission' ? <SafetyCertificateOutlined aria-hidden="true" />
-    : <ApartmentOutlined aria-hidden="true" />
-}
-
-function noticeSubject(item: InboxItem) {
-  const action = item.action ? permissionActionName(item.action) : ''
-  return action ? `${action} · ${item.body.split('。', 1)[0]}` : categoryTitle[item.category] ?? '账号变更'
-}
-
-function NoticeLetter({ item, recipientName }: { item: InboxItem; recipientName?: string }) {
-  if (item.category === 'discipline') return <p>{item.body}</p>
-  const [opening, ...paragraphs] = item.body.split('。').filter(Boolean)
-  const fields = paragraphs.join('。').split('；').filter(Boolean)
-  return <>
-    <p>{recipientName ? `${recipientName}，您好！` : '您好！'}</p>
-    <p>{item.action ? `您账号中「${permissionActionName(item.action)}」的` : '您的'}{opening}。</p>
-    {fields.length > 0 && <dl className="inbox-detail__fields">{fields.map((field, index) => {
-      const split = field.indexOf('：')
-      return split < 0 ? <div key={index}><dd>{field}</dd></div> : <div key={index} className="inbox-detail__field">
-        <dt>{field.slice(0, split)}</dt><dd>{field.slice(split + 1)}</dd>
-      </div>
-    })}</dl>}
-    <p className="inbox-letter-signature">学生日常管理系统</p>
-  </>
-}
-
-// 全部标为已读的提交边界在弹窗打开时冻结；轮询期间新到的消息不属于用户确认时看到的未读集合。
+// 全部标为已读的提交边界在确认框打开时冻结；轮询期间新到的消息不属于用户确认时看到的未读集合。
 interface ReadAllBoundary {
   through: string
   unread: number
 }
 
-function messageTime(iso: string): string {
-  return new Date(iso).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+interface InboxRouteState {
+  focusId?: string
+  focusItem?: InboxItem
 }
 
-// 分栏后时间列较窄，只保留月日与时分；完整时间仍由 time 属性和详情区承载。
-function shortMessageTime(iso: string): string {
-  return new Date(iso).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+function toneIcon(category: string, tone: NotificationTone, eventStatus?: string | null) {
+  if (category === 'discipline') {
+    if (eventStatus === 'APPROVED') return <CheckCircleOutlined aria-hidden="true" />
+    if (eventStatus === 'DEFERRED') return <ClockCircleOutlined aria-hidden="true" />
+    if (eventStatus === 'VOID') return <StopOutlined aria-hidden="true" />
+    return <ExclamationCircleOutlined aria-hidden="true" />
+  }
+  if (category === 'permission') return <SafetyCertificateOutlined aria-hidden="true" />
+  if (category === 'organization') return <ApartmentOutlined aria-hidden="true" />
+  if (tone === 'warning') return <ExclamationCircleOutlined aria-hidden="true" />
+  return <BellOutlined aria-hidden="true" />
 }
 
 export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const routeState = (location.state as InboxRouteState | null) ?? null
+  const routeFocusItem = routeState?.focusItem ?? null
+  const queryFocusId = searchParams.get('id')
+  const routeFocusId = queryFocusId || routeState?.focusId || null
+  const routeFocusKey = routeFocusId ? `${location.key}:${routeFocusId}` : ''
+
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState<InboxFilters>(emptyFilters)
   const [sort, setSort] = useState<InboxSort>('newest')
   const [selected, setSelected] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [confirmBoundary, setConfirmBoundary] = useState<ReadAllBoundary | null>(null)
-  const [confirmBatch, setConfirmBatch] = useState(false)
-  // 详情只存编号：记录随筛选/缓存变化重新解析，翻页或读掉当前条目后不会留下旧记录。
-  const [detailId, setDetailId] = useState<string | null>(null)
+  const [detailState, setDetailState] = useState<{ id: string | null; dismissedRouteKey: string }>({
+    id: null,
+    dismissedRouteKey: '',
+  })
+  const [pinnedReadOverrides, setPinnedReadOverrides] = useState<Record<string, boolean>>({})
+
   const detailRef = useRef<HTMLElement | null>(null)
   const detailOpenerRef = useRef<HTMLElement | null>(null)
+
   const inbox = useInbox({
     page,
     pageSize,
@@ -105,42 +109,64 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     to: filters.to,
     sort,
   })
-  const read = useMarkInboxRead()
-  const items = inbox.data?.items ?? []
+  const markRead = useMarkInboxRead()
+  const markUnread = useMarkInboxUnread()
+  const mutating = markRead.isPending || markUnread.isPending
+
+  const items = useMemo(() => inbox.data?.items ?? [], [inbox.data?.items])
   const unreadTotal = inbox.data?.unread ?? 0
+  const categoryUnread = inbox.data?.categoryUnread
   const maxPage = inbox.data ? Math.max(1, Math.ceil(inbox.data.total / pageSize)) : 1
   const currentPage = Math.min(page, maxPage)
 
   // 仅看未读时读掉末页最后一项会让当前页越界；渲染期校正到最后一个有效页并重新取数。
   if (inbox.data && !inbox.isError && page > maxPage) setPage(maxPage)
 
-  const detailItem = items.find(item => item.id === detailId) ?? null
-  const compact = detailItem !== null
+  const activeDetailId = detailState.id ?? (routeFocusKey && detailState.dismissedRouteKey !== routeFocusKey ? routeFocusId : null)
+
+  // 当列表里已经包含当前查看的消息时，以实时列表数据为准，确保已读/未读状态立即同步。
+  const detailItem = useMemo(() => {
+    if (!activeDetailId) return null
+    const fromList = items.find(item => item.id === activeDetailId)
+    if (fromList) return fromList
+    if (routeFocusItem && routeFocusItem.id === activeDetailId) {
+      const override = pinnedReadOverrides[activeDetailId]
+      return override === undefined ? routeFocusItem : { ...routeFocusItem, read: override }
+    }
+    return null
+  }, [activeDetailId, items, pinnedReadOverrides, routeFocusItem])
+
+  const detailModel = useMemo(() => (detailItem ? presentNotification(detailItem) : null), [detailItem])
+  const detailItemId = detailItem?.id ?? null
 
   const resetDetail = useCallback(() => {
-    setDetailId(null)
+    setDetailState({ id: null, dismissedRouteKey: routeFocusKey })
     detailOpenerRef.current = null
-  }, [])
+    if (searchParams.has('id')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('id')
+      setSearchParams(next, { replace: true })
+    }
+  }, [routeFocusKey, searchParams, setSearchParams])
 
   const closeDetail = useCallback(() => {
     const opener = detailOpenerRef.current
     resetDetail()
-    // 焦点还给打开详情的标题/状态按钮；筛选后该行已卸载时直接放弃。
     if (opener?.isConnected) opener.focus()
   }, [resetDetail])
 
-  const openDetail = useCallback((id: string, opener?: HTMLElement | null) => {
+  // 手动确认模式：打开详情仅阅读，不自动触发已读写入。
+  const openDetail = useCallback((item: InboxItem, opener?: HTMLElement | null) => {
     detailOpenerRef.current = opener ?? null
-    setDetailId(id)
-  }, [])
-
-  // 详情是非模态侧栏，打开后把焦点移入阅读区；Escape 在文档级关闭并把焦点还给触发控件。
-  useEffect(() => {
-    if (detailId) detailRef.current?.focus()
-  }, [detailId])
+    setDetailState({ id: item.id, dismissedRouteKey: routeFocusKey })
+  }, [routeFocusKey])
 
   useEffect(() => {
-    if (!detailId || confirmBoundary || confirmBatch) return
+    if (detailItemId) detailRef.current?.focus()
+  }, [detailItemId])
+
+  useEffect(() => {
+    if (!detailItem || confirmBoundary) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -148,7 +174,7 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [detailId, confirmBoundary, confirmBatch, closeDetail])
+  }, [detailItem, confirmBoundary, closeDetail])
 
   function applyFilters(next: InboxFilters) {
     setFilters(next)
@@ -166,268 +192,575 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     resetDetail()
   }
 
-  function onSearch(values: InboxSearchValues) {
-    const [from = '', to = ''] = values.createdAt ?? []
-    applyFilters({ category: values.category === 'all' ? '' : values.category ?? '', from, to, unread: values.read === 'unread' })
+  function onDateRangeChange(dates: [Dayjs | null, Dayjs | null] | null) {
+    const from = dates?.[0] ? dates[0].format('YYYY-MM-DD') : ''
+    const to = dates?.[1] ? dates[1].format('YYYY-MM-DD') : ''
+    applyFilters({ ...filters, from, to })
   }
 
-  async function markOne(id: string) {
+  const hasActiveFilter = Boolean(filters.category || filters.from || filters.to || filters.unread || sort !== 'newest')
+
+  const selectedItems = useMemo(() => items.filter(item => selected.includes(item.id)), [items, selected])
+  const selectedUnreadCount = useMemo(() => selectedItems.filter(item => !item.read).length, [selectedItems])
+  const selectedReadCount = useMemo(() => selectedItems.filter(item => item.read).length, [selectedItems])
+  const allChecked = items.length > 0 && items.every(item => selected.includes(item.id))
+  const someChecked = selected.length > 0 && !allChecked
+
+  function toggleSelectAll(checked: boolean) {
+    setSelected(checked ? items.map(item => item.id) : [])
+  }
+
+  function toggleSelectOne(id: string, checked: boolean) {
+    setSelected(prev => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter(item => item !== id)))
+  }
+
+  async function handleMarkOneRead(id: string) {
     setNotice('')
     try {
-      await read.mutateAsync({ id })
+      await markRead.mutateAsync({ id })
+      setPinnedReadOverrides(prev => ({ ...prev, [id]: true }))
       setNotice('已将 1 条消息标为已读')
     } catch {
-      // 失败状态由 read.isError 在页面内展示，输入与未读行保持不变。
+      // 失败状态由 mutation.isError 在页面内展示
     }
   }
 
-  async function markSelected() {
+  async function handleMarkOneUnread(id: string) {
     setNotice('')
-    const ids = selected
     try {
-      const result = await read.mutateAsync({ ids })
+      await markUnread.mutateAsync({ id })
+      setPinnedReadOverrides(prev => ({ ...prev, [id]: false }))
+      setNotice('已将 1 条消息标为未读')
+    } catch {
+      // 同上
+    }
+  }
+
+  async function handleMarkSelectedRead() {
+    if (!selected.length) return
+    setNotice('')
+    const ids = [...selected]
+    try {
+      const result = await markRead.mutateAsync({ ids })
       setSelected([])
-      setConfirmBatch(false)
       setNotice(`已将选中的 ${result.changed || ids.length} 条消息标为已读`)
     } catch {
-      // 同上，保留选择便于重试。
+      // 保留选择便于重试
     }
   }
 
-  function openConfirmAll() {
-    if (!inbox.data || !inbox.data.unread) return
-    setConfirmBoundary({ through: inbox.data.through, unread: inbox.data.unread })
+  async function handleMarkSelectedUnread() {
+    if (!selected.length) return
+    setNotice('')
+    const ids = [...selected]
+    try {
+      const result = await markUnread.mutateAsync({ ids })
+      setSelected([])
+      setNotice(`已将选中的 ${result.changed || ids.length} 条消息标为未读`)
+    } catch {
+      // 保留选择便于重试
+    }
   }
 
-  async function markAll(boundary: ReadAllBoundary) {
+  function handleReadAllOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      if (!inbox.data || !inbox.data.unread) return
+      setConfirmBoundary({ through: inbox.data.through, unread: inbox.data.unread })
+    } else {
+      setConfirmBoundary(null)
+    }
+  }
+
+  async function handleConfirmMarkAll() {
+    const boundary = confirmBoundary
+    setConfirmBoundary(null)
+    if (!boundary) return
     setNotice('')
     try {
-      await read.mutateAsync({ id: boundary.through, all: true })
+      await markRead.mutateAsync({ id: boundary.through, all: true })
+      if (routeState?.focusItem && Number(routeState.focusItem.id) <= Number(boundary.through)) {
+        const focusId = routeState.focusItem.id
+        setPinnedReadOverrides(prev => ({ ...prev, [focusId]: true }))
+      }
       setNotice(`已将本人全部 ${boundary.unread} 条未读消息标为已读（不限当前筛选）`)
     } catch {
-      // 同上，失败提示由页面统一展示。
+      // 失败提示由页面统一展示
     }
   }
 
-  const columns: ProColumns<InboxItem>[] = [
-    {
-      title: '消息类别',
-      dataIndex: 'category',
-      width: 120,
-      valueType: 'select',
-      valueEnum: { all: { text: '全部类别' }, organization: { text: '部门与角色' }, permission: { text: '个人授权' }, discipline: { text: '处分事项' } },
-      fieldProps: { placeholder: '全部类别', allowClear: true },
-      // 分栏时列表只保留摘要列，类别仍在查询表单与详情中完整呈现。
-      hideInTable: compact,
-      render: (_, record) => <Tag variant="filled" color={record.read ? undefined : 'blue'}>
-        {noticeSubject(record)}
-      </Tag>,
-      responsive: ['sm'],
-    },
-    {
-      title: '消息内容',
-      dataIndex: 'body',
-      search: false,
-      render: (_, record) => <div className="inbox-cell-body">
-        <button
-          type="button"
-          className="inbox-cell-title inbox-cell-open"
-          onClick={event => { event.stopPropagation(); openDetail(record.id, event.currentTarget) }}
-        >
-          {noticeSubject(record)}
-        </button>
+  const dateRangeValue: [Dayjs | null, Dayjs | null] | null = filters.from || filters.to
+    ? [filters.from ? dayjs(filters.from) : null, filters.to ? dayjs(filters.to) : null]
+    : null
 
-        {record.category === 'discipline' ? record.body : record.body.split('。').filter(Boolean)[1]?.split('；')[0] ?? record.body}
-        <span className="inbox-cell-status-mobile" aria-hidden="true">
-          <Tag color={record.read ? 'default' : 'blue'}>{record.read ? '已读' : '未读'}</Tag>
-        </span>
-        <time className="inbox-cell-time-mobile" dateTime={record.createdAt}>{messageTime(record.createdAt)}</time>
-      </div>,
-    },
-    {
-      title: '消息时间',
-      dataIndex: 'createdAt',
-      width: compact ? 104 : 170,
-      responsive: ['md'],
-      valueType: 'dateRange',
-      fieldProps: { placeholder: ['开始日期', '结束日期'] },
-      render: (_, record) => <time className="inbox-cell-time" dateTime={record.createdAt}>
-        {compact ? shortMessageTime(record.createdAt) : messageTime(record.createdAt)}
-      </time>,
-    },
-    {
-      title: '阅读状态',
-      dataIndex: 'read',
-      width: compact ? 72 : 96,
-      valueType: 'select',
-      valueEnum: { all: { text: '全部' }, unread: { text: '仅未读' } },
-      fieldProps: { placeholder: '全部', allowClear: false },
-      render: (_, record) => <button
-        type="button"
-        className="inbox-status-open"
-        onClick={event => { event.stopPropagation(); openDetail(record.id, event.currentTarget) }}
-      >
-        <Tag color={record.read ? 'default' : 'blue'}>{record.read ? '已读' : '未读'}</Tag>
-      </button>,
-      responsive: ['sm'],
-    },
-    {
-      title: '操作',
-      valueType: 'option',
-      width: compact ? 76 : 88,
-      render: (_, record) => record.read ? <span className="inbox-cell-done">—</span>
-        : <Button
-          type="link"
-          size="small"
-          disabled={read.isPending}
-          onClick={event => { event.stopPropagation(); void markOne(record.id) }}
-        >标为已读</Button>,
-    },
-  ]
+  const mutationError = markRead.isError || markUnread.isError
 
-  return <section className="admin-page inbox-page">
-    <header className="page-heading">
-      <div>
-        <Typography.Title level={2}>消息中心</Typography.Title>
-        <Typography.Paragraph>查看发给本人的组织变更、个人授权和处分事项通知。</Typography.Paragraph>
-      </div>
-      <p className="inbox-heading-count" aria-live="polite">
-        {inbox.isError ? '未读数读取失败' : !inbox.data ? '未读数加载中…' : <>未读 <strong>{inbox.data.unread}</strong> 条</>}
-      </p>
-    </header>
-    {notice && <p className="inbox-status" role="status">{notice}</p>}
-    {read.isError && <Alert role="alert" type="error" showIcon title="更新失败，请重试" className="inbox-alert" />}
-    {inbox.isError && <Alert
-      role="alert"
-      type="error"
-      showIcon
-      title="读取消息失败"
-      className="inbox-alert"
-      action={<Button onClick={() => void inbox.refetch()}>重试</Button>}
-    />}
-    <ProTable<InboxItem, InboxSearchValues>
-      className="inbox-table"
-      rowKey="id"
-      cardBordered
-      columns={columns}
-      dataSource={items}
-      loading={inbox.isFetching}
-      rowClassName={record => record.read ? '' : 'inbox-row--unread'}
-      onRow={record => ({
-        onClick: event => {
-          const target = event.target as HTMLElement
-          // 复选框、单元格按钮与工具栏只执行自身动作，不误开详情。
-          if (target.closest('button, a, input, label, .ant-select, .ant-pagination, .ant-pro-table-alert')) return
-          const row = event.currentTarget as HTMLElement
-          openDetail(record.id, row.querySelector<HTMLElement>('.inbox-cell-open'))
-        },
-      })}
-      tableRender={(_props, tableArea) => <div className={`inbox-workspace${compact ? ' inbox-workspace--open' : ''}`}>
-        <div className="inbox-list-pane">{tableArea}</div>
-        <aside
-          ref={detailRef}
-          className={`inbox-detail${detailItem ? ' inbox-detail--open' : ''}`}
-          role="region"
-          aria-label="消息详情"
-          tabIndex={-1}
-          aria-hidden={!detailItem}
-          inert={!detailItem}
-        >
-          <div className="inbox-detail__head">
-            <span className="inbox-detail__caption">阅读消息</span>
-            <Button type="link" icon={<ArrowLeftOutlined aria-hidden />} onClick={closeDetail}>返回列表</Button>
+  function categoryBadgeCount(category: InboxFilters['category']): number {
+    if (category === '') return unreadTotal
+    return categoryUnread?.[category] ?? 0
+  }
+
+  return (
+    <section className="admin-page inbox-page">
+      <header className="inbox-header">
+        <div className="inbox-header__title-group">
+          <div className="inbox-header__title-row">
+            <Typography.Title level={2} className="inbox-header__title">消息中心</Typography.Title>
+            <span className="inbox-heading-count" aria-live="polite">
+              {inbox.isError ? '未读数读取失败' : !inbox.data ? '未读数加载中…' : <>未读 <strong>{inbox.data.unread}</strong> 条</>}
+            </span>
           </div>
-          <article className="inbox-detail__content">
-            {detailItem && <div key={detailItem.id} className="inbox-detail__message">
-            <h3 className="inbox-detail__title">{noticeSubject(detailItem)}</h3>
-            <div className="inbox-detail__meta">
-              <span className="inbox-detail__category-icon">{categoryIcon(detailItem.category)}<span>{detailItem.category === 'discipline' ? '处分事项' : detailItem.category === 'permission' ? '个人授权' : '组织变更'}</span></span>
-              {detailItem.action && <span>{permissionActionName(detailItem.action)}</span>}
-              <time dateTime={detailItem.createdAt}>{messageTime(detailItem.createdAt)}</time>
-              <span className={`inbox-detail__read-state${detailItem.read ? '' : ' inbox-detail__read-state--unread'}`}>{detailItem.read ? '已读' : '未读'}</span>
+          <p className="inbox-header__subtitle">
+            {recipientName ? `${recipientName}，这里汇总您的处分核对、个人授权与组织角色通知。` : '集中查看与处理处分核对、个人授权与组织角色通知。'}
+          </p>
+        </div>
+        <div className="inbox-header__actions">
+          <label className="inbox-unread-toggle">
+            <Switch
+              size="small"
+              checked={filters.unread}
+              onChange={checked => applyFilters({ ...filters, unread: checked })}
+              aria-label="仅看未读"
+            />
+            <span>仅看未读</span>
+          </label>
+          <Popconfirm
+            open={confirmBoundary !== null}
+            onOpenChange={handleReadAllOpenChange}
+            title="将本人全部消息标为已读？"
+            description={`此操作覆盖本人全部 ${confirmBoundary?.unread ?? unreadTotal} 条未读消息，包含其他类别，不受当前筛选影响。`}
+            okText="确认标为已读"
+            cancelText="取消"
+            onConfirm={() => void handleConfirmMarkAll()}
+            disabled={!unreadTotal || mutating}
+          >
+            <Button
+              icon={<CheckOutlined aria-hidden="true" />}
+              disabled={!unreadTotal || mutating}
+            >
+              全部标为已读
+            </Button>
+          </Popconfirm>
+        </div>
+      </header>
+
+      <div className="inbox-toolbar">
+        <div className="inbox-category-tabs" role="tablist" aria-label="消息类别筛选">
+          {categoryTabs.map(tab => {
+            const active = filters.category === tab.value
+            const count = inbox.data && !inbox.isError ? categoryBadgeCount(tab.value) : 0
+            return (
+              <button
+                key={tab.value || 'all'}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`inbox-category-tab${active ? ' inbox-category-tab--active' : ''}`}
+                onClick={() => applyFilters({ ...filters, category: tab.value })}
+              >
+                <span>{tab.label}</span>
+                {count > 0 && <span className="inbox-category-tab__badge">{count}</span>}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="inbox-toolbar__controls">
+          <DatePicker.RangePicker
+            className="inbox-date-range"
+            value={dateRangeValue}
+            placeholder={['开始日期', '结束日期']}
+            onChange={onDateRangeChange}
+            allowClear
+          />
+          <Select<InboxSort>
+            className="inbox-sort-select"
+            aria-label="消息排序"
+            value={sort}
+            options={sortOptions}
+            onChange={changeSort}
+          />
+          <Tooltip title="刷新列表">
+            <Button
+              aria-label="刷新列表"
+              icon={<ReloadOutlined aria-hidden="true" />}
+              loading={inbox.isFetching}
+              onClick={() => void inbox.refetch()}
+            />
+          </Tooltip>
+          {hasActiveFilter && (
+            <Button
+              type="link"
+              size="small"
+              className="inbox-reset-btn"
+              onClick={() => {
+                setSort('newest')
+                applyFilters(emptyFilters)
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {notice && <p className="inbox-status" role="status">{notice}</p>}
+      {mutationError && <Alert role="alert" type="error" showIcon title="更新失败，请重试" className="inbox-alert" />}
+      {inbox.isError && (
+        <Alert
+          role="alert"
+          type="error"
+          showIcon
+          title="读取消息失败"
+          className="inbox-alert"
+          action={<Button onClick={() => void inbox.refetch()}>重试</Button>}
+        />
+      )}
+
+      <div className={`inbox-workspace${detailItem ? ' inbox-workspace--open' : ''}`}>
+        <div className="inbox-list-pane">
+          <div className={`inbox-list-bar${selected.length > 0 ? ' inbox-list-bar--batch' : ''}`}>
+            <div className="inbox-list-bar__left">
+              <Checkbox
+                checked={allChecked}
+                indeterminate={someChecked}
+                disabled={items.length === 0}
+                onChange={event => toggleSelectAll(event.target.checked)}
+                aria-label="全选当前页消息"
+              />
+              {selected.length > 0 ? (
+                <span className="inbox-batch-summary">
+                  已选择 <strong>{selected.length}</strong> 条消息
+                </span>
+              ) : (
+                <span className="inbox-list-count">
+                  {inbox.data && !inbox.isError ? `共 ${inbox.data.total} 条` : '消息列表'}
+                </span>
+              )}
             </div>
-            <div className="inbox-detail__body"><NoticeLetter item={detailItem} recipientName={recipientName} /></div>
-            <div className="inbox-detail__foot">
-              {detailItem.caseId && detailItem.eventStatus && <Link
-                to={['PENDING', 'DEFERRED'].includes(detailItem.eventStatus) ? '/discipline/review' : '/discipline/archive'}
-                state={{ caseId: detailItem.caseId }}>查看对应事项</Link>}
-              {detailItem.relatedDeferredIds?.map((id, index, ids) => <Link key={id} to="/discipline/review"
-                state={{ caseId: id }}>查看已延迟事项{ids.length > 1 ? index + 1 : ''}</Link>)}
-              {!detailItem.read && <Button type="primary" icon={<CheckOutlined aria-hidden />} loading={read.isPending} onClick={() => void markOne(detailItem.id)}>标为已读</Button>}
+            <div className="inbox-list-bar__right">
+              {selected.length > 0 ? (
+                <>
+                  <Button
+                    type="primary"
+                    size="small"
+                    disabled={mutating || selectedUnreadCount === 0}
+                    onClick={() => void handleMarkSelectedRead()}
+                  >
+                    标为已读
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={mutating || selectedReadCount === 0}
+                    onClick={() => void handleMarkSelectedUnread()}
+                  >
+                    标为未读
+                  </Button>
+                  <Button type="text" size="small" onClick={() => setSelected([])}>
+                    取消选择
+                  </Button>
+                </>
+              ) : (
+                <span className="inbox-list-hint">阅读后请按需手动确认已读</span>
+              )}
             </div>
-            </div>}
-          </article>
-        </aside>
-      </div>}
-      scroll={{ x: compact ? 480 : 'max-content' }}
-      search={{ labelWidth: 'auto', defaultCollapsed: false, collapseRender: false, span: { xs: 24, sm: 12, md: 8, lg: 6, xl: 6, xxl: 6 } }}
-      onSubmit={onSearch}
-      onReset={() => applyFilters(emptyFilters)}
-      options={{ reload: () => void inbox.refetch(), density: true, setting: true }}
-      toolBarRender={() => [
-        <Select<InboxSort>
-          key="sort"
-          className="inbox-sort-select"
-          aria-label="消息排序"
-          value={sort}
-          options={sortOptions}
-          onChange={changeSort}
-        />,
-        <Button key="read-all" disabled={!unreadTotal || read.isPending} onClick={openConfirmAll}>全部标为已读</Button>,
-      ]}
-      rowSelection={{
-        selectedRowKeys: selected,
-        onChange: keys => setSelected(keys.map(String)),
-      }}
-      tableAlertRender={({ selectedRowKeys }) => <span>
-        已选择 <strong>{selectedRowKeys.length}</strong> 条消息
-      </span>}
-      tableAlertOptionRender={({ onCleanSelected }) => [
-        <Button key="mark" type="primary" size="small" disabled={read.isPending} onClick={() => setConfirmBatch(true)}>标为已读</Button>,
-        <Button key="clear" type="text" size="small" onClick={onCleanSelected}>取消选择</Button>,
-      ]}
-      headerTitle={<Space size={10}>
-        <span>消息列表</span>
-        {inbox.data && !inbox.isError && <Tag variant="filled" color="blue">共 {inbox.data.total} 条</Tag>}
-      </Space>}
-      pagination={{
-        current: currentPage,
-        pageSize,
-        total: inbox.data?.total ?? 0,
-        showSizeChanger: false,
-        onChange: next => { setPage(next); setSelected([]); setNotice(''); resetDetail() },
-      }}
-      locale={{
-        emptyText: inbox.isError ? '读取消息失败，请点击上方重试'
-          : inbox.isPending ? '正在读取消息…'
-            : filters.unread ? '当前仅看未读，切换到全部消息可查看已读记录。'
-              : filters.category || filters.from || filters.to ? '暂无符合条件的消息'
-                : '收到的通知会显示在这里。',
-      }}
-    />
-    <Modal
-      open={confirmBoundary !== null}
-      title="将本人全部消息标为已读？"
-      okText="确认标为已读"
-      cancelText="取消"
-      onCancel={() => setConfirmBoundary(null)}
-      onOk={() => {
-        const boundary = confirmBoundary
-        setConfirmBoundary(null)
-        if (boundary) void markAll(boundary)
-      }}
-    >
-      <p>此操作覆盖本人全部 {confirmBoundary?.unread ?? 0} 条未读消息，包含其他类别，不受当前筛选影响。</p>
-    </Modal>
-    <Modal
-      open={confirmBatch}
-      title="将选中消息标为已读？"
-      okText="确认标为已读"
-      cancelText="取消"
-      onCancel={() => setConfirmBatch(false)}
-      onOk={() => void markSelected()}
-    >
-      <p>仅处理当前账号选中的 {selected.length} 条消息，不影响其他消息或其他账号；重复提交不会产生额外变化。</p>
-    </Modal>
-  </section>
+          </div>
+
+          <div className="inbox-list-body">
+            {inbox.isPending ? (
+              <div className="inbox-empty-state" aria-busy="true">
+                <Spin />
+                <p>正在读取消息…</p>
+              </div>
+            ) : inbox.isError ? (
+              <div className="inbox-empty-state">
+                <p>读取消息失败，请点击上方重试</p>
+              </div>
+            ) : items.length === 0 ? (
+              <div className="inbox-empty-state">
+                <BellOutlined className="inbox-empty-state__icon" aria-hidden="true" />
+                <p>
+                  {filters.unread
+                    ? '当前仅看未读，关闭「仅看未读」可查看已读记录。'
+                    : filters.category || filters.from || filters.to
+                      ? '暂无符合条件的消息'
+                      : '收到的通知会显示在这里。'}
+                </p>
+                {(filters.unread || filters.category || filters.from || filters.to) && (
+                  <Button size="small" onClick={() => applyFilters(emptyFilters)}>
+                    查看全部消息
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <ul className="inbox-list" aria-label="消息列表">
+                {items.map(item => {
+                  const view = presentNotification(item)
+                  const isActive = detailItem?.id === item.id
+                  const isSelected = selected.includes(item.id)
+                  return (
+                    <li
+                      key={item.id}
+                      className={[
+                        'inbox-card',
+                        `inbox-card--tone-${view.tone}`,
+                        item.read ? 'inbox-card--read' : 'inbox-card--unread',
+                        isActive ? 'inbox-card--active' : '',
+                        isSelected ? 'inbox-card--selected' : '',
+                      ].filter(Boolean).join(' ')}
+                    >
+                      <div className="inbox-card__select">
+                        <Checkbox
+                          checked={isSelected}
+                          aria-label={`选择消息：${view.title}`}
+                          onChange={event => toggleSelectOne(item.id, event.target.checked)}
+                        />
+                      </div>
+
+                      <div
+                        className="inbox-card__main"
+                        onClick={event => {
+                          const target = event.target as HTMLElement
+                          if (target.closest('button, a, input, label')) return
+                          const trigger = event.currentTarget.querySelector<HTMLElement>('.inbox-card__open')
+                          openDetail(item, trigger)
+                        }}
+                      >
+                        <div className="inbox-card__top">
+                          <div className="inbox-card__badges">
+                            <span className={`inbox-tone-icon inbox-tone-icon--${view.tone}`}>
+                              {toneIcon(item.category, view.tone, item.eventStatus)}
+                            </span>
+                            <span className={`inbox-badge inbox-badge--${view.tone}`}>{view.badgeLabel}</span>
+                            {!item.read && <span className="inbox-unread-dot" aria-label="未读" title="未读" />}
+                          </div>
+                          <time
+                            className="inbox-card__time"
+                            dateTime={item.createdAt}
+                            title={`${formatFullTime(item.createdAt)}（北京时间）`}
+                          >
+                            {formatRelativeTime(item.createdAt)}
+                          </time>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="inbox-card__open"
+                          onClick={event => {
+                            event.stopPropagation()
+                            openDetail(item, event.currentTarget)
+                          }}
+                        >
+                          {view.title}
+                        </button>
+
+                        {view.summary && <p className="inbox-card__summary">{view.summary}</p>}
+
+                        <div className="inbox-card__footer">
+                          <div className="inbox-card__highlights">
+                            {view.highlights.map((chip, idx) => (
+                              <span
+                                key={idx}
+                                className={`inbox-chip${chip.tone ? ` inbox-chip--${chip.tone}` : ''}`}
+                              >
+                                {chip.label}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="inbox-card__quick-actions">
+                            {item.read ? (
+                              <button
+                                type="button"
+                                className="inbox-quick-btn"
+                                disabled={mutating}
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  void handleMarkOneUnread(item.id)
+                                }}
+                              >
+                                <MailOutlined aria-hidden="true" />
+                                <span>标为未读</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="inbox-quick-btn inbox-quick-btn--primary"
+                                disabled={mutating}
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  void handleMarkOneRead(item.id)
+                                }}
+                              >
+                                <CheckOutlined aria-hidden="true" />
+                                <span>标为已读</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+
+          {inbox.data && inbox.data.total > pageSize && (
+            <div className="inbox-list-pagination">
+              <Pagination
+                size="small"
+                current={currentPage}
+                pageSize={pageSize}
+                total={inbox.data.total}
+                showSizeChanger={false}
+                onChange={next => {
+                  setPage(next)
+                  setSelected([])
+                  setNotice('')
+                  resetDetail()
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="inbox-detail-pane">
+          {detailItem && detailModel ? (
+            <aside
+              ref={detailRef}
+              className={`inbox-detail inbox-detail--tone-${detailModel.tone}`}
+              role="region"
+              aria-label="消息详情"
+              tabIndex={-1}
+            >
+              <div className="inbox-detail__head">
+                <div className="inbox-detail__head-left">
+                  <Button
+                    type="text"
+                    size="small"
+                    className="inbox-detail__back-mobile"
+                    icon={<ArrowLeftOutlined aria-hidden="true" />}
+                    onClick={closeDetail}
+                  >
+                    返回列表
+                  </Button>
+                  <span className={`inbox-tone-icon inbox-tone-icon--${detailModel.tone}`}>
+                    {toneIcon(detailItem.category, detailModel.tone, detailItem.eventStatus)}
+                  </span>
+                  <span className={`inbox-badge inbox-badge--${detailModel.tone}`}>{detailModel.badgeLabel}</span>
+                  <span className={`inbox-detail__read-state${detailItem.read ? '' : ' inbox-detail__read-state--unread'}`}>
+                    {detailItem.read ? '已读' : '未读'}
+                  </span>
+                </div>
+                <Tooltip title="关闭详情 (Esc)">
+                  <Button
+                    type="text"
+                    size="small"
+                    className="inbox-detail__close"
+                    aria-label="关闭详情"
+                    icon={<CloseOutlined aria-hidden="true" />}
+                    onClick={closeDetail}
+                  />
+                </Tooltip>
+              </div>
+
+              <article key={detailItem.id} className="inbox-detail__article">
+                <h3 className="inbox-detail__title">{detailModel.title}</h3>
+                <div className="inbox-detail__meta">
+                  <span>{detailModel.categoryLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <time dateTime={detailItem.createdAt}>
+                    {formatFullTime(detailItem.createdAt)}（北京时间）
+                  </time>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatRelativeTime(detailItem.createdAt)}</span>
+                </div>
+
+                <p className="inbox-detail__lead">{detailModel.lead}</p>
+
+                {detailModel.fields.length > 0 && (
+                  <dl className="inbox-detail__fields">
+                    {detailModel.fields.map((field, index) => (
+                      <div
+                        key={index}
+                        className={`inbox-detail__field${field.wide ? ' inbox-detail__field--wide' : ''}`}
+                      >
+                        <dt>{field.label}</dt>
+                        <dd>
+                          {field.before !== undefined && field.after !== undefined ? (
+                            <span className="inbox-diff">
+                              <span className="inbox-diff__before">{field.before}</span>
+                              <span className="inbox-diff__arrow" aria-hidden="true">→</span>
+                              <span className="inbox-diff__after">{field.after}</span>
+                            </span>
+                          ) : (
+                            field.value
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+
+                {detailModel.callout && (
+                  <div className="inbox-detail__callout" role="note">
+                    <ExclamationCircleOutlined aria-hidden="true" />
+                    <span>{detailModel.callout}</span>
+                  </div>
+                )}
+              </article>
+
+              <footer className="inbox-detail__foot">
+                <div className="inbox-detail__foot-left">
+                  {detailItem.read ? (
+                    <Button
+                      icon={<MailOutlined aria-hidden="true" />}
+                      loading={markUnread.isPending}
+                      disabled={mutating}
+                      onClick={() => void handleMarkOneUnread(detailItem.id)}
+                    >
+                      标为未读
+                    </Button>
+                  ) : (
+                    <Button
+                      type={detailModel.actions.length > 0 ? 'default' : 'primary'}
+                      icon={<CheckOutlined aria-hidden="true" />}
+                      loading={markRead.isPending}
+                      disabled={mutating}
+                      onClick={() => void handleMarkOneRead(detailItem.id)}
+                    >
+                      标为已读
+                    </Button>
+                  )}
+                </div>
+
+                {detailModel.actions.length > 0 && (
+                  <div className="inbox-detail__foot-right">
+                    {detailModel.actions.map((action, index) => (
+                      <Link
+                        key={`${action.to}-${index}`}
+                        to={action.to}
+                        state={action.state}
+                        className={`inbox-action-link${action.primary ? ' inbox-action-link--primary' : ''}`}
+                      >
+                        <span>{action.label}</span>
+                        <RightOutlined aria-hidden="true" />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </footer>
+            </aside>
+          ) : (
+            <div className="inbox-detail-placeholder">
+              <div className="inbox-detail-placeholder__icon">
+                <BellOutlined aria-hidden="true" />
+              </div>
+              <h4>选择左侧消息查看完整内容</h4>
+              <p>阅读详情不会自动消除未读状态，核对完成后可随时手动标为已读或标回未读。</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
 }

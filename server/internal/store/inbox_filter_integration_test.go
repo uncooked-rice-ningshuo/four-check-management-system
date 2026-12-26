@@ -136,4 +136,26 @@ func TestInboxFilterSortAndBatchPostgres(t *testing.T) {
 			t.Fatalf("未读优先排序错误：%+v", unreadFirst.Items)
 		}
 	})
+
+	t.Run("单条与批量恢复未读限定本人且幂等", func(t *testing.T) {
+		found, changed, err := db.UnreadInboxBatch(ctx, owner.String(), []int64{idEarly, foreign})
+		if err != nil || found || changed != 0 {
+			t.Fatalf("混入他人编号应原子失败：found=%v changed=%d err=%v", found, changed, err)
+		}
+		found, changed, err = db.UnreadInboxDetailed(ctx, owner.String(), idEarly)
+		if err != nil || !found || changed != 1 {
+			t.Fatalf("单条标未读失败：found=%v changed=%d err=%v", found, changed, err)
+		}
+		found, changed, err = db.UnreadInboxDetailed(ctx, owner.String(), idEarly)
+		if err != nil || !found || changed != 0 {
+			t.Fatalf("重复标未读应幂等：found=%v changed=%d err=%v", found, changed, err)
+		}
+		found, changed, err = db.UnreadInboxBatch(ctx, owner.String(), []int64{idEarly, idA})
+		if err != nil || !found || changed != 1 {
+			t.Fatalf("批量标未读应只变更已读项：found=%v changed=%d err=%v", found, changed, err)
+		}
+		if page(inbox.PageFilter{Page: 1, Size: 20}).Unread != 3 {
+			t.Fatal("恢复未读后未读数应回到 3 条")
+		}
+	})
 }

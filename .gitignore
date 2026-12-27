@@ -9,6 +9,7 @@ apps/web/midscene_run/
 apps/web/vite.config.js
 apps/web/vite.config.d.ts
 apps/student/node_modules/
+apps/student/.vite/
 apps/student/dist/
 apps/student/*.tsbuildinfo
 apps/student/.env*

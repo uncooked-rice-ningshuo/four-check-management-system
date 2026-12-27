@@ -127,13 +127,14 @@ type ZeroReceiptScopeStatus struct {
 }
 
 type ViewAccess struct {
-	MobileOnly         bool
-	ConfirmedOnly      bool
-	ActorID            string
-	Unrestricted       bool
-	IsMember           bool
-	MemberDepartmentID string
-	Permissions        []permission.EffectivePermission
+	MemberDepartmentIDs []string
+	MobileOnly          bool
+	ConfirmedOnly       bool
+	ActorID             string
+	Unrestricted        bool
+	IsMember            bool
+	MemberDepartmentID  string
+	Permissions         []permission.EffectivePermission
 }
 
 type Actor struct {
@@ -425,6 +426,7 @@ func (s *Service) viewAccess(ctx context.Context, actor Actor) (ViewAccess, erro
 		access.Permissions = effective.Permissions
 		if effective.SystemRole == permission.SystemRoleMember {
 			access.IsMember = true
+			access.MemberDepartmentIDs = effective.DepartmentIDs
 			access.MemberDepartmentID = effective.PrimaryDepartmentID
 		}
 	}

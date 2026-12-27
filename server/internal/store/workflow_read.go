@@ -51,6 +51,10 @@ func submissionVisibilitySQL(access workflow.ViewAccess, args *[]any) string {
 	if access.MobileOnly {
 		*args = append(*args, access.ActorID)
 		prefix += mobileBatch(fmt.Sprintf("$%d", len(*args))) + " AND "
+		if access.IsMember && !access.Unrestricted {
+			*args = append(*args, access.MemberDepartmentIDs)
+			prefix += fmt.Sprintf("ds.department_id::text=ANY($%d::text[]) AND ", len(*args))
+		}
 	}
 	return prefix + `CASE WHEN ds.submission_kind='ZERO_RECORD' THEN cardinality(rev.record_ids)=0 AND ` + cell + `
 	ELSE cardinality(rev.record_ids)=(SELECT count(*) FROM inspection_records existing

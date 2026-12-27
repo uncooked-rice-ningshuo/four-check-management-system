@@ -17,6 +17,12 @@ async function capture(name) {
   if (!process.env.MOBILE_SCREENSHOTS) return
   await page.screenshot({path:process.env.MOBILE_SCREENSHOTS+'/'+name+'.png',animations:'disabled',fullPage:!['blank','work-320'].includes(name) && !(await page.getByRole('dialog').count())})
 }
+async function narrowList(name){
+  await page.setViewportSize({width:320,height:640})
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && Array.from(document.querySelectorAll('.inspection-list li')).every(el=>el.scrollWidth<=el.clientWidth+1)))
+  await capture(name+'-320')
+  await page.setViewportSize({width:393,height:852})
+}
 let dirtyPrompts=0
 page.on('dialog',dialog=>{
   if(dialog.message().includes('尚未保存'))dirtyPrompts++
@@ -43,10 +49,14 @@ const department='10000000-0000-0000-0000-000000000002'
 const scope = async (submit,week='04')=>{
   await click('筛选')
   const sheet=page.getByRole('dialog')
-  for (const value of [fixture('03'),fixture(week),...(submit?[department]:[])]){
+  for (const value of [fixture('03'),fixture(week),]){
     await sheet.locator('button[value="'+value+'"]').click()
   }
-  if(submit){await page.getByRole('button',{name:'选择班级（选填）'}).waitFor();await capture('filters')}
+  if(submit){
+    await sheet.getByText(/提交去向/).first().waitFor()
+    const choice=sheet.locator('button[value="'+department+'"]')
+    if(await choice.count())await choice.click()
+    await page.getByRole('button',{name:'选择班级（选填）'}).waitFor();await capture('filters')}
   await click('查看结果')
 }
 const mobile='/api/v1/mobile/'
@@ -158,6 +168,50 @@ try {
   await tab('工作台').click({trial:true})
   await capture('work-320')
   await page.setViewportSize({width:393,height:852})
+  step='current week defaults'
+  let currentWeek={semesterId:fixture('03'),id:fixture('15'),weekNo:2}
+  await page.route('**/mobile/me',async route=>{
+    const response=await route.fetch()
+    await route.fulfill({response,json:{...await response.json(),currentWeek}})
+  })
+  const newEntry=url+'/m/types/'+types[0].code+'/new'
+  await page.goto(newEntry)
+  await button('选择录入周次').getByText(/第2周/).waitFor()
+  assert.match(await button('选择录入学期').innerText(),/Fixture/)
+  await capture('default-week')
+  await click('返回')
+  await button('返回工作台').waitFor()
+  await button('筛选').getByText('第2周').waitFor()
+  await click('筛选')
+  await click('重置')
+  const unrestricted=page.waitForResponse(r=>r.url().includes('/mobile/inspections?')&&!r.url().includes('semesterId')&&!r.url().includes('weekId'))
+  await click('查看结果')
+  assert.ok((await unrestricted).ok())
+  await button('筛选').getByText('全部学期').waitFor()
+  await click('录入记录')
+  await pick('录入周次',fixture('04'))
+  await refocus(/mobile\/me$/)
+  assert.match(await button('选择录入周次').innerText(),/第1周/)
+  await click('返回')
+  await click('放弃并离开')
+  currentWeek={...currentWeek,id:fixture('99')}
+  await page.goto(newEntry)
+  await button('选择录入周次').getByText('请选择').waitFor()
+  assert.ok(await button('选择检查日期').isDisabled())
+  currentWeek=null
+  let activeTerm=true
+  await page.route('**/mobile/context-options?**',async route=>{
+    if(new URL(route.request().url()).searchParams.get('kind')!=='semesters')return route.continue()
+    const response=await route.fetch()
+    const data=await response.json()
+    for(const item of data.items)item.currentSemester=activeTerm&&item.id===fixture('03')
+    await route.fulfill({response,json:data})
+  })
+  await page.goto(newEntry)
+  await button('选择录入学期').getByText(/Fixture/).waitFor()
+  await button('选择录入周次').getByText('请选择').waitFor()
+  activeTerm=false
+  console.log('Mobile browser current week, manual override and unavailable week PASS')
   for(const [idx,type] of types.entries()){
     const open=async action=>{
       await page.goto(url+'/m/work')
@@ -411,12 +465,12 @@ try {
       await page.getByText('暂无检查记录').waitFor()
       await capture('empty')
       await scope(false)
-      await button('查看').first().waitFor()
-      await capture('records')
-      await click('查看')
+      await button(/^查看记录/).first().waitFor()
+      await capture('records');await narrowList('records')
+      await click(/^查看记录/)
       await click('返回我的记录')
-      await button('查看').first().waitFor()
-      assert.ok(await button('查看').first().evaluate(e=>e===document.activeElement))
+      await button(/^查看记录/).first().waitFor()
+      assert.ok(await button(/^查看记录/).first().evaluate(e=>e===document.activeElement))
     }
     await open('待提交')
     await scope(true)
@@ -435,7 +489,13 @@ try {
     step='candidate'
     await page.getByRole('checkbox').first().check()
     if(!idx){
-      await capture('select')
+      await capture('select');await narrowList('select')
+      await click('查看详情')
+      await page.getByRole('heading',{name:'记录详情'}).waitFor()
+      await page.getByText('检查日期',{exact:true}).waitFor()
+      await capture('candidate-detail')
+      await click('返回待提交')
+      assert.ok(await page.getByRole('checkbox').first().isChecked())
       await click('我的记录')
       await click('取消')
       assert.ok(await page.getByRole('checkbox').first().isChecked())
@@ -465,7 +525,7 @@ try {
     const openBatch=async()=>{
       await open('我的提交')
       await scope(false)
-      if(!idx){await button(/查看批次.*已退回/).first().waitFor();await capture('batches')}
+      if(!idx){await button(/查看批次.*已退回/).first().waitFor();await capture('batches');await narrowList('batches')}
       await click(/查看批次.*已退回/)
     }
     await openBatch()
@@ -473,7 +533,7 @@ try {
       await page.reload()
       await page.getByRole('heading',{name:'提交详情'}).waitFor()
     }
-    if(!idx){await button('编辑').waitFor();await capture('returned')}
+    if(!idx){await button('编辑').waitFor();await page.getByText('首次提交').waitFor();assert.equal(await page.locator('.readout details').count(),0);await capture('returned')}
     await click('编辑')
     await page.getByLabel('修改原因').fill('核对修订')
     if(!idx)await capture('edit')

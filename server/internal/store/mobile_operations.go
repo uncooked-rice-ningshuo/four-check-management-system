@@ -61,7 +61,7 @@ func (p *Postgres) QueryMobileOperation(ctx context.Context, s mobile.Session, k
 			sql += " AND " + confirmedInspectionSQL
 		}
 	} else {
-		access := workflow.ViewAccess{ActorID: s.ActorID, MobileOnly: true, Unrestricted: admin, IsMember: effective.SystemRole == permission.SystemRoleMember, Permissions: effective.Permissions, ConfirmedOnly: !admin && effective.ConfirmedInspectionsOnly}
+		access := workflow.ViewAccess{ActorID: s.ActorID, MemberDepartmentIDs: effective.DepartmentIDs, MobileOnly: true, Unrestricted: admin, IsMember: effective.SystemRole == permission.SystemRoleMember, Permissions: effective.Permissions, ConfirmedOnly: !admin && effective.ConfirmedInspectionsOnly}
 		sql = "SELECT EXISTS(SELECT 1 " + submissionTables + " WHERE ds.id=$1 AND " + submissionVisibilitySQL(access, &args)
 	}
 	var visible bool

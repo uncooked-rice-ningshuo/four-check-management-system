@@ -46,21 +46,21 @@ export function TaskHeader({
         backLabel="返回工作台"
         onBack={() => switchTask('work')}
         disabled={disabled}
+        action={
+          type.canEnter && (
+            <button
+              className="entry-link"
+              aria-label="录入记录"
+              disabled={disabled}
+              data-return-key={rememberEntry['data-return-key']}
+              onClick={() => switchTask('new')}
+            >
+              <Icon name="edit" />
+              录入
+            </button>
+          )
+        }
       />
-      {type.canEnter && (
-        <button
-          className="entry-banner"
-          aria-label="录入记录"
-          disabled={disabled}
-          data-return-key={rememberEntry['data-return-key']}
-          onClick={() => switchTask('new')}
-        >
-          <span>
-            <Icon name="edit" />
-            录入记录
-          </span>
-        </button>
-      )}
       {tasks.length > 0 && (
         <nav className="task-tabs" aria-label="记录和送审">
           {tasks.map((task) => (

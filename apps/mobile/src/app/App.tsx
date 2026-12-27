@@ -50,7 +50,10 @@ async function getMobileMe(): Promise<MobileMe> {
     ) ||
     !(
       value.currentWeek === null ||
-      (value.currentWeek && typeof value.currentWeek.weekNo === 'number')
+      (value.currentWeek &&
+        typeof value.currentWeek.id === 'string' &&
+        typeof value.currentWeek.semesterId === 'string' &&
+        typeof value.currentWeek.weekNo === 'number')
     )
   )
     throw new ApiError(502, 'INVALID_RESPONSE', '工作范围数据不完整，请重试。')
@@ -284,6 +287,7 @@ function Home() {
           {listMode && listAllowed && (
             <div hidden={!!recordId}>
               <Lists
+                currentWeek={currentScope.currentWeek}
                 key={type.id + ':' + listMode}
                 editing={!!recordId}
                 type={type}
@@ -300,7 +304,8 @@ function Home() {
           )}
           {page === 'new' && type.canEnter && (
             <Entry
-              key="new"
+              key={type.id + ':new'}
+              currentWeek={currentScope.currentWeek}
               type={type}
               isSuperAdmin={currentScope.isSuperAdmin || currentScope.systemRole === 'ADMIN'}
               onView={(id) => navigate(`${base}/records?detail=${encodeURIComponent(id)}`)}

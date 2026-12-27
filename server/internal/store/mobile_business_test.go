@@ -310,6 +310,13 @@ func testMobileMemberRouting(t *testing.T, cross bool) {
 	if _, e := service.Detail(ctx, batchActor, r.ResourceID); e != nil {
 		t.Fatal("Excel batch", e)
 	}
+	restricted := workflow.ViewAccess{ActorID: s.ActorID, MobileOnly: true, IsMember: true, MemberDepartmentIDs: []string{uuid.NewString()}, Permissions: []permission.EffectivePermission{{Action: permission.ActionInspectionView, Effect: permission.EffectAllow}}}
+	if list, err := db.ListDepartmentBatches(ctx, restricted, workflow.ListQuery{Page: 1, PageSize: 20}); err != nil || list.Total != 0 {
+		t.Fatalf("out-of-scope batch list: %d %v", list.Total, err)
+	}
+	if _, err := db.GetDepartmentBatch(ctx, restricted, r.ResourceID); !errors.Is(err, workflow.ErrSubmissionMissing) {
+		t.Fatalf("out-of-scope batch: %v", err)
+	}
 	returned, e := service.Decide(ctx, workflow.Actor{ID: other, IsSuperAdmin: true}, r.ResourceID, workflow.Return, workflow.DecisionInput{Version: r.RowVersion, Reason: "核对"}, audit.Metadata{})
 	if e != nil {
 		t.Fatal(e)
@@ -436,6 +443,23 @@ func TestMobileConfiguredOptions(t *testing.T) {
 	}
 	service := inspection.NewContextOptionService(db, permission.NewService(db))
 	actor := inspection.ManualActor{ID: s.ActorID, IsSuperAdmin: true, MobileOnly: true}
+	// A department grant without a narrower role scope must not enumerate other departments.
+	const onlyDept = "10000000-0000-0000-0000-000000000002"
+	view := inspection.MutationAccess{ActorID: s.ActorID, MobileOnly: true, EntryDepartmentIDs: []string{onlyDept}, Permissions: []permission.EffectivePermission{{Action: permission.ActionInspectionView, Effect: permission.EffectAllow, SourceDepartmentID: onlyDept}}}
+	opts, e := db.ListContextOptions(ctx, inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: "view", Kind: "departments", Page: 1, PageSize: 20}, view)
+	if e != nil || len(opts.Items) != 1 || opts.Items[0].ID != onlyDept {
+		t.Fatalf("single department options %d: %v", len(opts.Items), e)
+	}
+	semesterPage, e := service.ContextOptions(ctx, actor, inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: "view", Kind: "semesters"})
+	if e != nil || len(semesterPage.Items) == 0 {
+		t.Fatalf("semester options: %v", e)
+	}
+	for _, item := range semesterPage.Items {
+		var active bool
+		if e = db.Pool.QueryRow(ctx, "SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date BETWEEN start_date AND end_date FROM semesters WHERE id=$1", item.ID).Scan(&active); e != nil || active != item.CurrentSemester {
+			t.Fatalf("semester eligibility %v", e)
+		}
+	}
 	const emptyWeek = "b0000000-0000-0000-0000-000000000027"
 	for _, purpose := range []string{"entry", "view", "submit"} {
 		q := inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: purpose, Kind: "weeks", SemesterID: rf("03")}

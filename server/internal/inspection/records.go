@@ -188,7 +188,7 @@ func (s *RecordService) access(ctx context.Context, a ManualActor) (MutationAcce
 	result.RestrictReadDepartment = false
 	result.ReadDepartmentID = p.PrimaryDepartmentID
 	if p.SystemRole == permission.SystemRoleMember {
-		result.EntryDepartmentIDs = p.DepartmentIDs
+		result.EntryDepartmentIDs = append([]string{}, p.DepartmentIDs...)
 	}
 	result.Permissions = p.Permissions
 	return result, err

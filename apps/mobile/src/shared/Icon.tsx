@@ -1,4 +1,5 @@
 const paths = {
+  pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   calendar: 'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M9 15l2 2 4-4',
   close: 'M6 6l12 12M6 18 18 6',
   filter:

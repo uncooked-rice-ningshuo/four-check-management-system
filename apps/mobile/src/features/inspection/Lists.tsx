@@ -1,3 +1,4 @@
+import { Overview, RecordReadout, Status, Summary } from './Readout'
 import { TaskHeader } from './TaskHeader'
 import { ListState } from '../../shared/ListState'
 import { ConfirmSheet } from '../../shared/Sheet'
@@ -14,6 +15,7 @@ import {
   page as validatePage,
   record as validateRecord,
 } from './validate'
+import { useListFilters } from './useListFilters'
 import { FilterSheet, type Filters } from './Filters'
 import { queryString } from './optionsApi'
 import { Recovery } from './Recovery'
@@ -63,60 +65,8 @@ type Batch = {
     records: BatchRecord[]
   }[]
 }
-const resultNames: Record<string, string> = {
-  EXCELLENT: '优秀',
-  QUALIFIED: '合格',
-  UNQUALIFIED: '不合格',
-}
-const states: Record<string, string> = {
-  DRAFT: '草稿',
-  PENDING_REVIEW: '待审核',
-  RETURNED: '已退回',
-  CONFIRMED: '已确认',
-  LOCKED: '已锁定',
-}
-function BatchSummary({ item }: { item: BatchRecord }) {
-  return (
-    <span className="record-summary">
-      <strong>{item.studentName || '检查记录'}</strong>
-      <span>
-        {[
-          item.className,
-          item.date,
-          item.objectName,
-          item.courseName,
-          item.period,
-          resultNames[item.result] ?? item.result,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-    </span>
-  )
-}
-function Summary({ item }: { item: RecordItem }) {
-  const fields = [
-    item.className,
-    item.details.date,
-    item.currentDormitoryName,
-    item.currentClassroomName,
-    item.currentCourseName,
-    item.details.period,
-    typeof item.details.result === 'string'
-      ? (resultNames[item.details.result] ?? item.details.result)
-      : '',
-  ].filter((x) => typeof x === 'string' && x)
-  return (
-    <span className="record-summary">
-      <strong>{item.studentName || '检查记录'}</strong>
-      <span className="state" data-status={item.status}>
-        {states[item.status] ?? item.status}
-      </span>
-      <span>{fields.join(' · ')}</span>
-    </span>
-  )
-}
 export function Lists({
+  currentWeek,
   rememberEntry,
   editing,
   type,
@@ -124,6 +74,7 @@ export function Lists({
   onBack,
   onEdit,
 }: {
+  currentWeek?: { id: string; semesterId: string } | null
   rememberEntry: ReturnType<ReturnType<typeof useReturnFocus>>
   editing: boolean
   type: InspectionType
@@ -132,7 +83,12 @@ export function Lists({
   onEdit: (item: RecordItem) => void
 }) {
   const [confirming, setConfirming] = useState<'submit' | 'resubmit' | null>(null)
-  const [filters, setFilters] = useState<Filters>({})
+  const {
+    filters,
+    setFilters,
+    initialized,
+    error: calendarError,
+  } = useListFilters(type.code, mode, type.canView, currentWeek)
   const semesterId = filters.semester?.id ?? '',
     weekId = filters.week?.id ?? '',
     departmentId = filters.department?.id ?? ''
@@ -146,6 +102,7 @@ export function Lists({
   const [search, setSearch] = useState(''),
     [keyword, setKeyword] = useState(''),
     [invalid, setInvalid] = useState<string[]>([])
+  const [visibleRows, showRows] = useState(5)
   const [params, setParams] = useSearchParams()
   const batchId = params.get('batch') ?? '',
     detailId = params.get('detail') ?? ''
@@ -153,6 +110,7 @@ export function Lists({
     editing ? 'edit' : detailId ? 'detail' : batchId ? 'batch' : review ? 'review' : 'list',
   )
   const setBatchId = (id: string) => {
+    showRows(5)
     const next = new URLSearchParams(params)
     if (id) next.set('batch', id)
     else next.delete('batch')
@@ -174,8 +132,7 @@ export function Lists({
     departmentLabel = filters.department?.label
   const client = useQueryClient(),
     scope: Scope = { semesterId, weekId, departmentId, inspectionTypeId: type.id },
-    ready =
-      mode === 'submissions' || (!!semesterId && !!weekId && (mode !== 'submit' || !!departmentId))
+    ready = initialized && (mode !== 'submit' || (!!semesterId && !!weekId && !!departmentId))
   const query = useQuery({
     queryKey: ['mobile-list', mode, scope, page, keyword, filters.studentClass?.id],
     queryFn: async () => {
@@ -421,20 +378,20 @@ export function Lists({
             <button onClick={() => void detail.refetch()}>重试</button>
           </section>
         ) : (
-          <section className="panel">
-            <Summary item={detail.data} />
-            <p>备注：{String(detail.data.details.remark || '无')}</p>
-            <p>情况说明：{String(detail.data.details.description || '无')}</p>
+          <>
+            <RecordReadout type={type} item={detail.data} />
             {detail.data.canEdit && (
-              <button
-                className="primary"
-                {...returnFocus('edit-detail')}
-                onClick={() => onEdit(detail.data)}
-              >
-                编辑记录
-              </button>
+              <div className="save-bar">
+                <button
+                  className="primary"
+                  {...returnFocus('edit-detail')}
+                  onClick={() => onEdit(detail.data)}
+                >
+                  <Icon name="edit" /> 编辑记录
+                </button>
+              </div>
             )}
-          </section>
+          </>
         )}
       </>
     )
@@ -454,7 +411,7 @@ export function Lists({
             加载失败，请重试。 <button onClick={() => void batch.refetch()}>重试</button>
           </p>
         ) : (
-          <section className="panel">
+          <>
             {confirming === 'resubmit' && batch.data.status === 'RETURNED' && type.canSubmit && (
               <ConfirmSheet
                 title="重提原批次？"
@@ -467,63 +424,90 @@ export function Lists({
                 }}
               />
             )}
-            <span className="state" data-status={batch.data.status}>
-              {states[batch.data.status] ?? batch.data.status}
-            </span>
-            <p>提交去向：{batch.data.departmentName || '管理员通道'}</p>
+            <Overview
+              type={type}
+              badge={<Status value={batch.data.status} />}
+              rows={[
+                ['提交去向', batch.data.departmentName || '管理员通道'],
+                ['学期', batch.data.semesterName],
+                ['周次', batch.data.weekNo ? '第 ' + batch.data.weekNo + ' 周' : ''],
+                ['提交时间', batch.data.submittedAt?.replace('T', ' ').slice(0, 16)],
+              ]}
+            />
             {batch.data.returnReason && (
-              <p className="reason">退回原因：{batch.data.returnReason}</p>
+              <section className="panel correction">
+                <h2>退回原因</h2>
+                <div>{batch.data.returnReason}</div>
+              </section>
             )}
-            <h2>本批记录（{batch.data.records.length} 条）</h2>
-            <ul className="types">
-              {batch.data.records.map((r) => (
-                <li key={r.id}>
-                  <div>
-                    <BatchSummary item={r} />
-                    <span>
-                      {states[r.status] ?? r.status} · 版本 {r.rowVersion}
-                    </span>
-                  </div>
-                  {r.canEdit && (
-                    <button
-                      disabled={busy || !!pending}
-                      {...returnFocus('edit-' + r.id)}
-                      onClick={() => void editBatchRecord(r.id)}
-                    >
-                      编辑
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {batch.data.revisions?.map((r) => (
-              <details key={r.revisionNo}>
-                <summary>
-                  历史只读 · 第 {r.revisionNo} 次提交 ·{' '}
-                  {r.submittedAt.replace('T', ' ').slice(0, 16)} · {r.records.length} 条
-                </summary>
-                <ul className="types">
-                  {r.records.map((item, i) => (
-                    <li key={item.id || i}>
-                      <BatchSummary item={item} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
+            <section className="panel readout">
+              <h2>
+                <Icon name="records" />
+                本批记录（{batch.data.records.length} 条）
+              </h2>
+              <ol className="batch-items">
+                {batch.data.records.slice(0, visibleRows).map((r, i) => (
+                  <li key={r.id}>
+                    <span className="row-index">{String(i + 1).padStart(2, '0')}</span>
+                    <div>
+                      <Summary item={r} />
+                      {r.canEdit && (
+                        <button
+                          disabled={busy || !!pending}
+                          {...returnFocus('edit-' + r.id)}
+                          onClick={() => void editBatchRecord(r.id)}
+                        >
+                          编辑
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              {visibleRows < batch.data.records.length && (
+                <button className="more-items" onClick={() => showRows((n) => n + 10)}>
+                  展开更多（剩余 {batch.data.records.length - visibleRows} 条）
+                </button>
+              )}
+            </section>
+            {!!batch.data.revisions?.length && (
+              <section className="panel readout">
+                <h2>
+                  <Icon name="history" />
+                  提交时间线
+                </h2>
+                <ol className="submit-history">
+                  {[...batch.data.revisions]
+                    .sort((a, b) => b.revisionNo - a.revisionNo)
+                    .map((r) => (
+                      <li key={r.revisionNo}>
+                        <strong>
+                          {r.revisionNo === 1 ? '首次提交' : '第 ' + r.revisionNo + ' 次提交'}
+                        </strong>
+                        <span>{r.records.length} 条</span>
+                        <time dateTime={r.submittedAt}>
+                          {r.submittedAt.replace('T', ' ').slice(0, 16)}
+                        </time>
+                      </li>
+                    ))}
+                </ol>
+              </section>
+            )}
             {batch.data.status === 'RETURNED' && !type.canSubmit && (
               <p>当前不可重提，请到管理网页核对或联系管理员。</p>
             )}
             {batch.data.status === 'RETURNED' && type.canSubmit && (
-              <button
-                className="primary task-action"
-                disabled={busy || !!pending || !batch.data.records.length}
-                onClick={() => setConfirming('resubmit')}
-              >
-                核对并重提原批次
-              </button>
+              <div className="save-bar">
+                <button
+                  className="primary task-action"
+                  disabled={busy || !!pending || !batch.data.records.length}
+                  onClick={() => setConfirming('resubmit')}
+                >
+                  核对并重提原批次
+                </button>
+              </div>
             )}
-          </section>
+          </>
         )}
         {pending && <Recovery operation={pending} onDone={done} />}{' '}
         {message && <p role="status">{message}</p>}
@@ -550,7 +534,16 @@ export function Lists({
       )}
       {pending && <Recovery operation={pending} onDone={done} />}
       <fieldset disabled={!!pending || busy}>
-        {!review && (mode !== 'submissions' || type.canView) && (
+        {!review &&
+          !initialized &&
+          (calendarError ? (
+            <p role="alert">
+              加载范围失败 <button onClick={() => void calendarError.refetch()}>重试</button>
+            </p>
+          ) : (
+            <p role="status">加载中…</p>
+          ))}
+        {initialized && !review && (mode !== 'submissions' || type.canView) && (
           <FilterSheet
             initial={filters}
             mode={mode}
@@ -561,22 +554,21 @@ export function Lists({
         )}
         {message && <p role="status">{message}</p>}
         {mode === 'submit' && !review && ready && (
-          <div className="search">
-            <label>
-              搜索学生
-              <input
-                type="search"
-                enterKeyHint="search"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    setKeyword(search.trim())
-                    setPage(1)
-                  }
-                }}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+          <div className="search candidate-search">
+            <input
+              aria-label="搜索学生"
+              placeholder="搜索学生"
+              type="search"
+              enterKeyHint="search"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  setKeyword(search.trim())
+                  setPage(1)
+                }
+              }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
             <button
               type="button"
               onClick={() => {
@@ -589,7 +581,7 @@ export function Lists({
           </div>
         )}
         {review ? (
-          <section className="panel">
+          <>
             {confirming === 'submit' && verified && !pending && !busy && (
               <ConfirmSheet
                 title="确认提交？"
@@ -607,19 +599,30 @@ export function Lists({
                 }}
               />
             )}
-            <h2>确认送审 {selected.length} 条</h2>
-            <p>请核对所选记录、周期和去向。送审后记录将进入审核。</p>
-            <p>
-              {type.name} · {semesterLabel} · {weekLabel} · {departmentLabel}
-            </p>
-            <ul className="types">
-              {selected.map((r) => (
-                <li key={r.id}>
-                  <Summary item={r} />
-                </li>
-              ))}
-            </ul>
-            <div className="actions">
+            <Overview
+              type={type}
+              badge={<span className="state">待送审</span>}
+              rows={[
+                ['提交去向', departmentLabel],
+                ['学期', semesterLabel?.split(' / ').at(-1)],
+                ['周次', weekLabel],
+              ]}
+            />
+            <section className="panel readout">
+              <h2>
+                <Icon name="records" />
+                确认送审 {selected.length} 条
+              </h2>
+              <p>请核对所选记录、周期和去向。送审后记录将进入审核。</p>
+              <ul className="types">
+                {selected.map((r) => (
+                  <li key={r.id}>
+                    <Summary item={r} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <div className="save-bar">
               <button
                 className="primary"
                 disabled={!verified || busy || !!pending}
@@ -628,9 +631,9 @@ export function Lists({
                 确认送审
               </button>
             </div>
-          </section>
+          </>
         ) : ready ? (
-          <section className="panel">
+          <section className={query.data?.items.length ? 'results-panel' : 'panel results-panel'}>
             {query.isPending ? (
               <p role="status">正在加载…</p>
             ) : query.isError ? (
@@ -640,10 +643,13 @@ export function Lists({
             ) : (
               <>
                 {(query.data.total > 0 || selected.length > 0) && (
-                  <p>
-                    共 {query.data.total} 条
-                    {mode === 'submit' && `，已选 ${selected.length} 条（最多 100 条）`}
-                  </p>
+                  <div className="list-count">
+                    <span>
+                      {mode === 'submissions' ? '提交批次' : '检查记录'} · {query.data.total}{' '}
+                      {mode === 'submissions' ? '批' : '条'}
+                    </span>
+                    {mode === 'submit' && <span>已选 {selected.length} / 100</span>}
+                  </div>
                 )}
                 {query.data.items.length === 0 ? (
                   <ListState>
@@ -657,28 +663,33 @@ export function Lists({
                     <div>可以更换筛选条件再查看</div>
                   </ListState>
                 ) : (
-                  <ul className="types">
+                  <ul className="inspection-list">
                     {query.data.items.map((item) =>
                       mode === 'submissions' ? (
                         <li key={item.id}>
                           <button
-                            className="batch-row"
+                            className="open-row"
                             {...returnFocus(item.id)}
                             onClick={() => setBatchId(item.id)}
                           >
-                            <span>
-                              <strong>查看批次</strong>{' '}
-                              <span className="state" data-status={item.status}>
-                                {states[item.status] ?? item.status}
-                              </span>
-                              <span>
-                                {(item as Batch).semesterName || '学期'} 第{' '}
-                                {(item as Batch).weekNo ?? '—'} 周 ·{' '}
-                                {(item as Batch).departmentName || '管理员通道'} ·{' '}
-                                {(item as Batch).recordCount ?? '—'} 条
-                              </span>
+                            <span className="accessible-prefix">查看批次</span>
+                            <span className="summary-name">
+                              <strong>{(item as Batch).departmentName || '管理员通道'}</strong>
+                              <Status value={item.status} />
+                              <Icon name="next" />
                             </span>
-                            <Icon name="next" />
+                            <span className="batch-period">
+                              {(item as Batch).semesterName} · 第 {(item as Batch).weekNo} 周
+                            </span>
+                            <span className="batch-meta">
+                              <Icon name="records" />
+                              {(item as Batch).recordCount} 条记录
+                              {(item as Batch).submittedAt && (
+                                <span>
+                                  {(item as Batch).submittedAt?.replace('T', ' ').slice(0, 16)} 提交
+                                </span>
+                              )}
+                            </span>
                           </button>
                         </li>
                       ) : (
@@ -711,36 +722,36 @@ export function Lists({
                                   <Summary item={item as RecordItem} />
                                 )}
                               </label>
-                              {(item as RecordItem).canEdit && !invalid.includes(item.id) && (
-                                <button
-                                  disabled={busy || !!pending}
-                                  {...returnFocus('edit-' + item.id)}
-                                  onClick={() => onEdit(item as RecordItem)}
-                                >
-                                  编辑草稿
-                                </button>
-                              )}
-                              {type.canView && !invalid.includes(item.id) && (
-                                <button
-                                  {...returnFocus(item.id)}
-                                  onClick={() => setDetailId(item.id)}
-                                >
-                                  查看
-                                </button>
-                              )}
+                              <div className="row-actions">
+                                {' '}
+                                {(item as RecordItem).canEdit && !invalid.includes(item.id) && (
+                                  <button
+                                    disabled={busy || !!pending}
+                                    {...returnFocus('edit-' + item.id)}
+                                    onClick={() => onEdit(item as RecordItem)}
+                                  >
+                                    编辑草稿
+                                  </button>
+                                )}
+                                {type.canView && !invalid.includes(item.id) && (
+                                  <button
+                                    {...returnFocus(item.id)}
+                                    onClick={() => setDetailId(item.id)}
+                                  >
+                                    查看详情
+                                  </button>
+                                )}
+                              </div>{' '}
                             </>
                           ) : (
-                            <>
-                              <Summary item={item as RecordItem} />
-                              {
-                                <button
-                                  {...returnFocus(item.id)}
-                                  onClick={() => setDetailId(item.id)}
-                                >
-                                  查看
-                                </button>
-                              }
-                            </>
+                            <button
+                              className="open-row"
+                              {...returnFocus(item.id)}
+                              onClick={() => setDetailId(item.id)}
+                            >
+                              <span className="accessible-prefix">查看记录</span>
+                              <Summary item={item as RecordItem} navigable />
+                            </button>
                           )}
                         </li>
                       ),
@@ -796,15 +807,17 @@ export function Lists({
                 </ul>
               </details>
             )}
-            {mode === 'submit' && (
-              <button
-                className="primary"
-                disabled={!selected.length || invalid.length > 0 || busy || !!pending}
-                {...returnFocus('verify')}
-                onClick={() => void verify()}
-              >
-                核对所选记录
-              </button>
+            {mode === 'submit' && query.data && (query.data.total > 0 || selected.length > 0) && (
+              <div className="save-bar">
+                <button
+                  className="primary"
+                  disabled={!selected.length || invalid.length > 0 || busy || !!pending}
+                  {...returnFocus('verify')}
+                  onClick={() => void verify()}
+                >
+                  核对所选记录
+                </button>
+              </div>
             )}
           </section>
         ) : null}

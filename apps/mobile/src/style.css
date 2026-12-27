@@ -347,24 +347,10 @@ span {
   font-size: 1.45rem;
   margin: 5px 0 12px;
 }
-.office .batch-row {
-  width: 100%;
-  min-height: 62px;
-  padding: 10px 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: white;
-  border-radius: 0;
-  text-align: left;
-  color: inherit;
-}
-.batch-row svg,
 .person svg {
   flex: none;
   color: #175af4;
 }
-.batch-row svg,
 .person svg {
   margin-left: auto;
   color: #697d9d;
@@ -458,15 +444,13 @@ span {
 .success button {
   width: 100%;
 }
-.record-summary,
-.batch-row > span {
+.record-summary {
   display: block;
   flex: 1;
   min-width: 0;
   line-height: 1.65;
 }
 .record-summary > span:last-child,
-.batch-row > span > span:last-child,
 .types li > div > span:not(.record-summary) {
   display: block;
   color: #50617c;
@@ -701,9 +685,9 @@ strong + .state {
 }
 .office .filter-trigger {
   width: 100%;
-  min-height: 64px;
-  padding: 14px 16px;
-  background: white;
+  min-height: 48px;
+  padding: 2px 4px;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -735,8 +719,8 @@ strong + .state {
   display: flex;
   align-items: center;
   gap: 5px;
-  background: #edf4ff;
-  min-height: 40px;
+  background: white;
+  min-height: 44px;
   padding: 0 11px;
   border-radius: 12px;
   font-size: 0.9rem;
@@ -808,32 +792,32 @@ strong + .state {
   font-weight: 700;
   font-size: 1.24rem;
 }
-.office button.entry-banner {
-  display: flex;
+
+.office .page-bar.with-action {
+  grid-template-columns: minmax(78px, 1fr) auto minmax(78px, 1fr);
   align-items: center;
-  width: 100%;
-  min-height: 96px;
-  padding: 18px 20px;
-  border-radius: 16px;
-  background:
-    linear-gradient(96deg, #f4f9ff 5%, #edf6ffeb 36%, #e4f2ff24 80%),
-    url('./assets/campus.webp') right 68% / cover #dbedff;
 }
-.entry-banner span {
+.with-action button:first-child {
+  justify-self: start;
+  width: 44px;
+}
+.office .page-bar .entry-link {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 18px;
+  justify-self: end;
+  gap: 4px;
   min-height: 44px;
-  border-radius: 12px;
-  background: var(--mobile-primary);
-  color: white;
+  color: #104fdb;
+  font-size: 0.94rem;
   font-weight: 600;
+  border-radius: 22px;
+  padding-inline: 9px;
 }
-.entry-banner svg {
-  flex: none;
-  width: 20px;
+.office .entry-link svg {
+  transform: none;
+  width: 19px;
+  height: 19px;
 }
 .task-tabs {
   display: flex;
@@ -855,34 +839,4 @@ strong + .state {
   background: #e6efff;
   color: #104fd1;
   font-weight: 700;
-}
-.office .scope-start {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: clamp(25px, 5vh, 46px) 12px;
-  color: #516482;
-  font-size: 0.91rem;
-  line-height: 1.55;
-  font-weight: 400;
-  background: white;
-  border-radius: 20px;
-}
-.scope-start strong {
-  font-size: 1.09rem;
-  color: var(--mobile-heading);
-}
-.scope-start .check-art {
-  width: 56px;
-  margin-bottom: 8px;
-}
-.scope-start .filter-action {
-  margin-top: 12px;
-  min-height: 44px;
-  color: #114fcc;
-  font-weight: 600;
-  padding-inline: 22px;
-  border-radius: 23px;
 }

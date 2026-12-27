@@ -1,5 +1,5 @@
 import { InspectionDate } from './InspectionDate'
-import { groupQuery, weekDates } from './optionsApi'
+import { currentTerm, groupQuery, weekDates } from './optionsApi'
 import { PeriodRange } from './PeriodRange'
 import { ConfirmSheet } from '../../shared/Sheet'
 import { Picker } from '../../shared/Picker'
@@ -68,6 +68,7 @@ const first = (v: unknown) => (Array.isArray(v) && typeof v[0] === 'string' ? v[
 export function Entry({
   type,
   isSuperAdmin,
+  currentWeek,
   record: latest,
   reload,
   readFailed,
@@ -78,6 +79,7 @@ export function Entry({
   isSuperAdmin: boolean
   reload?: () => Promise<void>
   readFailed?: boolean
+  currentWeek?: { id: string; semesterId: string } | null
   record?: RecordItem
   onBack: () => void
   onView?: (id: string) => void
@@ -88,8 +90,9 @@ export function Entry({
   const [conflict, setConflict] = useState(false)
   const stale = !!record && (readFailed || conflict || record.rowVersion !== latest?.rowVersion)
   const initial = record?.details ?? {}
-  const [semesterId, setSemester] = useState(record?.semesterId ?? ''),
-    [weekId, setWeek] = useState(record?.weekId ?? ''),
+  // Snapshot the default once. A profile refresh must never reassign a draft.
+  const [chosenSemester, setSemester] = useState(record?.semesterId ?? currentWeek?.semesterId),
+    [chosenWeek, setWeek] = useState(record?.weekId ?? currentWeek?.id ?? ''),
     [departmentId, setDepartment] = useState(
       record?.departmentId ||
         (record?.attributionMode === 'ADMINISTRATOR' || (!record && isSuperAdmin) ? ADMIN : ''),
@@ -138,6 +141,16 @@ export function Entry({
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty, pending])
   const client = useQueryClient()
+  const context = { typeCode: type.code, purpose: 'entry', recordId: record?.id }
+  const semesters = useQuery(groupQuery({ ...context, kind: 'semesters' }, true))
+  if (chosenSemester === undefined && semesters.data)
+    setSemester(currentTerm(semesters.data)?.id ?? '')
+  const semesterId = semesters.data?.some((item) => item.id === chosenSemester)
+    ? (chosenSemester ?? '')
+    : ''
+  const weeks = useQuery(groupQuery({ ...context, kind: 'weeks', semesterId }, !!semesterId))
+  const weekId = semesterId && weeks.data?.some((item) => item.id === chosenWeek) ? chosenWeek : ''
+  const week = weekDates(weeks.data?.find((item) => item.id === weekId)?.label)
   const schedule = useQuery({
     queryKey: ['morning-schedule', weekId],
     queryFn: async () => {
@@ -166,9 +179,6 @@ export function Entry({
     inspectionTypeId: type.id,
     recordId: record?.id,
   }
-  const context = { typeCode: type.code, purpose: 'entry', recordId: record?.id }
-  const weeks = useQuery(groupQuery({ ...context, kind: 'weeks', semesterId }, !!semesterId))
-  const week = weekDates(weeks.data?.find((item) => item.id === weekId)?.label)
   const morning = type.code === 'MORNING_ATTENDANCE'
   const planned = morning ? schedule.data?.plannedDates : undefined
   const oldMulti =
@@ -381,19 +391,28 @@ export function Entry({
               <Icon name="calendar" />
               检查范围
             </h2>
-            <Choice
-              onPick={markDirty}
+            <Picker
               label="录入学期"
               value={semesterId}
-              onChange={(v) => {
-                setSemester(v)
+              items={semesters.data ?? []}
+              disabled={semesters.isPending || semesters.isError}
+              placeholder={
+                semesters.isPending ? '正在加载…' : semesters.isError ? '加载失败' : '请选择'
+              }
+              change={(item) => {
+                if (!item || item.id === semesterId) return
+                markDirty()
+                setSemester(item.id)
                 setWeek('')
                 setDepartment(!record && isSuperAdmin ? ADMIN : '')
                 clearDetails()
               }}
-              context
-              params={{ ...context, kind: 'semesters' }}
             />
+            {semesters.isError && (
+              <button type="button" onClick={() => void semesters.refetch()}>
+                重试加载学期
+              </button>
+            )}
             <Picker
               label="录入周次"
               value={weekId}
@@ -409,13 +428,14 @@ export function Entry({
                       : '请选择'
               }
               change={(item) => {
-                if (!item) return
+                if (!item || item.id === weekId) return
                 markDirty()
                 setWeek(item.id)
                 setDepartment(!record && isSuperAdmin ? ADMIN : '')
                 clearDetails()
               }}
             />
+            {!record && semesterId && !weekId && weeks.isSuccess && <p>请手动选择录入周次。</p>}
             {weeks.isError && (
               <button type="button" onClick={() => void weeks.refetch()}>
                 重试加载周次

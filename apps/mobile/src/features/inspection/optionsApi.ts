@@ -3,6 +3,7 @@ import { request } from '../../shared/api/session'
 export type Option = {
   id: string
   label: string
+  currentSemester?: boolean
   grade?: string
   majorName?: string
   facultyName?: string
@@ -35,7 +36,13 @@ export async function options(context: boolean, params: Params, keyword = ''): P
       typeof data.total !== 'number' ||
       !('page' in data) ||
       data.page !== page ||
-      !data.items.every((x) => x && typeof x.id === 'string' && typeof x.label === 'string')
+      !data.items.every(
+        (x) =>
+          x &&
+          typeof x.id === 'string' &&
+          typeof x.label === 'string' &&
+          (x.currentSemester === undefined || typeof x.currentSemester === 'boolean'),
+      )
     )
       throw new ApiError(502, 'INVALID_RESPONSE', '选项数据不完整，请重试。')
     result.push(...(data.items as Option[]))
@@ -68,4 +75,10 @@ export function weekDates(label?: string) {
   const parts = label?.match(/^(第\d+周)（(\d{4}-\d{2}-\d{2})—(\d{4}-\d{2}-\d{2})）$/)
   if (!parts || parts[2] > parts[3]) return
   return { name: parts[1], start: parts[2], end: parts[3] }
+}
+
+export function currentTerm(items: Option[], semesterId?: string) {
+  if (semesterId) return items.find((x) => x.id === semesterId)
+  const active = items.filter((x) => x.currentSemester)
+  return active.length === 1 ? active[0] : undefined
 }

@@ -2,7 +2,7 @@ import { Picker } from '../../shared/Picker'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Sheet } from '../../shared/Sheet'
-import { Icon, TypeIcon } from '../../shared/Icon'
+import { Icon } from '../../shared/Icon'
 import { classPath, groupQuery, weekDates, type Option } from './optionsApi'
 
 export type Filters = {
@@ -65,13 +65,16 @@ function Draft({
     weekId = draft.week?.id
   const semesters = useQuery(groupQuery({ ...context, kind: 'semesters' }, true))
   const weeks = useQuery(groupQuery({ ...context, kind: 'weeks', semesterId }, !!semesterId))
+  const showDepartments = mode !== 'submit' || !!weekId
   const departments = useQuery(
-    groupQuery({ ...context, kind: 'departments', semesterId, weekId }, !!weekId),
+    groupQuery({ ...context, kind: 'departments', semesterId, weekId }, showDepartments),
   )
-  const allowClass = mode !== 'submissions' && !!weekId && (mode !== 'submit' || !!draft.department)
+  const department =
+    mode === 'submit' && departments.data?.length === 1 ? departments.data[0] : draft.department
+  const allowClass = mode !== 'submissions' && !!weekId && (mode !== 'submit' || !!department)
   const classes = useQuery(
     groupQuery(
-      { ...context, kind: 'classes', semesterId, weekId, departmentId: draft.department?.id },
+      { ...context, kind: 'classes', semesterId, weekId, departmentId: department?.id },
       allowClass,
     ),
   )
@@ -79,7 +82,7 @@ function Draft({
     semesters,
     ...(allowClass ? [classes] : []),
     ...(semesterId ? [weeks] : []),
-    ...(weekId ? [departments] : []),
+    ...(showDepartments ? [departments] : []),
   ]
   const failed = groups.find((q) => q.isError)
   const loading = groups.some((q) => q.isPending)
@@ -87,22 +90,20 @@ function Draft({
     (!draft.studentClass || classes.data?.some((x) => x.id === draft.studentClass?.id)) &&
     (!semesterId || semesters.data?.some((x) => x.id === semesterId)) &&
     (!weekId || weeks.data?.some((x) => x.id === weekId)) &&
-    (!draft.department || departments.data?.some((x) => x.id === draft.department?.id))
-  const ready =
-    (mode === 'submissions' && !semesterId) ||
-    (!!weekId && (mode !== 'submit' || !!draft.department))
+    (!department || departments.data?.some((x) => x.id === department?.id))
+  const ready = mode !== 'submit' || (!!weekId && !!department)
   const changed =
     initial.studentClass?.id !== draft.studentClass?.id ||
     initial.semester?.id !== semesterId ||
     initial.week?.id !== weekId ||
-    initial.department?.id !== draft.department?.id
+    initial.department?.id !== department?.id
   function accept() {
     if (!ready || !valid || loading || failed) return
     if (selected && changed && !confirming) {
       confirm(true)
       return
     }
-    if (changed) apply(draft)
+    if (changed) apply({ ...draft, department })
     close()
   }
   return (
@@ -147,26 +148,32 @@ function Draft({
               items={semesters.data}
               current={draft.semester}
               choose={(semester) => set({ semester })}
-              optional={mode === 'submissions'}
+              optional={mode !== 'submit'}
             />
           )}
           {semesterId && weeks.data && (
             <Group
               title="周次"
+              optional={mode !== 'submit'}
               items={weeks.data}
               current={draft.week}
               choose={(week) => set({ semester: draft.semester, week })}
             />
           )}
-          {weekId && departments.data && (
-            <Group
-              title={mode === 'submit' ? '提交去向' : '部门'}
-              items={departments.data}
-              current={draft.department}
-              choose={(department) => set({ ...draft, department, studentClass: undefined })}
-              optional={mode !== 'submit'}
-            />
+          {mode === 'submit' && weekId && departments.data?.length === 1 && (
+            <p>提交去向 · {department?.label}</p>
           )}
+          {showDepartments &&
+            departments.data &&
+            (departments.data.length > 1 || (mode === 'submit' && !departments.data.length)) && (
+              <Group
+                title={mode === 'submit' ? '提交去向' : '部门'}
+                items={departments.data}
+                current={draft.department}
+                choose={(department) => set({ ...draft, department, studentClass: undefined })}
+                optional={mode !== 'submit'}
+              />
+            )}
           {allowClass && classes.data && (
             <Picker
               label="班级（选填）"
@@ -206,14 +213,14 @@ export function FilterSheet(props: FilterProps) {
   const [open, setOpen] = useState(false)
   const { semester, week, department, studentClass } = props.initial
   const term = semester?.label.replace(/^(.+?学年)\s*\/\s*\1/, '$1')
-  const needsScope = props.mode !== 'submissions' && !week
+
   const range = weekDates(week?.label)
 
   return (
     <>
       <button
         type="button"
-        className={needsScope ? 'scope-start' : 'filter-trigger'}
+        className="filter-trigger"
         aria-label="筛选"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -222,48 +229,31 @@ export function FilterSheet(props: FilterProps) {
           setOpen(true)
         }}
       >
-        {needsScope ? (
-          <>
-            <TypeIcon code={props.code} />
-            <strong>{props.mode === 'submit' ? '选择送审范围' : '选择查询范围'}</strong>
+        <span className="scope-summary">
+          <strong>{term || (props.mode === 'submit' ? '选择学期和周次' : '全部学期')}</strong>
+          {props.mode === 'submit' && semester && !department && (
+            <span>{week ? '请选择提交去向' : '请选择周次和提交去向'}</span>
+          )}
+          {week && (
             <span>
-              {props.mode === 'submit'
-                ? '按学期、周次和提交去向查找待提交记录'
-                : '按学期和周次查看本人录入的记录'}
-            </span>
-            <span className="filter-action">
-              <Icon name="filter" />
-              选择范围
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="scope-summary">
-              <strong>
-                {term || (props.mode === 'submissions' ? '全部批次' : '选择学期和周次')}
-              </strong>
-              {week && (
-                <span>
-                  {range ? (
-                    <>
-                      <b>{range.name}</b> {range.start.slice(5).replace('-', '.')} –{' '}
-                      {range.end.slice(5).replace('-', '.')}
-                    </>
-                  ) : (
-                    week.label
-                  )}
-                </span>
-              )}
-              {(department || studentClass) && (
-                <span>{[department?.label, studentClass?.label].filter(Boolean).join(' · ')}</span>
+              {range ? (
+                <>
+                  <b>{range.name}</b> {range.start.slice(5).replace('-', '.')} –{' '}
+                  {range.end.slice(5).replace('-', '.')}
+                </>
+              ) : (
+                week.label
               )}
             </span>
-            <span className="filter-action">
-              <Icon name="filter" />
-              筛选
-            </span>
-          </>
-        )}
+          )}
+          {(department || studentClass) && (
+            <span>{[department?.label, studentClass?.label].filter(Boolean).join(' · ')}</span>
+          )}
+        </span>
+        <span className="filter-action">
+          <Icon name="filter" />
+          筛选
+        </span>
       </button>
       {open && <Draft {...props} close={() => setOpen(false)} />}
     </>

@@ -15,6 +15,8 @@ export type MobileMe = {
   departmentIds: string[]
   types: InspectionType[]
   currentWeek: {
+    id: string
+    semesterId: string
     weekNo: number
   } | null
 }

@@ -113,6 +113,9 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	// empty list. Record visibility itself stays enforced by the list/read queries.
 	optionAccess := a
 	optionAccess.MobileOnly = false
+	if a.MobileOnly && q.Purpose == "view" {
+		optionAccess.RouteOptions = true
+	}
 	optionAccess.ConfirmedOnly = false
 	optionAccess.Permissions = make([]permission.EffectivePermission, len(a.Permissions))
 	for i, rule := range a.Permissions {
@@ -121,7 +124,7 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	guard := inspectionAccessSQL(optionAccess, mode, &args)
 	base := ` FROM (` + candidates + `) ir JOIN semesters sem ON sem.id=ir.semester_id JOIN academic_years y ON y.id=sem.academic_year_id JOIN semester_weeks w ON w.id=ir.week_id LEFT JOIN departments d ON d.id=ir.department_id JOIN classes c ON c.id=ir.class_id WHERE ` + guard
-	if (q.Purpose == "entry" || (a.MobileOnly && q.Purpose == "submit")) && len(a.EntryDepartmentIDs) > 0 {
+	if (a.MobileOnly && a.EntryDepartmentIDs != nil) || (q.Purpose == "entry" && len(a.EntryDepartmentIDs) > 0) {
 		args = append(args, a.EntryDepartmentIDs)
 		base += fmt.Sprintf(" AND ir.department_id::text=ANY($%d::text[])", len(args))
 	}
@@ -167,6 +170,10 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 		// uses the current class grade so each class still has one unique option ID.
 		gradeColumn = "(SELECT name FROM grades WHERE id=c.grade_id) AS grade"
 	}
+	calendar := a.MobileOnly && q.Kind == "semesters"
+	if calendar {
+		columns += ", (now() AT TIME ZONE 'Asia/Shanghai')::date BETWEEN sem.start_date AND sem.end_date"
+	}
 	tree := a.MobileOnly && q.Kind == "classes"
 	if tree {
 		columns += ",COALESCE((SELECT name FROM faculties WHERE id=c.faculty_id),''),COALESCE((SELECT name FROM majors WHERE id=c.major_id),'')"
@@ -182,7 +189,9 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	for rows.Next() {
 		var option inspection.EntryOption
-		if tree {
+		if calendar {
+			err = rows.Scan(&option.ID, &option.Label, &option.CurrentSemester, &option.Grade, &option.AttendancePenaltyMultiplier)
+		} else if tree {
 			err = rows.Scan(&option.ID, &option.Label, &option.FacultyName, &option.MajorName, &option.Grade, &option.AttendancePenaltyMultiplier)
 			option.ClassName = option.Label
 		} else {

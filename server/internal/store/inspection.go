@@ -23,6 +23,12 @@ func inspectionAccessSQL(a inspection.MutationAccess, mode string, args *[]any) 
 		if mode == "read" {
 			*args = append(*args, a.ActorID)
 			owner := mobileOwner("ir", fmt.Sprintf("$%d", len(*args)))
+			// Record reads use the source department. Submission reads use the batch destination instead.
+			a.RouteOptions = true
+			if !a.Unrestricted && a.EntryDepartmentIDs != nil {
+				*args = append(*args, a.EntryDepartmentIDs)
+				owner += fmt.Sprintf(" AND ir.department_id::text=ANY($%d::text[])", len(*args))
+			}
 			return "(" + owner + " AND " + inspectionBaseSQL(a, mode, args) + ")"
 		}
 		scope := mobileRecordScope(a.ActorID, args)
@@ -69,7 +75,7 @@ func inspectionPermissionSQL(a inspection.MutationAccess, mode string, args *[]a
 					if r.ConfirmedOnly && mode == "read" {
 						ands = append(ands, confirmedInspectionSQL)
 					}
-					if a.SubmissionView && r.SourceDepartmentID != "" && !r.ConfirmedOnly {
+					if a.SubmissionView && r.SourceDepartmentID != "" && (!r.ConfirmedOnly || a.MobileOnly) {
 						*args = append(*args, r.SourceDepartmentID)
 						ands = append(ands, fmt.Sprintf("ds.department_id=$%d::uuid", len(*args)))
 					}

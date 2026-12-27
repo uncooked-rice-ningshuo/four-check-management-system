@@ -29,6 +29,8 @@ type EntryOptionQuery struct {
 
 // EntryOption includes display metadata for grouping authorized choices.
 type EntryOption struct {
+	// CurrentSemester marks authorized calendar matches independently of week coverage.
+	CurrentSemester             bool   `json:"currentSemester,omitempty"`
 	ID                          string `json:"id"`
 	Label                       string `json:"label"`
 	AttendancePenaltyMultiplier *int   `json:"attendancePenaltyMultiplier,omitempty"`

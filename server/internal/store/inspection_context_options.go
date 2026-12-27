@@ -39,7 +39,9 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 		if original.InspectionTypeID != result.InspectionTypeID {
 			return result, inspection.ErrInspectionRequest
 		}
-		owner = original.CreatedBy
+		if !a.MobileOnly {
+			owner = original.CreatedBy
+		}
 		if original.Status == inspection.RecordStatusReturned {
 			if (q.SemesterID != "" && q.SemesterID != original.SemesterID) || (q.WeekID != "" && q.WeekID != original.WeekID) || (q.DepartmentID != "" && q.DepartmentID != original.DepartmentID) {
 				return result, inspection.ErrScopeMismatch
@@ -97,7 +99,7 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	if q.Purpose == "review" {
 		candidates = reviewCandidates
 	}
-	if q.Purpose == "view" {
+	if q.Purpose == "view" && !a.MobileOnly {
 		candidates += ` UNION ALL SELECT id,class_id,grade_snapshot,semester_id,week_id,inspection_type_id,department_id,attribution_mode,created_by,status,submission_id FROM inspection_records WHERE inspection_type_id=$1::uuid AND deleted_at IS NULL AND class_id IS NOT NULL`
 		if q.TypeCode == inspection.InspectionTypeDormitoryHygiene || q.TypeCode == inspection.InspectionTypeClassroomHygiene || q.TypeCode == inspection.InspectionTypePublicDormitoryHygiene {
 			candidates += ` UNION ALL SELECT ir.id,rc.class_id,rc.grade_snapshot,ir.semester_id,ir.week_id,ir.inspection_type_id,ir.department_id,ir.attribution_mode,ir.created_by,ir.status,ir.submission_id
@@ -110,6 +112,7 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	// records, otherwise the week disappears from the picker instead of showing an
 	// empty list. Record visibility itself stays enforced by the list/read queries.
 	optionAccess := a
+	optionAccess.MobileOnly = false
 	optionAccess.ConfirmedOnly = false
 	optionAccess.Permissions = make([]permission.EffectivePermission, len(a.Permissions))
 	for i, rule := range a.Permissions {
@@ -118,7 +121,7 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	guard := inspectionAccessSQL(optionAccess, mode, &args)
 	base := ` FROM (` + candidates + `) ir JOIN semesters sem ON sem.id=ir.semester_id JOIN academic_years y ON y.id=sem.academic_year_id JOIN semester_weeks w ON w.id=ir.week_id LEFT JOIN departments d ON d.id=ir.department_id JOIN classes c ON c.id=ir.class_id WHERE ` + guard
-	if q.Purpose == "entry" && len(a.EntryDepartmentIDs) > 0 {
+	if (q.Purpose == "entry" || (a.MobileOnly && q.Purpose == "submit")) && len(a.EntryDepartmentIDs) > 0 {
 		args = append(args, a.EntryDepartmentIDs)
 		base += fmt.Sprintf(" AND ir.department_id::text=ANY($%d::text[])", len(args))
 	}
@@ -134,6 +137,10 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	if q.Grade != "" {
 		args = append(args, q.Grade)
 		base += fmt.Sprintf(" AND ir.grade_snapshot=$%d", len(args))
+	}
+	// Class filters enumerate configured roster members even in empty weeks.
+	if a.MobileOnly && (q.Kind == "classes" || q.Kind == "grades") {
+		base += " AND academic_roster_allows_class(sem.academic_year_id,c.id,c.grade_id,c.major_id)"
 	}
 	columns := ""
 	switch q.Kind {
@@ -160,6 +167,10 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 		// uses the current class grade so each class still has one unique option ID.
 		gradeColumn = "(SELECT name FROM grades WHERE id=c.grade_id) AS grade"
 	}
+	tree := a.MobileOnly && q.Kind == "classes"
+	if tree {
+		columns += ",COALESCE((SELECT name FROM faculties WHERE id=c.faculty_id),''),COALESCE((SELECT name FROM majors WHERE id=c.major_id),'')"
+	}
 	selection := "SELECT DISTINCT " + columns + "," + gradeColumn + "," + penaltyColumn + base
 	if err = tx.QueryRow(ctx, "SELECT count(*) FROM ("+selection+") options", args...).Scan(&result.Total); err != nil {
 		return result, err
@@ -171,7 +182,13 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	for rows.Next() {
 		var option inspection.EntryOption
-		if err = rows.Scan(&option.ID, &option.Label, &option.Grade, &option.AttendancePenaltyMultiplier); err != nil {
+		if tree {
+			err = rows.Scan(&option.ID, &option.Label, &option.FacultyName, &option.MajorName, &option.Grade, &option.AttendancePenaltyMultiplier)
+			option.ClassName = option.Label
+		} else {
+			err = rows.Scan(&option.ID, &option.Label, &option.Grade, &option.AttendancePenaltyMultiplier)
+		}
+		if err != nil {
 			rows.Close()
 			return result, err
 		}

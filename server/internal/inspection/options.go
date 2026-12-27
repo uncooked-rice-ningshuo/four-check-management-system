@@ -27,13 +27,15 @@ type EntryOptionQuery struct {
 	PageSize            int    `form:"pageSize"`
 }
 
-// EntryOption contains only the identifier and human-readable selection label.
+// EntryOption includes display metadata for grouping authorized choices.
 type EntryOption struct {
 	ID                          string `json:"id"`
 	Label                       string `json:"label"`
 	AttendancePenaltyMultiplier *int   `json:"attendancePenaltyMultiplier,omitempty"`
 	// Grade is current class metadata, never an authorization input.
-	Grade string `json:"grade,omitempty"`
+	Grade       string `json:"grade,omitempty"`
+	FacultyName string `json:"facultyName,omitempty"`
+	MajorName   string `json:"majorName,omitempty"`
 	// ClassID lets entry derive the responsibility class from a chosen student.
 	ClassID   string `json:"classId,omitempty"`
 	ClassName string `json:"className,omitempty"`
@@ -61,7 +63,7 @@ func NewEntryOptionService(r EntryOptionRepository, p manualPermissions) *EntryO
 
 func (s *EntryOptionService) EntryOptions(ctx context.Context, actor ManualActor, q EntryOptionQuery) (EntryOptionPage, error) {
 	q.Keyword = strings.TrimSpace(q.Keyword)
-	if utf8.RuneCountInString(q.Keyword) > 128 || (q.Keyword != "" && q.Kind != "courses") {
+	if utf8.RuneCountInString(q.Keyword) > 128 || (q.Keyword != "" && q.Kind != "courses" && !(actor.MobileOnly && q.Kind == "students")) {
 		return EntryOptionPage{}, ErrInspectionRequest
 	}
 	if actor.IsMember {

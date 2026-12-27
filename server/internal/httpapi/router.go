@@ -37,6 +37,8 @@ import (
 )
 
 type AdminServices struct {
+	MobileOperations         mobileOperations
+	MobileAuth               *auth.Service
 	RUMEnabled               bool
 	StudentAdmin             *studentauth.AdminService
 	StudentAuth              *studentauth.Service
@@ -146,6 +148,8 @@ type readinessChecker interface {
 }
 
 type handler struct {
+	operations                 mobileOperations
+	mobileAuth                 *auth.Service
 	studentAdmin               *studentauth.AdminService
 	studentRemovalManagement   *studentremoval.ManagementService
 	inbox                      *inbox.Service
@@ -193,6 +197,8 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	r.Use(requestMetadataMiddleware(issued), tracingMiddleware(), requestLogMiddleware(), gin.Recovery())
 	h := &handler{auth: authService, secureCookie: secureCookie}
 	if len(dependencies) > 0 {
+		h.operations = dependencies[0].MobileOperations
+		h.mobileAuth = dependencies[0].MobileAuth
 		h.studentAdmin = dependencies[0].StudentAdmin
 		h.studentRemovalManagement = dependencies[0].StudentRemovalManagement
 		h.organization, h.academic, h.permission = dependencies[0].Organization, dependencies[0].Academic, dependencies[0].Permission
@@ -224,6 +230,19 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	r.GET("/health/ready", h.readiness)
 
 	v1 := r.Group("/api/v1")
+	v1.Use(func(c *gin.Context) {
+		// This only denies a signed mobile credential on legacy paths; mobile routes
+		// still authenticate and authorize their own actor independently.
+		if h.mobileAuth != nil && !strings.HasPrefix(c.FullPath(), "/api/v1/mobile/") {
+			header := c.GetHeader("Authorization")
+			if strings.HasPrefix(header, "Bearer ") && h.mobileAuth.IsMobileCredential(strings.TrimPrefix(header, "Bearer ")) {
+				writeError(c, http.StatusUnauthorized, "UNAUTHENTICATED", "登录状态不适用于此接口")
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	})
 	if len(dependencies) > 0 && dependencies[0].RUMEnabled {
 		v1.POST("/observability/events", rumHandler(issued))
 	}
@@ -233,6 +252,9 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	v1.GET("/public/registration-options", h.registrationOptions)
 	v1.GET("/notifications", h.notifications)
 	v1.POST("/notifications/read", h.notifications)
+	registerMobileAuth(v1, h)
+	h.registerMobileOperations(v1.Group("/mobile"))
+	h.registerMobileBusiness(v1.Group("/mobile"))
 	authRoutes := v1.Group("/auth")
 	authRoutes.POST("/register", h.register)
 	authRoutes.POST("/login", h.login)

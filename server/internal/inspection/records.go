@@ -174,7 +174,7 @@ func NewRecordService(r InspectionRepository, p manualPermissions) *RecordServic
 	return &RecordService{r, p}
 }
 func (s *RecordService) access(ctx context.Context, a ManualActor) (MutationAccess, error) {
-	result := MutationAccess{ActorID: a.ID, Unrestricted: a.IsSuperAdmin}
+	result := MutationAccess{MobileOnly: a.MobileOnly, ActorID: a.ID, Unrestricted: a.IsSuperAdmin}
 	if _, ok := canonicalDetailID(a.ID); !ok {
 		return result, ErrScopeMismatch
 	}
@@ -382,6 +382,37 @@ func (s *RecordService) Create(ctx context.Context, actor ManualActor, i Inspect
 	}
 	return result, nil
 }
+
+// MobileEditOptions permits form initialization without granting ordinary
+// read permission. It uses the same scoped read as Update, without a row lock.
+func (s *RecordService) MobileEditOptions(ctx context.Context, actor ManualActor, id string) (InspectionRecord, error) {
+	id, ok := canonicalDetailID(id)
+	if !ok || !actor.MobileOnly {
+		return InspectionRecord{}, ErrInspectionRequest
+	}
+	a, err := s.access(ctx, actor)
+	if err != nil {
+		return InspectionRecord{}, err
+	}
+	a.ConfirmedOnly = false
+	var row InspectionRecord
+	err = s.repository.WithInspectionTransaction(ctx, func(tx InspectionTransaction) error {
+		var e error
+		row, e = tx.Read(ctx, id, a, "mutate", false)
+		if e != nil {
+			return e
+		}
+		if !row.CanEdit {
+			return ErrRecordNotEditable
+		}
+		return nil
+	})
+	if err != nil {
+		return InspectionRecord{}, err
+	}
+	return row, nil
+}
+
 func (s *RecordService) Detail(ctx context.Context, actor ManualActor, id string) (InspectionRecord, error) {
 	id, ok := canonicalDetailID(id)
 	if !ok {
@@ -440,10 +471,22 @@ func (s *RecordService) List(ctx context.Context, actor ManualActor, f Inspectio
 	if err != nil {
 		return InspectionPage{}, err
 	}
+	if actor.MobileOnly && f.SubmissionCandidatesOnly && !a.Unrestricted {
+		effective := permission.EffectiveResult{Permissions: a.Permissions}
+		if actor.IsMember {
+			effective.SystemRole = permission.SystemRoleMember
+		}
+		a.SourcePermissions = a.Permissions
+		a.Permissions = effective.ForDepartment(f.DepartmentID).Permissions
+	}
 	if !a.Unrestricted {
 		allowed := false
 		for _, p := range a.Permissions {
-			if p.Action == permission.ActionInspectionView && p.Effect == permission.EffectAllow {
+			actionOK := p.Action == permission.ActionInspectionView
+			if actor.MobileOnly && f.SubmissionCandidatesOnly {
+				actionOK = p.Action == permission.ActionInspectionEnter || p.Action == permission.ActionInspectionManage
+			}
+			if actionOK && p.Effect == permission.EffectAllow {
 				allowed = true
 			}
 		}
@@ -517,7 +560,11 @@ func (s *RecordService) Update(ctx context.Context, actor ManualActor, id string
 		if old.HasSubmission && (old.SemesterID != i.Record.SemesterID || old.WeekID != i.Record.WeekID || old.DepartmentID != i.Record.DepartmentID) {
 			return ErrRecordNotEditable
 		}
-		r, e := s.prepare(ctx, tx, i.Record, a, old.CreatedBy, &old)
+		owner := old.CreatedBy
+		if actor.MobileOnly {
+			owner = actor.ID
+		}
+		r, e := s.prepare(ctx, tx, i.Record, a, owner, &old)
 		if e != nil {
 			return e
 		}

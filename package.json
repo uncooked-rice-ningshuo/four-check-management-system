@@ -13,6 +13,11 @@
     "build:student": "pnpm --filter four-check-management-student build",
     "build:student:webvpn": "pnpm --filter four-check-management-student build --mode webvpn",
     "lint:student": "pnpm --filter four-check-management-student lint",
-    "test:student": "pnpm --filter four-check-management-student test"
+    "test:student": "pnpm --filter four-check-management-student test",
+    "dev:mobile": "pnpm --filter four-check-management-mobile dev",
+    "test:mobile": "pnpm --filter four-check-management-mobile test",
+    "lint:mobile": "pnpm --filter four-check-management-mobile lint",
+    "build:mobile": "pnpm --filter four-check-management-mobile build",
+    "build:mobile:webvpn": "pnpm --filter four-check-management-mobile build --mode webvpn"
   }
 }

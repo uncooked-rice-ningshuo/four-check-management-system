@@ -66,7 +66,10 @@ func (s *ContextOptionService) ContextOptions(ctx context.Context, a ManualActor
 		q.DepartmentID = ""
 		q.CollegeOnly = true
 	}
-	if a.IsMember && (q.Purpose == "entry" || q.Purpose == "submit") && q.Kind != "departments" {
+	// Mobile selects calendar before destination. A primary department may
+	// not handle this type even when a second assignment grants entry.
+	acrossDepartments := a.MobileOnly && q.DepartmentID == "" && (q.Kind == "semesters" || q.Kind == "weeks")
+	if a.IsMember && !acrossDepartments && (q.Purpose == "entry" || q.Purpose == "submit") && q.Kind != "departments" {
 		department, err := ResolveEntryDepartment(a, q.DepartmentID)
 		if err != nil {
 			return ContextOptionPage{}, err

@@ -12,21 +12,30 @@ import (
 )
 
 func (p *Postgres) LoadMorningSchedule(ctx context.Context, weekID string) (inspection.MorningSchedule, permission.Scope, error) {
+	return p.loadSchedule(ctx, weekID, false)
+}
+
+// LoadMobileMorningSchedule reads only the calendar. The service checks the
+// live type grants independently of the department managing the Web schedule.
+func (p *Postgres) LoadMobileMorningSchedule(ctx context.Context, weekID string) (inspection.MorningSchedule, permission.Scope, error) {
+	return p.loadSchedule(ctx, weekID, true)
+}
+func (p *Postgres) loadSchedule(ctx context.Context, weekID string, mobile bool) (inspection.MorningSchedule, permission.Scope, error) {
 	var schedule inspection.MorningSchedule
 	var scope permission.Scope
 	var dates []time.Time
 	var updatedAt *time.Time
 	err := p.Pool.QueryRow(ctx, `
-SELECT sem.id::text,w.id::text,w.start_date::text,w.end_date::text,it.id::text,d.id::text,
+SELECT sem.id::text,w.id::text,w.start_date::text,w.end_date::text,it.id::text,COALESCE(d.id::text,''),
        COALESCE(s.planned_dates,ARRAY[]::date[]),COALESCE(s.version,0),
        COALESCE(s.updated_by::text,''),s.updated_at
 FROM semester_weeks w
 JOIN semesters sem ON sem.id=w.semester_id
 JOIN academic_years y ON y.id=sem.academic_year_id
 JOIN inspection_types it ON it.code='MORNING_ATTENDANCE' AND it.enabled
-JOIN departments d ON d.code='SPORTS' AND d.enabled
+LEFT JOIN departments d ON NOT $2 AND d.code='SPORTS' AND d.enabled
 LEFT JOIN morning_attendance_week_schedules s ON s.week_id=w.id
-WHERE w.id=$1::uuid AND w.enabled AND sem.enabled AND y.enabled`, weekID).Scan(
+WHERE w.id=$1::uuid AND w.enabled AND sem.enabled AND y.enabled AND ($2 OR d.id IS NOT NULL)`, weekID, mobile).Scan(
 		&schedule.SemesterID, &schedule.WeekID, &schedule.StartDate, &schedule.EndDate,
 		&scope.InspectionTypeID, &scope.DepartmentID, &dates, &schedule.Version, &schedule.UpdatedBy, &updatedAt,
 	)

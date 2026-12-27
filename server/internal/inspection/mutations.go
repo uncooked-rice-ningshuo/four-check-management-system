@@ -17,6 +17,10 @@ var (
 
 // MutationAccess is compiled from server-side permissions, never request JSON.
 type MutationAccess struct {
+	// SourcePermissions are used only for edit hints on mobile candidates.
+	// The destination-filtered Permissions govern every candidate read.
+	SourcePermissions      []permission.EffectivePermission
+	MobileOnly             bool
 	EntryDepartmentIDs     []string
 	TargetDepartmentID     string
 	SubmissionView         bool

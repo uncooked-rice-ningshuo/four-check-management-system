@@ -54,7 +54,9 @@ func (p *Postgres) Close() { p.Pool.Close() }
 func (p *Postgres) Ready(ctx context.Context) error {
 	var ready bool
 	err := p.Pool.QueryRow(ctx, `SELECT
-		to_regclass('public.account_notifications') IS NOT NULL
+		to_regclass('public.mobile_write_gates') IS NOT NULL AND to_regclass('public.mobile_operations') IS NOT NULL AND to_regclass('public.mobile_refresh_sessions') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='login_sessions' AND column_name='purpose')
+        AND to_regclass('public.account_notifications') IS NOT NULL
         AND to_regclass('public.teaching_buildings') IS NOT NULL
 		AND to_regclass('public.morning_exercise_details') IS NOT NULL
 		AND to_regclass('public.late_return_details') IS NOT NULL
@@ -362,7 +364,7 @@ func scanAccount(r row) (auth.Account, error) {
 
 func (p *Postgres) UpdateAccount(ctx context.Context, account auth.Account, mutation audit.Mutation) (auth.Account, error) {
 	var updated auth.Account
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		var previousRole string
 		if err := tx.QueryRow(ctx, `SELECT system_role FROM accounts WHERE id=$1 FOR UPDATE`, account.ID).Scan(&previousRole); err != nil {
 			return err
@@ -434,10 +436,48 @@ func (p *Postgres) UpdatePassword(ctx context.Context, accountID, passwordHash s
 	})
 }
 
+// UpdateMobilePassword rechecks the account and live mobile session under the
+// same account -> parent session lock order used by login and rotation.
+func (p *Postgres) UpdateMobilePassword(ctx context.Context, accountID, sid, passwordHash string, expectedVersion int, accessExpiresAt time.Time, mutation audit.Mutation) error {
+	return p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE id=$1 AND status='ACTIVE' AND session_version=$2 FOR UPDATE`, accountID, expectedVersion).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrInvalidAccessToken
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT id FROM login_sessions WHERE id=$1 AND account_id=$2 AND purpose='MOBILE' AND revoked_at IS NULL FOR UPDATE`, sid, accountID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrInvalidAccessToken
+		}
+		if err != nil {
+			return err
+		}
+		// Re-evaluate after locks are acquired: credentials may expire while waiting.
+		err = tx.QueryRow(ctx, `SELECT r.id FROM mobile_refresh_sessions r JOIN login_sessions s ON s.id=r.login_session_id WHERE s.id=$1 AND s.account_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND r.account_id=$2 AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() AND $3::timestamptz>clock_timestamp() LIMIT 1 FOR SHARE OF r`, sid, accountID, accessExpiresAt).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrInvalidAccessToken
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE accounts SET password_hash=$2,must_change_password=false,session_version=session_version+1,updated_at=now() WHERE id=$1`, accountID, passwordHash); err != nil {
+			return err
+		}
+		return revokeAccountSessionsTx(ctx, tx, accountID)
+	})
+}
+
 // The account row is already locked by its mutation; keep the same account →
 // session lock order as refresh rotation and permission changes.
 func revokeAccountSessionsTx(ctx context.Context, tx pgx.Tx, accountID string) error {
 	_, err := tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=now() WHERE account_id=$1 AND revoked_at IS NULL`, accountID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE mobile_refresh_sessions SET revoked_at=now() WHERE account_id=$1 AND revoked_at IS NULL`, accountID)
 	return err
 }
 
@@ -460,7 +500,7 @@ func (p *Postgres) ListPending(ctx context.Context) ([]auth.Account, error) {
 
 func (p *Postgres) ReviewRegistration(ctx context.Context, accountID, reviewerID, decision, reason string, reviewedAt time.Time, mutation audit.Mutation) (auth.Account, error) {
 	var status, departmentID, roleID string
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		queryErr := tx.QueryRow(ctx, `SELECT status,COALESCE(requested_department_id::text,''),COALESCE(requested_org_role_id::text,'') FROM accounts WHERE id=$1 FOR UPDATE`, accountID).Scan(&status, &departmentID, &roleID)
 		if errors.Is(queryErr, pgx.ErrNoRows) {
 			return auth.ErrAccountNotFound
@@ -498,6 +538,9 @@ func (p *Postgres) ReviewRegistration(ctx context.Context, accountID, reviewerID
 // Save persists only the hashed credential, after checking the account snapshot
 // used by Login. Its account lock serializes with password/status/role changes.
 func (p *Postgres) Save(ctx context.Context, s auth.RefreshSession, expectedVersion int) error {
+	return p.saveSession(ctx, s, expectedVersion, "WEB")
+}
+func (p *Postgres) saveSession(ctx context.Context, s auth.RefreshSession, expectedVersion int, purpose string) error {
 	tx, err := p.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -513,13 +556,13 @@ func (p *Postgres) Save(ctx context.Context, s auth.RefreshSession, expectedVers
 	}
 	var active int
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM login_sessions s WHERE s.account_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
-		AND EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())`, accountID).Scan(&active); err != nil {
+		AND ((s.purpose='WEB' AND EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())) OR (s.purpose='MOBILE' AND EXISTS (SELECT 1 FROM mobile_refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())))`, accountID).Scan(&active); err != nil {
 		return err
 	}
 	for active >= 3 {
 		var evictedID string
 		err = tx.QueryRow(ctx, `SELECT s.id FROM login_sessions s WHERE s.account_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
-			AND EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())
+			AND ((s.purpose='WEB' AND EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())) OR (s.purpose='MOBILE' AND EXISTS (SELECT 1 FROM mobile_refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>now())))
 			ORDER BY s.last_seen_at,s.created_at,s.id LIMIT 1 FOR UPDATE`, accountID).Scan(&evictedID)
 		if err != nil {
 			return err
@@ -530,15 +573,22 @@ func (p *Postgres) Save(ctx context.Context, s auth.RefreshSession, expectedVers
 		if _, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=now() WHERE login_session_id=$1 AND revoked_at IS NULL`, evictedID); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, `UPDATE mobile_refresh_sessions SET revoked_at=now() WHERE login_session_id=$1 AND revoked_at IS NULL`, evictedID); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id,after_json) VALUES(gen_random_uuid(),$1,'SESSION_EVICTED','login_session',$2,'{"reason":"device_limit"}'::jsonb)`, accountID, evictedID); err != nil {
 			return err
 		}
 		active--
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO login_sessions(id,account_id,expires_at) VALUES($1,$2,$3)`, s.LoginSessionID, accountID, s.ExpiresAt); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO login_sessions(id,account_id,expires_at,purpose) VALUES($1,$2,$3,$4)`, s.LoginSessionID, accountID, s.ExpiresAt, purpose); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO refresh_sessions(id,account_id,token_hash,login_session_id,expires_at) VALUES($1,$2,$3,$4,$5)`, s.ID, accountID, s.TokenHash, s.LoginSessionID, s.ExpiresAt); err != nil {
+	table := "refresh_sessions"
+	if purpose == "MOBILE" {
+		table = "mobile_refresh_sessions"
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO `+table+`(id,account_id,token_hash,login_session_id,expires_at) VALUES($1,$2,$3,$4,$5)`, s.ID, accountID, s.TokenHash, s.LoginSessionID, s.ExpiresAt); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id) VALUES(gen_random_uuid(),$1,'SESSION_LOGIN','login_session',$2)`, accountID, s.LoginSessionID); err != nil {
@@ -553,7 +603,7 @@ func (p *Postgres) FindRefreshSession(ctx context.Context, hash string, now time
 	var s auth.RefreshSession
 	var reason *string
 	err := p.Pool.QueryRow(ctx, `SELECT r.id,r.account_id,r.token_hash,r.login_session_id,r.expires_at,r.revoked_at,l.revoked_reason
-		FROM refresh_sessions r JOIN login_sessions l ON l.id=r.login_session_id WHERE r.token_hash=$1`, hash).Scan(&s.ID, &s.AccountID, &s.TokenHash, &s.LoginSessionID, &s.ExpiresAt, &s.RevokedAt, &reason)
+		FROM refresh_sessions r JOIN login_sessions l ON l.id=r.login_session_id WHERE r.token_hash=$1 AND l.purpose='WEB'`, hash).Scan(&s.ID, &s.AccountID, &s.TokenHash, &s.LoginSessionID, &s.ExpiresAt, &s.RevokedAt, &reason)
 	if err == nil && reason != nil && *reason == "EVICTED" {
 		return auth.RefreshSession{}, auth.ErrSessionEvicted
 	}
@@ -582,7 +632,7 @@ func (p *Postgres) Rotate(ctx context.Context, hash string, now time.Time, repla
 	}
 	var parentRevokedAt *time.Time
 	var reason *string
-	err = tx.QueryRow(ctx, `SELECT revoked_at,revoked_reason FROM login_sessions WHERE id=$1 AND account_id=$2 AND expires_at>$3 FOR UPDATE`, replacement.LoginSessionID, accountID, now).Scan(&parentRevokedAt, &reason)
+	err = tx.QueryRow(ctx, `SELECT revoked_at,revoked_reason FROM login_sessions WHERE id=$1 AND account_id=$2 AND expires_at>$3 AND purpose='WEB' FOR UPDATE`, replacement.LoginSessionID, accountID, now).Scan(&parentRevokedAt, &reason)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && parentRevokedAt != nil) {
 		if reason != nil && *reason == "EVICTED" {
 			return auth.ErrSessionEvicted
@@ -634,15 +684,32 @@ func (p *Postgres) Revoke(ctx context.Context, hash string, now time.Time) error
 
 // RevokeAll 在改密、禁用和权限敏感变更后作废账号全部有效刷新会话。
 func (p *Postgres) RevokeAll(ctx context.Context, accountID string, now time.Time) error {
-	_, err := p.Pool.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,$2) WHERE account_id=$1 AND revoked_at IS NULL`, accountID, now)
-	return err
+	tx, err := p.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var locked string
+	if err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE id=$1 FOR UPDATE`, accountID).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,$2) WHERE account_id=$1 AND revoked_at IS NULL`, accountID, now); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE mobile_refresh_sessions SET revoked_at=COALESCE(revoked_at,$2) WHERE account_id=$1 AND revoked_at IS NULL`, accountID, now); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // CheckAccessSession makes individual device revocation effective on the next API request.
 func (p *Postgres) CheckAccessSession(ctx context.Context, accountID, sessionID string, now time.Time) error {
 	var lastSeen time.Time
 	err := p.Pool.QueryRow(ctx, `SELECT s.last_seen_at FROM login_sessions s
-		WHERE s.id=$1 AND s.account_id=$2 AND s.revoked_at IS NULL AND s.expires_at>$3
+		WHERE s.id=$1 AND s.account_id=$2 AND s.purpose='WEB' AND s.revoked_at IS NULL AND s.expires_at>$3
 		AND EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.login_session_id=s.id AND r.revoked_at IS NULL AND r.expires_at>$3)`, sessionID, accountID, now).Scan(&lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var reason *string
@@ -719,7 +786,7 @@ func (p *Postgres) CreateDepartment(ctx context.Context, department organization
 }
 
 func (p *Postgres) UpdateDepartment(ctx context.Context, department organization.Department, mutation audit.Mutation) (organization.Department, error) {
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		var currentEnabled bool
 		if err := tx.QueryRow(ctx, `SELECT enabled FROM departments WHERE id=$1 FOR UPDATE`, department.ID).Scan(&currentEnabled); err != nil {
 			return err
@@ -740,7 +807,7 @@ func (p *Postgres) UpdateDepartment(ctx context.Context, department organization
 }
 
 func (p *Postgres) UpdateInspectionType(ctx context.Context, value organization.InspectionType, mutation audit.Mutation) (organization.InspectionType, error) {
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		_, execErr := tx.Exec(ctx, `UPDATE inspection_types SET name=$2,enabled=$3,participates_in_report=$4,sort_order=$5 WHERE id=$1`, value.ID, value.Name, value.Enabled, value.ParticipatesInReport, value.SortOrder)
 		return execErr
 	})
@@ -765,7 +832,7 @@ func (p *Postgres) ListScopes(ctx context.Context) ([]organization.DepartmentIns
 }
 
 func (p *Postgres) UpsertScope(ctx context.Context, value organization.DepartmentInspectionScope, mutation audit.Mutation) error {
-	return p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	return p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO department_inspection_scopes(department_id,inspection_type_id,can_enter,can_view,can_manage,can_review,can_export,enabled)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(department_id,inspection_type_id) DO UPDATE SET
 			can_enter=EXCLUDED.can_enter,can_view=EXCLUDED.can_view,can_manage=EXCLUDED.can_manage,can_review=EXCLUDED.can_review,can_export=EXCLUDED.can_export,
@@ -774,10 +841,13 @@ func (p *Postgres) UpsertScope(ctx context.Context, value organization.Departmen
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE accounts SET session_version=session_version+1,updated_at=now() WHERE primary_department_id=$1`, value.DepartmentID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE accounts SET session_version=session_version+1,updated_at=now() WHERE primary_department_id=$1 OR id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1)`, value.DepartmentID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE account_id IN (SELECT id FROM accounts WHERE primary_department_id=$1) AND revoked_at IS NULL`, value.DepartmentID)
+		if _, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE account_id IN (SELECT id FROM accounts WHERE primary_department_id=$1 OR id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1)) AND revoked_at IS NULL`, value.DepartmentID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE mobile_refresh_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE account_id IN (SELECT id FROM accounts WHERE primary_department_id=$1 OR id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1)) AND revoked_at IS NULL`, value.DepartmentID)
 		return err
 	})
 }
@@ -831,7 +901,7 @@ func scanPermissionRule(row interface{ Scan(...any) error }) (permission.Rule, e
 	return value, err
 }
 func (p *Postgres) CreateRule(ctx context.Context, value permission.Rule, mutation audit.Mutation) (permission.Rule, error) {
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		if err := validateRangeClasses(ctx, tx, value.Ranges); err != nil {
 			return err
 		}
@@ -851,7 +921,7 @@ func (p *Postgres) CreateRule(ctx context.Context, value permission.Rule, mutati
 	return value, err
 }
 func (p *Postgres) UpdateRule(ctx context.Context, value permission.Rule, mutation audit.Mutation) (permission.Rule, error) {
-	err := p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err := p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		if err := validateRangeClasses(ctx, tx, value.Ranges); err != nil {
 			return err
 		}
@@ -883,7 +953,7 @@ func (p *Postgres) UpdateRule(ctx context.Context, value permission.Rule, mutati
 }
 
 func (p *Postgres) DeleteRule(ctx context.Context, accountID, ruleID string, mutation audit.Mutation) error {
-	return p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	return p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		before, err := readRuleNotice(ctx, tx, ruleID, accountID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -962,8 +1032,7 @@ func invalidatePermissionSessions(ctx context.Context, tx pgx.Tx, accountID stri
 	if _, err := tx.Exec(ctx, `UPDATE accounts SET session_version=session_version+1,updated_at=now() WHERE id=$1`, accountID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE account_id=$1 AND revoked_at IS NULL`, accountID)
-	return err
+	return revokeAccountSessionsTx(ctx, tx, accountID)
 }
 
 func (p *Postgres) ListMasterData(ctx context.Context, query masterdata.Query) (masterdata.Page, error) {

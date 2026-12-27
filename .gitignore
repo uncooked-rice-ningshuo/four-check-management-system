@@ -40,3 +40,12 @@ draft_a90de984_folder/
 
 /deploy/observability/api/
 /deploy/observability/gateway/
+
+apps/mobile/node_modules
+apps/mobile/dist/
+apps/mobile/.vite/
+apps/mobile/*.tsbuildinfo
+apps/mobile/.env*
+apps/mobile/test-results/
+
+/.env.mobile.local

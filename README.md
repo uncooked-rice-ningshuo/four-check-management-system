@@ -2,6 +2,28 @@
 
 本项目面向学院内部日常检查工作，代码提供检查记录录入与 Excel 导入、部门审核以及通报版本管理。腾讯云环境目前处于试运行阶段。系统采用 React 前端、Go API、PostgreSQL 和私有 MinIO 文件存储。
 
+## 移动办公
+
+手机管理入口为 `/m/`，本地运行 `pnpm dev:mobile`。支持八类本人录入、送审、退回更正与重提。开发验证和未签收门禁见[移动办公交付记录](docs/reviews/2026-12-27-admin-mobile-delivery.md)。
+
+迁移须包含 095–097。正式入口先验证旧版兼容并配置独立的 `MOBILE_JWT_SECRET`（至少 32 字节，不得复用任何已有签名密钥），再按发布授权设置 `MOBILE_AUTH_COMPAT_VERIFIED=true`。各检查类型的 `mobile_write_gates.enabled` 默认关闭，经逐项验收后按类型启用。停写时先关对应类型，保留查询和恢复服务，待在途写入及未确认结果核清后再切换版本。
+
+### 本机移动认证排查
+
+经授权启用的宿主机环境，在仓库根目录用以下命令**启动或重启已停止的 API**。仅加载可信的本机 shell 配置。根目录 `.env` 保存原有服务配置，权限为 600 的 `.env.mobile.local` 保存本机数据库地址、监听地址、Cookie 设置和上述两项移动配置。两份文件均不入库。直接执行 `go run` 不会自动读取它们。不要将本机文件用于 Compose 或学校环境。
+
+```bash
+(
+  set -ea
+  source ./.env
+  source ./.env.mobile.local
+  cd server
+  exec go run ./cmd/api
+)
+```
+
+从实际移动入口匿名探测 `curl --noproxy '*' http://127.0.0.1:5175/api/v1/mobile/auth/me`。无会话时应为 401。若返回 503 和 `MOBILE_AUTH_UNAVAILABLE`，检查代理指向的 API 进程是否加载移动开关和独立密钥。数据库迁移和就绪检查不会启用认证。若能登录但无法录入，再核对目标库的类型写入开关和账号授权。
+
 ## 项目状态
 
 截至 2026-11-22，当前工作区已实现学年名单、固定年级授权、处分配置、学期违纪台账和本人消息中心。待处分事项、处分归档及相应业务通知尚待接入。各模块的实现和验证记录见[项目状态](docs/project-status.md)。
@@ -140,9 +162,9 @@ CODEGRAPH_TELEMETRY=0 npx --yes --package=@colbymchenry/codegraph@1.6.2 codegrap
 CODEGRAPH_TELEMETRY=0 npx --yes --package=@colbymchenry/codegraph@1.6.2 codegraph status
 ```
 
-## Refero 设计参考
+## Pablooo 设计参考
 
-项目的 `.codex/config.toml` 已登记 [Refero MCP](https://refero.design/mcp)。在信任本仓库的 Codex 中重新加载项目或新开会话，运行 `codex mcp get refero` 核对配置。首次连接按浏览器提示完成 OAuth，必要时运行 `codex mcp login refero`。凭据保留在本机。以能检索通用任务、打开参考并取得画面为实际连通标准。参考[官方接入说明](https://github.com/referodesign/refero_skill)及[三端设计规范](Design.md#refero-参考与三端规范)。
+项目使用 [Pablooo](https://pablooo.club/) 查找真实产品案例。使用 `codex mcp get pablooo` 核对开发环境中的连接。先用匿名任务描述检索，再核对原图并记录来源。详见[三端设计规范](Design.md#pablooo-参考与三端规范)。
 
 该连接仅供开发阶段设计研究。前端构建、生产部署、学生登录及未来办公 Agent 均独立于该连接。
 

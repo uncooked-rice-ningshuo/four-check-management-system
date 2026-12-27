@@ -19,3 +19,11 @@ apps/student/.env*
 参考文件
 docs
 *.md
+
+apps/mobile/node_modules
+apps/mobile/dist
+apps/mobile/*.tsbuildinfo
+apps/mobile/.env*
+apps/mobile/test-results
+
+.env.mobile.local

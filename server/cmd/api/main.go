@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -130,6 +131,18 @@ func main() {
 	}
 	services := newApplicationServices(db, storageService, storageConfig.MaxFileSize)
 	services.StudentAuth = studentService
+	// Mobile remains disabled until mixed-version rejection has been verified.
+	if os.Getenv("MOBILE_AUTH_COMPAT_VERIFIED") == "true" {
+		mobileSecret := []byte(os.Getenv("MOBILE_JWT_SECRET"))
+		mac := hmac.New(sha256.New, jwtSecret)
+		_, _ = mac.Write([]byte("four-check-student-session-v1"))
+		if mobileSecretValid(mobileSecret, jwtSecret, mac.Sum(nil)) {
+			services.MobileOperations = db
+			services.MobileAuth = auth.NewMobileService(db, store.MobileSessions{DB: db}, mobileSecret, 15*time.Minute, 7*24*time.Hour)
+		} else {
+			log.Print("mobile authentication disabled: invalid signing key configuration")
+		}
+	}
 	services.Documents = documentpreview.New(db, objectStorage)
 	services.StudentRemoval = studentremoval.New(db)
 	services.StudentRemoval.SetObjects(objectStorage)
@@ -279,4 +292,9 @@ func mustEnv(k string) string {
 		log.Fatalf("%s is required", k)
 	}
 	return v
+}
+
+// mobileSecretValid keeps mobile credentials isolated even during mixed-version rollouts.
+func mobileSecretValid(mobileSecret, webSecret, studentSecret []byte) bool {
+	return len(mobileSecret) >= 32 && !bytes.Equal(mobileSecret, webSecret) && !bytes.Equal(mobileSecret, studentSecret)
 }

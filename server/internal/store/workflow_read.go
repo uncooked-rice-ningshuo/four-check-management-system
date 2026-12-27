@@ -13,16 +13,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const submissionColumns = `SELECT ds.id,ds.semester_id,ds.week_id,COALESCE(ds.department_id::text,''),ds.inspection_type_id,
+const submissionHeader = `SELECT ds.id,ds.semester_id,ds.week_id,COALESCE(ds.department_id::text,''),ds.inspection_type_id,
 	 ds.submission_kind,ds.status,ds.revision_no,ds.row_version,ds.created_by,COALESCE(ds.submitted_by::text,''),
  COALESCE(ds.reviewed_by::text,''),ds.return_reason,ds.created_at,
 	 COALESCE(ds.submitted_at,ds.created_at),ds.reviewed_at,rev.record_ids,
-	 CASE WHEN ds.submission_kind='ZERO_RECORD' THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',ir.id,'rowVersion',ir.row_version,
+	`
+const submissionColumns = submissionHeader + ` CASE WHEN ds.submission_kind='ZERO_RECORD' THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',ir.id,'rowVersion',ir.row_version,
 	 'status',ir.status,'createdBy',ir.created_by,'createdByName',COALESCE(batch_creator.name,record_creator.name,'账号不可用')) ORDER BY ir.id)
 	 FROM inspection_records ir LEFT JOIN accounts record_creator ON record_creator.id=ir.created_by
 	 LEFT JOIN import_batches ib ON ib.id=ir.import_batch_id LEFT JOIN accounts batch_creator ON batch_creator.id=ib.created_by
 	 WHERE ir.submission_id=ds.id AND ir.deleted_at IS NULL),'[]'::jsonb) END
-	 ,sem.name,w.week_no,COALESCE(d.name, CASE WHEN ds.administrator_channel THEN '管理员' ELSE '历史校级' END),COALESCE(submission_creator.name,''),COALESCE(submission_actor.name,''),ds.zero_receipt_state`
+	` + submissionFooter
+const submissionFooter = ` ,sem.name,w.week_no,COALESCE(d.name, CASE WHEN ds.administrator_channel THEN '管理员' ELSE '历史校级' END),COALESCE(submission_creator.name,''),COALESCE(submission_actor.name,''),ds.zero_receipt_state`
 
 const submissionTables = ` FROM department_submissions ds JOIN department_submission_revisions rev
  ON rev.submission_id=ds.id AND rev.revision_no=ds.revision_no
@@ -35,14 +37,20 @@ const submissionTables = ` FROM department_submissions ds JOIN department_submis
 const submissionSelect = submissionColumns + submissionTables
 
 func submissionVisibilitySQL(access workflow.ViewAccess, args *[]any) string {
-	a := inspection.MutationAccess{SubmissionView: access.IsMember, ActorID: access.ActorID, Unrestricted: access.Unrestricted, Permissions: access.Permissions}
-	view := inspectionAccessSQL(a, "read", args)
-	mutate := inspectionAccessSQL(a, "submit", args)
-	review := inspectionAccessSQL(a, "review", args)
+	a := inspection.MutationAccess{MobileOnly: access.MobileOnly, SubmissionView: access.IsMember, ActorID: access.ActorID, Unrestricted: access.Unrestricted, Permissions: access.Permissions}
+	// The outer mobileBatch predicate already checks ownership of every
+	// member and revision once. Keep per-row permission tests independent.
+	view := inspectionBaseSQL(a, "read", args)
+	mutate := inspectionBaseSQL(a, "submit", args)
+	review := inspectionBaseSQL(a, "review", args)
 	cell := zeroReceiptVisibilitySQL(a, args)
 	prefix := ""
 	if access.ConfirmedOnly {
 		prefix = "ds.status='CONFIRMED' AND "
+	}
+	if access.MobileOnly {
+		*args = append(*args, access.ActorID)
+		prefix += mobileBatch(fmt.Sprintf("$%d", len(*args))) + " AND "
 	}
 	return prefix + `CASE WHEN ds.submission_kind='ZERO_RECORD' THEN cardinality(rev.record_ids)=0 AND ` + cell + `
 	ELSE cardinality(rev.record_ids)=(SELECT count(*) FROM inspection_records existing
@@ -196,7 +204,11 @@ func (p *Postgres) ListDepartmentBatches(ctx context.Context, access workflow.Vi
 		return workflow.Page{}, err
 	}
 	args = append(args, query.PageSize, (query.Page-1)*query.PageSize)
-	rows, err := p.Pool.Query(ctx, submissionSelect+filter+fmt.Sprintf(" ORDER BY ds.submitted_at DESC,ds.id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	order := "ds.submitted_at DESC,ds.id DESC"
+	if access.MobileOnly {
+		order = "(ds.status='RETURNED') DESC," + order
+	}
+	rows, err := p.Pool.Query(ctx, submissionSelect+filter+fmt.Sprintf(" ORDER BY "+order+" LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
 	if err != nil {
 		return workflow.Page{}, err
 	}
@@ -280,6 +292,48 @@ func (p *Postgres) GetDepartmentBatch(ctx context.Context, access workflow.ViewA
         CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(entry->'dormitoryHygieneDetails','null'),NULLIF(entry->'classroomHygieneDetails','null'),entry->'publicDormitoryHygieneDetails') AS hygiene) details
       )) ORDER BY h.revision_no DESC) FROM department_submission_revisions h WHERE h.submission_id=ds.id AND h.record_ids <@ rev.record_ids)
      ` + submissionTables + ` JOIN inspection_types inspection_type ON inspection_type.id=ds.inspection_type_id`
+	if access.MobileOnly {
+		editable := inspectionBaseSQL(inspection.MutationAccess{MobileOnly: true, ActorID: access.ActorID, Unrestricted: access.Unrestricted, Permissions: access.Permissions}, "mutate", &args)
+		detailSelect = submissionHeader + `
+ (SELECT jsonb_agg(jsonb_build_object(
+ 'id',ir.id,'rowVersion',ir.row_version,'status',ir.status,
+ 'studentName',coalesce(nullif(ir.student_name_snapshot,''),(SELECT string_agg(rs.student_name_snapshot,'、' ORDER BY rs.student_id) FROM inspection_responsibility_students rs WHERE rs.record_id=ir.id)),
+ 'className',coalesce(nullif(ir.class_name_snapshot,''),(SELECT string_agg(rc.class_name_snapshot,'、' ORDER BY rc.class_id) FROM inspection_responsibility_classes rc WHERE rc.record_id=ir.id)),
+ 'date',coalesce(ir.inspection_date,(ir.occurred_at AT TIME ZONE 'Asia/Shanghai')::date),
+ 'period',coalesce(ad.period_text,esd.period_text),'result',coalesce(dh.result,ch.result,pdh.result),
+ 'courseName',(SELECT name FROM courses WHERE id=ad.course_id),
+ 'objectName',COALESCE(
+    (SELECT string_agg(b.name || ' ' || d.room_no,'、' ORDER BY d.id)
+     FROM inspection_responsibility_dormitories rd JOIN dormitories d ON d.id=rd.dormitory_id
+     JOIN dormitory_buildings b ON b.id=d.dormitory_building_id WHERE rd.record_id=ir.id),
+    (SELECT b.name || ' ' || d.room_no FROM dormitories d JOIN dormitory_buildings b ON b.id=d.dormitory_building_id WHERE d.id=COALESCE(ld.dormitory_id,dh.dormitory_id)),
+    (SELECT b.name || ' ' || c.room_no FROM classrooms c JOIN teaching_buildings b ON b.id=c.teaching_building_id WHERE c.id=COALESCE(ch.classroom_id,ad.classroom_id,esd.classroom_id))),
+ 'canEdit',(EXISTS(SELECT 1 FROM mobile_write_gates g WHERE g.inspection_type_id=ir.inspection_type_id AND g.enabled) AND ` + inspectionEditableSQL + ` AND ` + editable + ` AND COALESCE(ir.inspection_round,'')='' AND (ir.occurred_at IS NULL OR (ir.occurred_at AT TIME ZONE 'Asia/Shanghai')::time='00:00:00')
+ AND COALESCE(dh.reason_code,ch.reason_code,pdh.reason_code,'')='' AND ch.area_id IS NULL AND pdh.area_id IS NULL
+ AND (dh.record_id IS NULL AND ch.record_id IS NULL AND pdh.record_id IS NULL OR
+ ((SELECT count(*) FROM inspection_responsibility_students rs WHERE rs.record_id=ir.id)=1
+ AND (SELECT count(*) FROM inspection_responsibility_classes rc WHERE rc.record_id=ir.id)=1
+ AND (pdh.record_id IS NULL OR (SELECT count(*) FROM inspection_responsibility_dormitories rd WHERE rd.record_id=ir.id)=1)))
+)) ORDER BY ir.id)
+ FROM inspection_records ir
+ LEFT JOIN attendance_details ad ON ad.record_id=ir.id
+ LEFT JOIN evening_self_study_details esd ON esd.record_id=ir.id
+ LEFT JOIN late_return_details ld ON ld.record_id=ir.id
+ LEFT JOIN dorm_hygiene_details dh ON dh.record_id=ir.id
+ LEFT JOIN classroom_hygiene_details ch ON ch.record_id=ir.id
+ LEFT JOIN public_dormitory_hygiene_details pdh ON pdh.record_id=ir.id
+ WHERE ir.submission_id=ds.id AND ir.deleted_at IS NULL)` + submissionFooter + `,
+ (SELECT jsonb_agg(jsonb_build_object('revisionNo',h.revision_no,'submittedAt',h.submitted_at,'records',
+ (SELECT jsonb_agg(jsonb_build_object(
+ 'id',entry#>>'{record,id}','studentName',coalesce(nullif(entry#>>'{record,student_name_snapshot}',''),entry#>>'{responsibleStudents,0,label}'),
+ 'className',coalesce(nullif(entry#>>'{record,class_name_snapshot}',''),entry#>>'{responsibleClasses,0,label}'),
+ 'date',coalesce(entry#>>'{record,inspection_date}',to_char((entry#>>'{record,occurred_at}')::timestamptz AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),
+ 'courseName',entry->>'courseName','objectName',coalesce(entry->>'objectName',entry#>>'{responsibleDormitories,0,label}'),
+ 'period',coalesce(entry#>>'{attendanceDetails,period_text}',entry#>>'{eveningSelfStudyDetails,period_text}'),
+ 'result',coalesce(entry#>>'{dormitoryHygieneDetails,result}',entry#>>'{classroomHygieneDetails,result}',entry#>>'{publicDormitoryHygieneDetails,result}'),
+ 'rowVersion',entry#>'{record,row_version}')) FROM jsonb_array_elements(h.records_snapshot) entry))
+ ORDER BY h.revision_no DESC) FROM department_submission_revisions h WHERE h.submission_id=ds.id)` + submissionTables
+	}
 	result, err := scanSubmission(p.Pool.QueryRow(ctx, detailSelect+` WHERE ds.id=$1 AND `+visible, args...), true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.Submission{}, workflow.ErrSubmissionMissing

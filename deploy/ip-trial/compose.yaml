@@ -135,6 +135,8 @@ services:
       DATABASE_URL: postgres://four_check:${POSTGRES_PASSWORD:?请先运行 init-env.py}@postgres:5432/four_check?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:?请先运行 init-env.py}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      MOBILE_AUTH_COMPAT_VERIFIED: "${MOBILE_AUTH_COMPAT_VERIFIED:-false}"
+      MOBILE_JWT_SECRET:
       STUDENT_DEFAULT_PASSWORD:
       BOOTSTRAP_ADMIN_LOGIN: ${BOOTSTRAP_ADMIN_LOGIN:-admin}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-系统管理员}

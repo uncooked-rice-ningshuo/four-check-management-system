@@ -22,6 +22,9 @@ export interface InboxDisciplineMeta {
   caseStatus?: string
   delayReason?: string
   voidReason?: string
+  canProcess?: boolean
+  canViewReview?: boolean
+  canViewArchive?: boolean
 }
 
 export interface InboxItem {
@@ -31,6 +34,7 @@ export interface InboxItem {
   eventStatus?: string | null
   relatedDeferredIds?: string[] | null
   discipline?: InboxDisciplineMeta | null
+  restricted?: boolean
   action?: string
   body: string
   createdAt: string
@@ -73,6 +77,10 @@ export function inboxQueryKey(query: InboxQuery) {
   return ['inbox', query] as const
 }
 
+export function inboxDetailQueryKey(id: string) {
+  return ['inbox', 'detail', id] as const
+}
+
 export function getInbox(query: InboxQuery) {
   const params = new URLSearchParams({
     page: String(query.page),
@@ -84,6 +92,10 @@ export function getInbox(query: InboxQuery) {
     sort: query.sort,
   })
   return apiRequest<InboxPage>(`/notifications?${params.toString()}`)
+}
+
+export function getInboxItem(id: string) {
+  return apiRequest<InboxItem>(`/notifications/${encodeURIComponent(id)}`)
 }
 
 // all 使用 { id: through, all: true } 兼容既有冻结边界协议；批量使用 ids。

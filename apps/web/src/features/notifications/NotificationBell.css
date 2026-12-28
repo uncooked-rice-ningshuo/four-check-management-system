@@ -71,6 +71,26 @@
   line-height: 20px;
 }
 
+.bell-panel__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.bell-panel__error-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+
 .bell-panel__tabs {
   display: inline-flex;
   align-items: center;

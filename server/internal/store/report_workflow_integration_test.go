@@ -1084,6 +1084,63 @@ FROM inspection_records ir JOIN dorm_hygiene_details dh ON dh.record_id=ir.id WH
 		dormLedger.Items[0].ClassName != "Other fixture class" || dormLedger.Items[0].Values["DORMITORY_HYGIENE"] != 1 {
 		t.Fatalf("dorm student ledger missing class/grade: %s (err=%v)", dormLedgerRaw, err)
 	}
+	// Finalized historical ledger must remain invariant under later master-data mutations:
+	// adding a major to a previously unconfigured class, renaming a major, or transferring a student.
+	const (
+		lateFacultyID = "a0000000-0000-0000-0000-000000000039"
+		lateMajorID   = "a0000000-0000-0000-0000-000000000038"
+	)
+	if _, err := pool.Exec(ctx, `INSERT INTO faculties(id,name) VALUES($1,'后期测试学院')`, lateFacultyID); err != nil {
+		t.Fatal("insert late faculty:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO majors(id,name,faculty_id) VALUES($1,'后期补设专业',$2)`, lateMajorID, lateFacultyID); err != nil {
+		t.Fatal("insert late major:", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE classes SET major_id=$1 WHERE id=$2`, lateMajorID, otherClassID); err != nil {
+		t.Fatal("assign late major to finalized class:", err)
+	}
+	majorAfterAddRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Major: "后期补设专业", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query ledger after assigning major:", err)
+	}
+	var majorAfterAdd struct{ Total int }
+	if err := json.Unmarshal(majorAfterAddRaw, &majorAfterAdd); err != nil || majorAfterAdd.Total != 0 {
+		t.Fatalf("assigning major to live class must not rewrite finalized record major: %s (err=%v)", majorAfterAddRaw, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE majors SET name='后期改名专业' WHERE id=$1`, lateMajorID); err != nil {
+		t.Fatal("rename major:", err)
+	}
+	majorAfterRenameRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Major: "后期改名专业", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query ledger after renaming major:", err)
+	}
+	var majorAfterRename struct{ Total int }
+	if err := json.Unmarshal(majorAfterRenameRaw, &majorAfterRename); err != nil || majorAfterRename.Total != 0 {
+		t.Fatalf("renaming live major must not rewrite finalized record major: %s (err=%v)", majorAfterRenameRaw, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE students SET class_id='a0000000-0000-0000-0000-000000000006' WHERE id=$1`, dormStudentID); err != nil {
+		t.Fatal("transfer dorm student to another class:", err)
+	}
+	afterTransferOldRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Grade: "2026", Class: otherClassID, Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query historical class after student transfer:", err)
+	}
+	var afterTransferOld struct {
+		Total int
+		Items []struct{ Number, Grade, ClassName string }
+	}
+	if err := json.Unmarshal(afterTransferOldRaw, &afterTransferOld); err != nil || afterTransferOld.Total != 1 ||
+		len(afterTransferOld.Items) != 1 || afterTransferOld.Items[0].ClassName != "Other fixture class" {
+		t.Fatalf("student transfer must keep finalized class snapshot: %s (err=%v)", afterTransferOldRaw, err)
+	}
+	afterTransferNewRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Class: "a0000000-0000-0000-0000-000000000006", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query new class after student transfer:", err)
+	}
+	var afterTransferNew struct{ Total int }
+	if err := json.Unmarshal(afterTransferNewRaw, &afterTransferNew); err != nil || afterTransferNew.Total != 0 {
+		t.Fatalf("student transfer must not move finalized finding into new class: %s (err=%v)", afterTransferNewRaw, err)
+	}
 	// A configured grade remains selectable even when no student has a finalized finding.
 	if _, err := pool.Exec(ctx, `INSERT INTO academic_year_rosters(academic_year_id,version)
 	 SELECT academic_year_id,1 FROM semesters WHERE id=$1`, semesterID); err != nil {

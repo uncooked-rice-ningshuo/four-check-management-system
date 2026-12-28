@@ -2,7 +2,7 @@ import { expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test } from './fixture'
-import { records, setCategory, batchAlert } from './inbox-protable-helpers'
+import { records, setCategory, batchAlert, selectAllRows } from './inbox-protable-helpers'
 
 // 隔离真实 API + 一次性 PostgreSQL 的慢速录像。断言只读 DOM/网络，不调用远端视觉服务。
 // 截图固定写到独立目录，避免被 playwright --output 在下次运行时清空。
@@ -33,22 +33,15 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   const pageBox = await page.locator('.inbox-page').boundingBox()
   expect(Math.abs((pageBox?.width ?? 0) - 808)).toBeLessThan(40)
 
-  // 批注 2：查询区与列表卡片恢复约 16px 间距，查询表单横跨整个容器。
-  const search = page.locator('.inbox-table .ant-pro-table-search')
-  expect(await search.evaluate(el => getComputedStyle(el).marginBottom)).toBe('16px')
-  const searchBox = await search.boundingBox()
-  const tableBox = await page.locator('.inbox-table').boundingBox()
-  expect(Math.abs((searchBox?.width ?? 0) - (tableBox?.width ?? 0))).toBeLessThan(2)
-
-  // 批注 3：已读白底、未读浅蓝整行背景，同时保留已读/未读文字。
+  // 工具栏全宽展示，未读与已读卡片具有明确状态区分。
+  const toolbar = page.locator('.inbox-toolbar')
+  await expect(toolbar).toBeVisible()
   const unreadRow = records(page).filter({ hasText: '当天夜间的部门变更' })
   const readRow = records(page).filter({ hasText: '已读的授权变更' })
-  const unreadBg = await unreadRow.locator('td').nth(1).evaluate(el => getComputedStyle(el).backgroundColor)
-  const readBg = await readRow.locator('td').nth(1).evaluate(el => getComputedStyle(el).backgroundColor)
-  expect(unreadBg).toBe('rgb(246, 250, 255)')
-  expect(readBg).toBe('rgb(255, 255, 255)')
-  await expect(unreadRow).toContainText('未读')
-  await expect(readRow).toContainText('已读')
+  await expect(unreadRow).toHaveClass(/inbox-card--unread/)
+  await expect(readRow).toHaveClass(/inbox-card--read/)
+  await expect(unreadRow.getByRole('button', { name: '标为已读' })).toBeVisible()
+  await expect(readRow.getByRole('button', { name: '标为未读' })).toBeVisible()
   await page.waitForTimeout(600)
   await page.screenshot({ path: `${shotDir}/808-list.png`, fullPage: true })
 
@@ -59,7 +52,7 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   page.on('request', req => countRead(new URL(req.url()), req.method()))
 
   // 打开详情：默认仅查看，右侧按时间、类别/来源、标题、完整正文排版。
-  const openerA = unreadRow.getByRole('button', { name: '部门与角色变更' })
+  const openerA = unreadRow.locator('.inbox-card__open')
   await openerA.click()
   const detail = page.getByRole('region', { name: '消息详情' })
   await expect(detail).toBeVisible()
@@ -68,14 +61,13 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   await expect(detail).not.toContainText('发件人')
   await expect(detail.locator('[aria-label*="删除"], [aria-label*="置顶"]')).toHaveCount(0)
 
-  // 查询区仍全宽，列表与详情各占约一半，均未裁掉主表。
+  // 列表与详情双栏并排，均未裁掉主区域。
   const workspace = await page.locator('.inbox-workspace').boundingBox()
   const listPane = page.locator('.inbox-list-pane')
   const listCard = await listPane.boundingBox()
   const detailBox = await detail.boundingBox()
-  expect((listCard!.width / workspace!.width)).toBeLessThan(0.55)
-  expect((detailBox!.width / workspace!.width)).toBeLessThan(0.55)
-  expect(Math.abs((await search.boundingBox())!.width - (await page.locator('.inbox-table').boundingBox())!.width)).toBeLessThan(2)
+  expect((listCard!.width / workspace!.width)).toBeLessThan(0.6)
+  expect((detailBox!.width / workspace!.width)).toBeLessThan(0.6)
   await page.screenshot({ path: `${shotDir}/808-detail.png`, fullPage: true })
 
   await page.waitForTimeout(600)
@@ -84,9 +76,15 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   await expect.poll(() => readPosts).toBeGreaterThan(0)
   await expect(detail).toContainText('已读')
 
+  // 支持恢复未读，再重新标为已读。
+  await detail.getByRole('button', { name: '标为未读' }).click()
+  await expect(detail).toContainText('未读')
+  await detail.getByRole('button', { name: '标为已读' }).click()
+  await expect(detail).toContainText('已读')
+
   // A/B 切换：换一条消息后详情内容跟着换，不残留上一条正文。
   const rowB = records(page).filter({ hasText: '当天早间的授权变更' })
-  const openerB = rowB.getByRole('button', { name: '个人授权变更' })
+  const openerB = rowB.locator('.inbox-card__open')
   await openerB.click()
   await expect(detail).toContainText('当天早间的授权变更')
   await expect(detail).not.toContainText('当天夜间的部门变更')
@@ -101,34 +99,26 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   await page.keyboard.press('Escape')
   await expect(detail).toBeHidden()
 
-  // 可聚焦的阅读状态同样打开详情。
-  await rowB.locator('.inbox-status-open').click()
-  await expect(detail).toBeVisible()
-  await expect(detail).toContainText('当天早间的授权变更')
-  await page.keyboard.press('Escape')
-
   // 复选、批量与行操作只做自己的事，不误开详情；选中态与未读态分别表现。
-  await page.locator('.ant-table-thead input[type="checkbox"]').check()
+  await selectAllRows(page)
   await expect(batchAlert(page)).toContainText('已选择')
-  await expect(unreadRow).toHaveClass(/ant-table-row-selected/)
+  await expect(unreadRow).toHaveClass(/inbox-card--selected/)
   await expect(detail).toBeHidden()
   await page.screenshot({ path: `${shotDir}/808-selected.png`, fullPage: true })
-  await batchAlert(page).getByRole('button', { name: '标为已读' }).click()
-  await expect(page.getByRole('dialog')).toContainText('仅处理当前账号选中的')
+  await batchAlert(page).getByRole('button', { name: '取消选择' }).click()
   await expect(detail).toBeHidden()
-  await page.getByRole('dialog').getByRole('button', { name: /取\s*消/ }).click()
   await records(page).filter({ hasText: '分页消息 25' }).getByRole('button', { name: '标为已读' }).click()
   await expect(detail).toBeHidden()
 
   // 筛选与翻页都收起详情，不串旧记录。
-  await records(page).filter({ hasText: '分页消息 25' }).getByRole('button', { name: '部门与角色变更' }).click()
+  await records(page).filter({ hasText: '分页消息 25' }).locator('.inbox-card__open').click()
   await expect(detail).toBeVisible()
   await setCategory(page, '个人授权')
   await expect(detail).toBeHidden()
   await expect(records(page).filter({ hasText: '分页消息 25' })).toHaveCount(0)
   await setCategory(page, '全部类别')
   await expect(records(page)).toHaveCount(20)
-  await records(page).first().locator('.inbox-cell-open').click()
+  await records(page).first().locator('.inbox-card__open').click()
   await expect(detail).toBeVisible()
   await page.getByRole('listitem', { name: '2', exact: true }).click()
   await expect(detail).toBeHidden()
@@ -160,7 +150,7 @@ test('消息中心分栏详情：808/390px、读写分离、键盘与批量互�
   await page.waitForTimeout(700)
   await expect(records(page).first()).toBeVisible()
   await page.screenshot({ path: `${shotDir}/390-list.png`, fullPage: true })
-  await records(page).first().locator('.inbox-cell-open').click()
+  await records(page).first().locator('.inbox-card__open').click()
   await expect(detail).toBeVisible()
   await expect(page.locator('.inbox-list-pane')).toBeHidden({ timeout: 10_000 })
   await page.screenshot({ path: `${shotDir}/390-detail.png`, fullPage: true })

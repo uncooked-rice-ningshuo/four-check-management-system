@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../shared/api/httpClient'
 import {
   getInbox,
+  getInboxItem,
   markInboxRead,
   markInboxUnread,
   type InboxItem,
@@ -13,7 +15,7 @@ import { InboxPage } from './InboxPage'
 
 vi.mock('../../shared/api/inboxApi', async importOriginal => {
   const actual = await importOriginal<typeof import('../../shared/api/inboxApi')>()
-  return { ...actual, getInbox: vi.fn(), markInboxRead: vi.fn(), markInboxUnread: vi.fn() }
+  return { ...actual, getInbox: vi.fn(), getInboxItem: vi.fn(), markInboxRead: vi.fn(), markInboxUnread: vi.fn() }
 })
 
 const baseRecords: InboxItem[] = [
@@ -58,7 +60,7 @@ let records: InboxItem[] = []
 function response(query: InboxQuery) {
   const visible = records.filter(item => (!query.unread || !item.read) && (!query.category || item.category === query.category))
   return {
-    items: visible.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+    items: visible.slice((query.page - 1) * query.pageSize, query.page * query.pageSize).map(item => ({ ...item })),
     total: visible.length,
     unread: records.filter(item => !item.read).length,
     categoryUnread: {
@@ -73,7 +75,7 @@ function response(query: InboxQuery) {
   }
 }
 
-function renderPage(initialEntry = '/notifications') {
+function renderPage(initialEntry: string | { pathname: string; search?: string; state?: unknown } = '/notifications') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
   const view = render(
     <QueryClientProvider client={client}>
@@ -91,8 +93,14 @@ describe('InboxPage', () => {
   beforeEach(() => {
     records = baseRecords.map(item => ({ ...item }))
     vi.mocked(getInbox).mockReset()
+    vi.mocked(getInboxItem).mockReset()
     vi.mocked(markInboxRead).mockReset()
     vi.mocked(markInboxUnread).mockReset()
+    vi.mocked(getInboxItem).mockImplementation(async id => {
+      const found = records.find(item => item.id === id)
+      if (!found) throw new ApiError(404, 'NOT_FOUND', '消息不存在')
+      return found
+    })
     vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 1 })
     vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 1 })
   })
@@ -255,7 +263,7 @@ describe('InboxPage', () => {
     renderPage('/notifications?id=1')
 
     const detail = await screen.findByRole('region', { name: '消息详情' })
-    expect(detail).toHaveTextContent('学期违纪台账查看 · 个人授权已修改')
+    expect(await within(detail).findByText('学期违纪台账查看 · 个人授权已修改')).toBeVisible()
     expect(detail).toHaveTextContent('2026-11-22')
     expect(detail).toHaveTextContent('2026-11-23')
     expect(markInboxRead).not.toHaveBeenCalled()
@@ -333,5 +341,359 @@ describe('InboxPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '查看全部消息' }))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: false })))
+  })
+
+  it('never renders stale browser history state when current account cannot fetch the message', async () => {
+    vi.mocked(getInbox).mockResolvedValue({
+      items: [],
+      total: 0,
+      unread: 0,
+      through: '0',
+      page: 1,
+      pageSize: 20,
+      sort: 'newest',
+    })
+    vi.mocked(getInboxItem).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '消息不存在'))
+
+    renderPage({
+      pathname: '/notifications',
+      search: '?id=999',
+      state: {
+        focusId: '999',
+        focusItem: {
+          id: '999',
+          category: 'discipline',
+          body: '上一个账号的私密处分正文',
+          createdAt: '2026-11-22T03:00:00Z',
+          read: false,
+        },
+      },
+    })
+
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(await within(detail).findByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(detail).not.toHaveTextContent('上一个账号的私密处分正文')
+    expect(getInboxItem).toHaveBeenCalledWith('999')
+  })
+
+  it('switches detail immediately from list item A to bell item B, supports off-page B and browser back', async () => {
+    const offPageItem: InboxItem = {
+      id: '88',
+      category: 'organization',
+      body: '跨页直达的组织通知',
+      read: false,
+      createdAt: '2026-11-20T01:00:00Z',
+    }
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(getInboxItem).mockImplementation(async id => {
+      if (id === '88') return offPageItem
+      const found = records.find(item => item.id === id)
+      if (!found) throw new ApiError(404, 'NOT_FOUND', '消息不存在')
+      return found
+    })
+
+    function NavigationHarness() {
+      const navigate = useNavigate()
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/notifications?id=1')}>模拟铃铛点B</button>
+          <button type="button" onClick={() => navigate('/notifications?id=88')}>模拟铃铛点跨页C</button>
+          <button type="button" onClick={() => navigate(-1)}>模拟浏览器后退</button>
+          <InboxPage recipientName="张老师" />
+        </>
+      )
+    }
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/notifications']}>
+          <NavigationHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '部门与角色变更' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(detail).toHaveTextContent('部门与角色变更')
+
+    // 列表打开 A 后从铃铛点击 B：详情立即切换到 B，不停留在 A。
+    fireEvent.click(screen.getByRole('button', { name: '模拟铃铛点B' }))
+    await waitFor(() => expect(detail).toHaveTextContent('学期违纪台账查看 · 个人授权已修改'))
+    expect(detail).not.toHaveTextContent('部门与角色已更新')
+
+    // 铃铛点击不在当前页的 C：通过单条鉴权接口加载。
+    fireEvent.click(screen.getByRole('button', { name: '模拟铃铛点跨页C' }))
+    await waitFor(() => expect(detail).toHaveTextContent('跨页直达的组织通知'))
+    expect(getInboxItem).toHaveBeenCalledWith('88')
+
+    // 浏览器后退回到 B，再后退回到 A。
+    fireEvent.click(screen.getByRole('button', { name: '模拟浏览器后退' }))
+    await waitFor(() => expect(detail).toHaveTextContent('学期违纪台账查看 · 个人授权已修改'))
+    fireEvent.click(screen.getByRole('button', { name: '模拟浏览器后退' }))
+    await waitFor(() => expect(detail).toHaveTextContent('部门与角色变更'))
+  })
+
+  it('uses current caseStatus and permissions for transitioned discipline notifications', async () => {
+    records = [
+      {
+        id: '31',
+        category: 'discipline',
+        caseId: 'case-void',
+        eventStatus: 'PENDING',
+        relatedDeferredIds: ['case-old'],
+        discipline: {
+          studentName: '李四',
+          studentNumber: '20230002',
+          className: '计科2302',
+          tier: '警告',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'VOID',
+          voidReason: '处分规则更新',
+          canProcess: true,
+          canViewReview: true,
+          canViewArchive: false,
+        },
+        body: '待核对档位：警告。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T03:00:00Z',
+      },
+      {
+        id: '32',
+        category: 'discipline',
+        caseId: 'case-approved',
+        eventStatus: 'PENDING',
+        discipline: {
+          studentName: '王五',
+          studentNumber: '20230003',
+          className: '计科2302',
+          tier: '严重警告',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'APPROVED',
+          canProcess: false,
+          canViewReview: true,
+          canViewArchive: true,
+        },
+        body: '待核对档位：严重警告。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T02:00:00Z',
+      },
+      {
+        id: '33',
+        category: 'discipline',
+        caseId: 'case-deferred',
+        eventStatus: 'PENDING',
+        discipline: {
+          studentName: '赵六',
+          studentNumber: '20230004',
+          className: '计科2302',
+          tier: '通报批评',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'DEFERRED',
+          delayReason: '等待核实材料',
+          canProcess: true,
+          canViewReview: true,
+          canViewArchive: false,
+        },
+        body: '待核对档位：通报批评。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T01:00:00Z',
+      },
+    ]
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+
+    renderPage()
+
+    // 1) 待核对转已作废：显示“该事项已作废，无需处理”，移除倒计时，不提供前往核对处理或无权归档入口。
+    fireEvent.click(await screen.findByRole('button', { name: '处分已作废 · 李四 · 计科2302' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(detail).toHaveTextContent('该事项已作废，无需处理')
+    expect(detail).toHaveTextContent('处分规则更新')
+    expect(detail).not.toHaveTextContent('处理截止（北京时间）')
+    expect(within(detail).queryByRole('link', { name: /前往核对处理/ })).not.toBeInTheDocument()
+    expect(within(detail).queryByRole('link', { name: /查看归档记录/ })).not.toBeInTheDocument()
+
+    // 2) 待核对转已确认且有归档查看权：保留原事件说明，提供处分归档入口，无倒计时。
+    fireEvent.click(screen.getByRole('button', { name: '处分已确认 · 王五 · 计科2302' }))
+    await waitFor(() => expect(detail).toHaveTextContent('王五 · 20230003'))
+    expect(detail).toHaveTextContent('已确认归档')
+    expect(detail).not.toHaveTextContent('处理截止（北京时间）')
+    expect(within(detail).getByRole('link', { name: /查看处分归档/ })).toBeVisible()
+
+    // 3) 待核对转已延迟：显示延迟原因和延迟事项入口，无倒计时。
+    fireEvent.click(screen.getByRole('button', { name: '处分已延迟 · 赵六 · 计科2302' }))
+    await waitFor(() => expect(detail).toHaveTextContent('等待核实材料'))
+    expect(within(detail).getByRole('link', { name: /查看延迟事项/ })).toBeVisible()
+  })
+
+  it('keeps batch unread count and submitted IDs aligned with current page when polling pushes an item off-page', async () => {
+    const initial: InboxItem[] = [
+      { id: '10', category: 'organization', body: '已读首条', read: true, createdAt: '2026-11-22T03:00:00Z' },
+      { id: '9', category: 'organization', body: '已读末条', read: true, createdAt: '2026-11-22T01:00:00Z' },
+    ]
+    const polled: InboxItem[] = [
+      { id: '11', category: 'organization', body: '轮询新到达', read: false, createdAt: '2026-11-22T04:00:00Z' },
+      { id: '10', category: 'organization', body: '已读首条', read: true, createdAt: '2026-11-22T03:00:00Z' },
+    ]
+    let pollStep = 0
+    vi.mocked(getInbox).mockImplementation(async filters => {
+      const list = pollStep++ === 0 ? initial : polled
+      return {
+        items: list,
+        total: 3,
+        unread: list.filter(i => !i.read).length,
+        through: list[0].id,
+        page: filters.page,
+        pageSize: filters.pageSize,
+        sort: filters.sort,
+      }
+    })
+    vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 1 })
+
+    const { client } = renderPage()
+    await screen.findByText('已读末条')
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    expect(screen.getByText(/已选择/)).toHaveTextContent('已选择 2 条消息')
+
+    // 轮询到达新消息，将 id=9 挤出当前页。
+    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
+    await screen.findByText('轮询新到达')
+    expect(screen.getByText(/已选择/)).toHaveTextContent('已选择 1 条消息')
+
+    const batchBar = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBar).getByRole('button', { name: '标为未读' }))
+    await waitFor(() => expect(markInboxUnread).toHaveBeenCalledWith({ ids: ['10'] }, expect.anything()))
+    expect(markInboxUnread).not.toHaveBeenCalledWith({ ids: ['10', '9'] }, expect.anything())
+  })
+
+  it('keeps detail mounted without flashing or extra detail request when marking read in unread-only mode', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockImplementation(async ({ id }) => {
+      records.forEach(item => { if (item.id === id) item.read = true })
+      return { ok: true, changed: 1 }
+    })
+
+    renderPage()
+    await screen.findByRole('button', { name: '部门与角色变更' })
+
+    fireEvent.click(screen.getByRole('switch', { name: '仅看未读' }))
+    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
+
+    fireEvent.click(await screen.findByRole('button', { name: '部门与角色变更' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(getInboxItem).not.toHaveBeenCalled()
+
+    fireEvent.click(within(detail).getByRole('button', { name: '标为已读' }))
+    await waitFor(() => expect(within(detail).getByRole('button', { name: '标为未读' })).toBeVisible())
+    expect(screen.queryByText('正在加载消息详情…')).not.toBeInTheDocument()
+    expect(getInboxItem).not.toHaveBeenCalled()
+
+    // 关闭详情后缓存立即回收，避免 5 秒内重新打开同一条消息时复用旧状态/旧权限。
+    fireEvent.click(within(detail).getByRole('button', { name: '关闭详情' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
+  })
+
+  it('uses result.changed for mark-all notice including 0-change idempotent response', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockResolvedValueOnce({ ok: true, changed: 0 })
+
+    renderPage()
+    await screen.findByRole('button', { name: '部门与角色变更' })
+
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    await screen.findByText(/覆盖本人全部 3 条未读消息/)
+    fireEvent.click(screen.getByRole('button', { name: '确认标为已读' }))
+    expect(await screen.findByText('所选边界内均已为已读状态')).toBeVisible()
+  })
+
+  it('reports already-in-target-state notice when batch mark-read or mark-unread returns changed 0', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 0 })
+    vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 0 })
+
+    renderPage()
+    await screen.findByRole('button', { name: '部门与角色变更' })
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    const batchBar = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBar).getByRole('button', { name: '标为已读' }))
+    expect(await screen.findByText('所选消息均已为已读状态')).toBeVisible()
+
+    records = baseRecords.map(item => ({ ...item, read: true }))
+    fireEvent.click(screen.getByRole('button', { name: '刷新列表' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '标为未读' })).toHaveLength(3))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    const batchBarUnread = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBarUnread).getByRole('button', { name: '标为未读' }))
+    expect(await screen.findByText('所选消息均已为未读状态')).toBeVisible()
+  })
+
+  it('treats invalid URL ?id= and 400 detail responses as not-found without retryable service error', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+
+    const { unmount } = renderPage('/notifications?id=abc')
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(within(detail).getByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(within(detail).queryByRole('button', { name: /重\s*试/ })).not.toBeInTheDocument()
+    expect(getInboxItem).not.toHaveBeenCalled()
+    unmount()
+
+    vi.mocked(getInboxItem).mockRejectedValueOnce(new ApiError(400, 'INVALID_REQUEST', '消息编号无效'))
+    renderPage('/notifications?id=99999999999999999999999')
+    const overflowDetail = await screen.findByRole('region', { name: '消息详情' })
+    expect(await within(overflowDetail).findByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(within(overflowDetail).queryByRole('button', { name: /重\s*试/ })).not.toBeInTheDocument()
+  })
+
+  it('uses BigInt comparison for mark-all boundary beyond Number.MAX_SAFE_INTEGER', async () => {
+    const bigThrough = '9007199254740992'
+    const bigNewer = '9007199254740993'
+    records = [
+      { id: bigNewer, category: 'organization', body: '边界之后的新消息', read: false, createdAt: '2026-11-22T04:00:00Z' },
+      { id: bigThrough, category: 'organization', body: '边界内的旧消息', read: false, createdAt: '2026-11-22T03:00:00Z' },
+    ]
+    let step = 0
+    vi.mocked(getInbox).mockImplementation(async filters => {
+      if (step++ === 0) {
+        return {
+          items: [records[1]],
+          total: 1,
+          unread: 1,
+          through: bigThrough,
+          page: filters.page,
+          pageSize: filters.pageSize,
+          sort: filters.sort,
+        }
+      }
+      return {
+        items: records,
+        total: 2,
+        unread: records.filter(item => !item.read).length,
+        through: bigNewer,
+        page: filters.page,
+        pageSize: filters.pageSize,
+        sort: filters.sort,
+      }
+    })
+    vi.mocked(markInboxRead).mockImplementation(async () => {
+      records[1] = { ...records[1], read: true }
+      return { ok: true, changed: 1 }
+    })
+
+    const { client } = renderPage()
+    await screen.findByText('边界内的旧消息')
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    await screen.findByText(/覆盖本人全部 1 条未读消息/)
+
+    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
+    await screen.findByText('边界之后的新消息')
+
+    fireEvent.click(screen.getByRole('button', { name: '确认标为已读' }))
+    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: bigThrough, all: true }, expect.anything()))
+    // bigNewer (2^53 + 1) must stay unread while bigThrough (2^53) becomes read.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(1))
+    expect(screen.getAllByRole('button', { name: '标为未读' })).toHaveLength(1)
   })
 })

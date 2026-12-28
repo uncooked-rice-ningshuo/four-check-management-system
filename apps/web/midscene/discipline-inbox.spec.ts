@@ -23,7 +23,7 @@ test('处分消息可筛选和阅读，打开详情不提交审批', async ({ pa
   await page.goto('/notifications')
   await setCategory(page, '处分事项')
   await expect.poll(() => categories.includes('discipline')).toBe(true)
-  await records(page).first().getByRole('button', { name: '处分事项' }).click()
+  await records(page).first().locator('.inbox-card__open').click()
   const detail = page.getByRole('region', { name: '消息详情' })
   await expect(detail.getByText(body, { exact: true })).toBeVisible()
   await expect(detail.getByRole('button', { name: '标为已读' })).toBeEnabled()

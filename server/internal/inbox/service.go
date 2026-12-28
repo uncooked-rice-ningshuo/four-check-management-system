@@ -58,6 +58,7 @@ func DateBounds(from, to string) (time.Time, time.Time, bool) {
 type Repository interface {
 	InboxPage(context.Context, string, int, int, bool, string) (json.RawMessage, error)
 	InboxPageFiltered(context.Context, string, PageFilter) (json.RawMessage, error)
+	InboxItem(context.Context, string, int64) (json.RawMessage, bool, error)
 	ReadInbox(context.Context, string, int64, bool) (bool, error)
 	ReadInboxDetailed(context.Context, string, int64, bool) (bool, int64, error)
 	ReadInboxBatch(context.Context, string, []int64) (bool, int64, error)
@@ -94,6 +95,14 @@ func (s *Service) PageFiltered(ctx context.Context, account string, filter PageF
 	return s.repo.InboxPageFiltered(ctx, account, filter)
 }
 
+// Detail 按当前会话账号查询单条消息详情，编号必须为正整数。
+func (s *Service) Detail(ctx context.Context, account string, id int64) (json.RawMessage, bool, error) {
+	if id < 1 {
+		return nil, false, ErrInvalid
+	}
+	return s.repo.InboxItem(ctx, account, id)
+}
+
 // Read 保留旧签名，供既有集成测试使用。
 func (s *Service) Read(ctx context.Context, account string, id int64, all bool) (bool, error) {
 	found, _, err := s.ReadDetailed(ctx, account, id, all)
@@ -102,6 +111,9 @@ func (s *Service) Read(ctx context.Context, account string, id int64, all bool) 
 
 // ReadDetailed 返回是否命中本人消息，以及本次真正从“未读”变为“已读”的条数。
 func (s *Service) ReadDetailed(ctx context.Context, account string, id int64, all bool) (bool, int64, error) {
+	if id < 1 {
+		return false, 0, ErrInvalid
+	}
 	return s.repo.ReadInboxDetailed(ctx, account, id, all)
 }
 
@@ -116,6 +128,9 @@ func (s *Service) ReadBatch(ctx context.Context, account string, ids []int64) (b
 
 // UnreadDetailed 将本人单条已读消息恢复为未读，返回是否命中及本次状态变更条数。
 func (s *Service) UnreadDetailed(ctx context.Context, account string, id int64) (bool, int64, error) {
+	if id < 1 {
+		return false, 0, ErrInvalid
+	}
 	return s.repo.UnreadInboxDetailed(ctx, account, id)
 }
 

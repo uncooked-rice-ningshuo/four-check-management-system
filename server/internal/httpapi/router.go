@@ -251,6 +251,7 @@ func NewRouter(authService *auth.Service, secureCookie bool, dependencies ...Adm
 	}
 	v1.GET("/public/registration-options", h.registrationOptions)
 	v1.GET("/notifications", h.notifications)
+	v1.GET("/notifications/:id", h.notificationDetail)
 	v1.POST("/notifications/read", h.notifications)
 	v1.POST("/notifications/unread", h.notificationsUnread)
 	registerMobileAuth(v1, h)

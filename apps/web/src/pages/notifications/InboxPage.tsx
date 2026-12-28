@@ -16,14 +16,15 @@ import {
 import { Alert, Button, Checkbox, DatePicker, Pagination, Popconfirm, Select, Spin, Switch, Tooltip, Typography } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   formatFullTime,
   formatRelativeTime,
   presentNotification,
   type NotificationTone,
 } from '../../features/notifications/notificationPresentation'
-import { useInbox, useMarkInboxRead, useMarkInboxUnread } from '../../features/notifications/useInbox'
+import { useInbox, useInboxItem, useMarkInboxRead, useMarkInboxUnread } from '../../features/notifications/useInbox'
+import { ApiError } from '../../shared/api/httpClient'
 import type { InboxItem, InboxSort } from '../../shared/api/inboxApi'
 import './InboxPage.css'
 
@@ -58,16 +59,12 @@ interface ReadAllBoundary {
   unread: number
 }
 
-interface InboxRouteState {
-  focusId?: string
-  focusItem?: InboxItem
-}
-
-function toneIcon(category: string, tone: NotificationTone, eventStatus?: string | null) {
+function toneIcon(category: string, tone: NotificationTone, currentStatus?: string | null, restricted?: boolean) {
   if (category === 'discipline') {
-    if (eventStatus === 'APPROVED') return <CheckCircleOutlined aria-hidden="true" />
-    if (eventStatus === 'DEFERRED') return <ClockCircleOutlined aria-hidden="true" />
-    if (eventStatus === 'VOID') return <StopOutlined aria-hidden="true" />
+    if (restricted) return <StopOutlined aria-hidden="true" />
+    if (currentStatus === 'APPROVED') return <CheckCircleOutlined aria-hidden="true" />
+    if (currentStatus === 'DEFERRED') return <ClockCircleOutlined aria-hidden="true" />
+    if (currentStatus === 'VOID') return <StopOutlined aria-hidden="true" />
     return <ExclamationCircleOutlined aria-hidden="true" />
   }
   if (category === 'permission') return <SafetyCertificateOutlined aria-hidden="true" />
@@ -77,13 +74,9 @@ function toneIcon(category: string, tone: NotificationTone, eventStatus?: string
 }
 
 export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
-  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const routeState = (location.state as InboxRouteState | null) ?? null
-  const routeFocusItem = routeState?.focusItem ?? null
-  const queryFocusId = searchParams.get('id')
-  const routeFocusId = queryFocusId || routeState?.focusId || null
-  const routeFocusKey = routeFocusId ? `${location.key}:${routeFocusId}` : ''
+  // URL ?id= 作为唯一详情真相来源：列表点击、铃铛直达与浏览器后退均按最近一次明确选择同步。
+  const activeDetailId = searchParams.get('id')?.trim() || null
 
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState<InboxFilters>(emptyFilters)
@@ -91,11 +84,6 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
   const [selected, setSelected] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const [confirmBoundary, setConfirmBoundary] = useState<ReadAllBoundary | null>(null)
-  const [detailState, setDetailState] = useState<{ id: string | null; dismissedRouteKey: string }>({
-    id: null,
-    dismissedRouteKey: '',
-  })
-  const [pinnedReadOverrides, setPinnedReadOverrides] = useState<Record<string, boolean>>({})
 
   const detailRef = useRef<HTMLElement | null>(null)
   const detailOpenerRef = useRef<HTMLElement | null>(null)
@@ -119,35 +107,39 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
   const maxPage = inbox.data ? Math.max(1, Math.ceil(inbox.data.total / pageSize)) : 1
   const currentPage = Math.min(page, maxPage)
 
-  // 仅看未读时读掉末页最后一项会让当前页越界；渲染期校正到最后一个有效页并重新取数。
-  if (inbox.data && !inbox.isError && page > maxPage) setPage(maxPage)
-
-  const activeDetailId = detailState.id ?? (routeFocusKey && detailState.dismissedRouteKey !== routeFocusKey ? routeFocusId : null)
-
-  // 当列表里已经包含当前查看的消息时，以实时列表数据为准，确保已读/未读状态立即同步。
-  const detailItem = useMemo(() => {
-    if (!activeDetailId) return null
-    const fromList = items.find(item => item.id === activeDetailId)
-    if (fromList) return fromList
-    if (routeFocusItem && routeFocusItem.id === activeDetailId) {
-      const override = pinnedReadOverrides[activeDetailId]
-      return override === undefined ? routeFocusItem : { ...routeFocusItem, read: override }
+  // 仅看未读时读掉末页最后一项会让当前页越界；校正到最后一个有效页并重新取数。
+  useEffect(() => {
+    if (inbox.data && !inbox.isError && page > maxPage) {
+      setPage(maxPage)
     }
-    return null
-  }, [activeDetailId, items, pinnedReadOverrides, routeFocusItem])
+  }, [inbox.data, inbox.isError, page, maxPage])
 
+  const isValidDetailId = Boolean(activeDetailId && /^[1-9]\d*$/.test(activeDetailId))
+  const detailFromList = useMemo(
+    () => (isValidDetailId ? items.find(item => item.id === activeDetailId) ?? null : null),
+    [activeDetailId, isValidDetailId, items],
+  )
+  // 当前页不含目标消息时，按当前会话走服务端鉴权查询，绝不复用浏览器历史对象。
+  const remoteDetail = useInboxItem(isValidDetailId ? activeDetailId : null, Boolean(isValidDetailId && !detailFromList))
+  const detailItem = detailFromList ?? (isValidDetailId && remoteDetail.data?.id === activeDetailId ? remoteDetail.data : null)
+  const detailLoading = Boolean(isValidDetailId && !detailItem && remoteDetail.isPending)
+  const detailError = isValidDetailId && !detailItem && remoteDetail.isError ? remoteDetail.error : null
+  const detailUnauthorized = Boolean(
+    activeDetailId && (
+      !isValidDetailId
+      || (detailError instanceof ApiError && (detailError.status === 400 || detailError.status === 403 || detailError.status === 404))
+    ),
+  )
   const detailModel = useMemo(() => (detailItem ? presentNotification(detailItem) : null), [detailItem])
-  const detailItemId = detailItem?.id ?? null
 
   const resetDetail = useCallback(() => {
-    setDetailState({ id: null, dismissedRouteKey: routeFocusKey })
     detailOpenerRef.current = null
     if (searchParams.has('id')) {
       const next = new URLSearchParams(searchParams)
       next.delete('id')
       setSearchParams(next, { replace: true })
     }
-  }, [routeFocusKey, searchParams, setSearchParams])
+  }, [searchParams, setSearchParams])
 
   const closeDetail = useCallback(() => {
     const opener = detailOpenerRef.current
@@ -155,18 +147,24 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     if (opener?.isConnected) opener.focus()
   }, [resetDetail])
 
-  // 手动确认模式：打开详情仅阅读，不自动触发已读写入。
+  // 手动确认模式：打开详情仅阅读，不自动触发已读写入；写入 URL 以支持铃铛切换与浏览器后退。
   const openDetail = useCallback((item: InboxItem, opener?: HTMLElement | null) => {
     detailOpenerRef.current = opener ?? null
-    setDetailState({ id: item.id, dismissedRouteKey: routeFocusKey })
-  }, [routeFocusKey])
+    if (activeDetailId === item.id) {
+      detailRef.current?.focus()
+      return
+    }
+    const next = new URLSearchParams(searchParams)
+    next.set('id', item.id)
+    setSearchParams(next)
+  }, [activeDetailId, searchParams, setSearchParams])
 
   useEffect(() => {
-    if (detailItemId) detailRef.current?.focus()
-  }, [detailItemId])
+    if (activeDetailId) detailRef.current?.focus()
+  }, [activeDetailId, detailItem?.id])
 
   useEffect(() => {
-    if (!detailItem || confirmBoundary) return
+    if (!activeDetailId || confirmBoundary) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -174,7 +172,7 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [detailItem, confirmBoundary, closeDetail])
+  }, [activeDetailId, confirmBoundary, closeDetail])
 
   function applyFilters(next: InboxFilters) {
     setFilters(next)
@@ -200,25 +198,30 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
 
   const hasActiveFilter = Boolean(filters.category || filters.from || filters.to || filters.unread || sort !== 'newest')
 
+  // 批量选择严格限定在当前可见页：轮询把末条挤到下一页后，展示计数、请求 ID 与实际变更记录保持一致。
   const selectedItems = useMemo(() => items.filter(item => selected.includes(item.id)), [items, selected])
+  const visibleSelectedIds = useMemo(() => selectedItems.map(item => item.id), [selectedItems])
   const selectedUnreadCount = useMemo(() => selectedItems.filter(item => !item.read).length, [selectedItems])
   const selectedReadCount = useMemo(() => selectedItems.filter(item => item.read).length, [selectedItems])
-  const allChecked = items.length > 0 && items.every(item => selected.includes(item.id))
-  const someChecked = selected.length > 0 && !allChecked
+  const allChecked = items.length > 0 && visibleSelectedIds.length === items.length
+  const someChecked = visibleSelectedIds.length > 0 && !allChecked
 
   function toggleSelectAll(checked: boolean) {
     setSelected(checked ? items.map(item => item.id) : [])
   }
 
   function toggleSelectOne(id: string, checked: boolean) {
-    setSelected(prev => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter(item => item !== id)))
+    setSelected(prev => {
+      const visible = prev.filter(existing => items.some(item => item.id === existing))
+      if (checked) return visible.includes(id) ? visible : [...visible, id]
+      return visible.filter(item => item !== id)
+    })
   }
 
   async function handleMarkOneRead(id: string) {
     setNotice('')
     try {
       await markRead.mutateAsync({ id })
-      setPinnedReadOverrides(prev => ({ ...prev, [id]: true }))
       setNotice('已将 1 条消息标为已读')
     } catch {
       // 失败状态由 mutation.isError 在页面内展示
@@ -229,7 +232,6 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     setNotice('')
     try {
       await markUnread.mutateAsync({ id })
-      setPinnedReadOverrides(prev => ({ ...prev, [id]: false }))
       setNotice('已将 1 条消息标为未读')
     } catch {
       // 同上
@@ -237,26 +239,28 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
   }
 
   async function handleMarkSelectedRead() {
-    if (!selected.length) return
+    if (!visibleSelectedIds.length) return
     setNotice('')
-    const ids = [...selected]
+    const ids = [...visibleSelectedIds]
     try {
       const result = await markRead.mutateAsync({ ids })
+      const changed = result.changed ?? ids.length
       setSelected([])
-      setNotice(`已将选中的 ${result.changed || ids.length} 条消息标为已读`)
+      setNotice(changed === 0 ? '所选消息均已为已读状态' : `已将选中的 ${changed} 条消息标为已读`)
     } catch {
       // 保留选择便于重试
     }
   }
 
   async function handleMarkSelectedUnread() {
-    if (!selected.length) return
+    if (!visibleSelectedIds.length) return
     setNotice('')
-    const ids = [...selected]
+    const ids = [...visibleSelectedIds]
     try {
       const result = await markUnread.mutateAsync({ ids })
+      const changed = result.changed ?? ids.length
       setSelected([])
-      setNotice(`已将选中的 ${result.changed || ids.length} 条消息标为未读`)
+      setNotice(changed === 0 ? '所选消息均已为未读状态' : `已将选中的 ${changed} 条消息标为未读`)
     } catch {
       // 保留选择便于重试
     }
@@ -277,12 +281,13 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
     if (!boundary) return
     setNotice('')
     try {
-      await markRead.mutateAsync({ id: boundary.through, all: true })
-      if (routeState?.focusItem && Number(routeState.focusItem.id) <= Number(boundary.through)) {
-        const focusId = routeState.focusItem.id
-        setPinnedReadOverrides(prev => ({ ...prev, [focusId]: true }))
-      }
-      setNotice(`已将本人全部 ${boundary.unread} 条未读消息标为已读（不限当前筛选）`)
+      const result = await markRead.mutateAsync({ id: boundary.through, all: true })
+      const changed = result.changed ?? boundary.unread
+      setNotice(
+        changed === 0
+          ? '所选边界内均已为已读状态'
+          : `已将本人全部 ${changed} 条未读消息标为已读（不限当前筛选）`,
+      )
     } catch {
       // 失败提示由页面统一展示
     }
@@ -416,9 +421,9 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
         />
       )}
 
-      <div className={`inbox-workspace${detailItem ? ' inbox-workspace--open' : ''}`}>
+      <div className={`inbox-workspace${activeDetailId ? ' inbox-workspace--open' : ''}`}>
         <div className="inbox-list-pane">
-          <div className={`inbox-list-bar${selected.length > 0 ? ' inbox-list-bar--batch' : ''}`}>
+          <div className={`inbox-list-bar${visibleSelectedIds.length > 0 ? ' inbox-list-bar--batch' : ''}`}>
             <div className="inbox-list-bar__left">
               <Checkbox
                 checked={allChecked}
@@ -427,9 +432,9 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
                 onChange={event => toggleSelectAll(event.target.checked)}
                 aria-label="全选当前页消息"
               />
-              {selected.length > 0 ? (
+              {visibleSelectedIds.length > 0 ? (
                 <span className="inbox-batch-summary">
-                  已选择 <strong>{selected.length}</strong> 条消息
+                  已选择 <strong>{visibleSelectedIds.length}</strong> 条消息
                 </span>
               ) : (
                 <span className="inbox-list-count">
@@ -438,7 +443,7 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
               )}
             </div>
             <div className="inbox-list-bar__right">
-              {selected.length > 0 ? (
+              {visibleSelectedIds.length > 0 ? (
                 <>
                   <Button
                     type="primary"
@@ -495,8 +500,9 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
               <ul className="inbox-list" aria-label="消息列表">
                 {items.map(item => {
                   const view = presentNotification(item)
-                  const isActive = detailItem?.id === item.id
-                  const isSelected = selected.includes(item.id)
+                  const effectiveStatus = item.discipline?.caseStatus || item.eventStatus
+                  const isActive = activeDetailId === item.id
+                  const isSelected = visibleSelectedIds.includes(item.id)
                   return (
                     <li
                       key={item.id}
@@ -528,7 +534,7 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
                         <div className="inbox-card__top">
                           <div className="inbox-card__badges">
                             <span className={`inbox-tone-icon inbox-tone-icon--${view.tone}`}>
-                              {toneIcon(item.category, view.tone, item.eventStatus)}
+                              {toneIcon(item.category, view.tone, effectiveStatus, item.restricted)}
                             </span>
                             <span className={`inbox-badge inbox-badge--${view.tone}`}>{view.badgeLabel}</span>
                             {!item.read && <span className="inbox-unread-dot" aria-label="未读" title="未读" />}
@@ -644,7 +650,7 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
                     返回列表
                   </Button>
                   <span className={`inbox-tone-icon inbox-tone-icon--${detailModel.tone}`}>
-                    {toneIcon(detailItem.category, detailModel.tone, detailItem.eventStatus)}
+                    {toneIcon(detailItem.category, detailModel.tone, detailItem.discipline?.caseStatus || detailItem.eventStatus, detailItem.restricted)}
                   </span>
                   <span className={`inbox-badge inbox-badge--${detailModel.tone}`}>{detailModel.badgeLabel}</span>
                   <span className={`inbox-detail__read-state${detailItem.read ? '' : ' inbox-detail__read-state--unread'}`}>
@@ -749,6 +755,61 @@ export function InboxPage({ recipientName }: { recipientName?: string } = {}) {
                   </div>
                 )}
               </footer>
+            </aside>
+          ) : activeDetailId ? (
+            <aside
+              ref={detailRef}
+              className="inbox-detail inbox-detail--tone-muted"
+              role="region"
+              aria-label="消息详情"
+              tabIndex={-1}
+            >
+              <div className="inbox-detail__head">
+                <div className="inbox-detail__head-left">
+                  <Button
+                    type="text"
+                    size="small"
+                    className="inbox-detail__back-mobile"
+                    icon={<ArrowLeftOutlined aria-hidden="true" />}
+                    onClick={closeDetail}
+                  >
+                    返回列表
+                  </Button>
+                  <span className="inbox-badge inbox-badge--muted">消息详情</span>
+                </div>
+                <Tooltip title="关闭详情 (Esc)">
+                  <Button
+                    type="text"
+                    size="small"
+                    className="inbox-detail__close"
+                    aria-label="关闭详情"
+                    icon={<CloseOutlined aria-hidden="true" />}
+                    onClick={closeDetail}
+                  />
+                </Tooltip>
+              </div>
+              <div className="inbox-detail__state" aria-busy={detailLoading || undefined}>
+                {detailLoading ? (
+                  <>
+                    <Spin />
+                    <p>正在加载消息详情…</p>
+                  </>
+                ) : detailUnauthorized ? (
+                  <>
+                    <StopOutlined className="inbox-detail__state-icon" aria-hidden="true" />
+                    <p>该消息不存在或当前账号无权查看</p>
+                    <Button size="small" onClick={closeDetail}>返回消息列表</Button>
+                  </>
+                ) : (
+                  <Alert
+                    role="alert"
+                    type="error"
+                    showIcon
+                    title="读取消息详情失败"
+                    action={<Button size="small" onClick={() => void remoteDetail.refetch()}>重试</Button>}
+                  />
+                )}
+              </div>
             </aside>
           ) : (
             <div className="inbox-detail-placeholder">

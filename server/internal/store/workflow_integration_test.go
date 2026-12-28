@@ -468,19 +468,20 @@ func TestSubmitDepartmentBatchPostgres(t *testing.T) {
 			violations = 0
 			contractVersion = 2
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO inspection_records(id,inspection_type_id,semester_id,week_id,department_id,
-	 occurred_at,occurrence_kind,inspection_date,contract_version,violation_count,source,dedup_key,created_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'MANUAL',repeat($11,64),$12)`,
-			recordID, otherTypeID, scope.SemesterID, scope.WeekID, department, occurredAt, kind,
-			inspectionDate, contractVersion, violations, fmt.Sprint(index+3), account); err != nil {
-			t.Fatal(err)
-		}
 		if item.code == "DORMITORY_HYGIENE" || item.code == "CLASSROOM_HYGIENE" || item.code == "PUBLIC_DORMITORY_HYGIENE" {
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = tx.Exec(ctx, item.detailSQL, recordID); err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO inspection_records(id,inspection_type_id,semester_id,week_id,department_id,
+	 occurred_at,occurrence_kind,inspection_date,contract_version,violation_count,source,dedup_key,dedup_class_id,dedup_student_id,created_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'MANUAL',repeat($11,64),$12,'a0000000-0000-0000-0000-000000000007',$13)`,
+				recordID, otherTypeID, scope.SemesterID, scope.WeekID, department, occurredAt, kind,
+				inspectionDate, contractVersion, violations, fmt.Sprint(index+3), class, account)
+			if err == nil {
+				_, err = tx.Exec(ctx, item.detailSQL, recordID)
+			}
+			if err == nil {
 				_, err = tx.Exec(ctx, `INSERT INTO inspection_responsibility_classes(record_id,class_id,class_name_snapshot,grade_snapshot)
  VALUES($1,$2,'Fixture class','2026')`, recordID, class)
 			}
@@ -500,8 +501,17 @@ func TestSubmitDepartmentBatchPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-		} else if _, err := pool.Exec(ctx, item.detailSQL, recordID); err != nil {
-			t.Fatal(err)
+		} else {
+			if _, err := pool.Exec(ctx, `INSERT INTO inspection_records(id,inspection_type_id,semester_id,week_id,department_id,
+	 occurred_at,occurrence_kind,inspection_date,contract_version,violation_count,source,dedup_key,created_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'MANUAL',repeat($11,64),$12)`,
+				recordID, otherTypeID, scope.SemesterID, scope.WeekID, department, occurredAt, kind,
+				inspectionDate, contractVersion, violations, fmt.Sprint(index+3), account); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, item.detailSQL, recordID); err != nil {
+				t.Fatal(err)
+			}
 		}
 		otherScope := scope
 		otherScope.InspectionTypeID = otherTypeID

@@ -49,7 +49,12 @@ const unreadPage = page([unreadItem], 3)
 
 function LocationEcho() {
   const location = useLocation()
-  return <div data-testid="location-echo">{location.pathname}{location.search}</div>
+  return (
+    <>
+      <div data-testid="location-echo">{location.pathname}{location.search}</div>
+      <div data-testid="location-state">{JSON.stringify(location.state ?? null)}</div>
+    </>
+  )
 }
 
 function renderBell() {
@@ -120,7 +125,7 @@ describe('NotificationBell', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('navigates to /notifications?id=... when clicking an item without marking it read', async () => {
+  it('navigates to /notifications?id=... without writing message payload into browser history state', async () => {
     renderBell()
     fireEvent.click(screen.getByRole('button', { name: '消息中心，未读 3' }))
     const panel = await screen.findByRole('dialog', { name: '近期消息' })
@@ -128,7 +133,73 @@ describe('NotificationBell', () => {
     fireEvent.click(within(panel).getByText('处分待核对 · 张三 · 计科2301'))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '近期消息' })).not.toBeInTheDocument())
     expect(screen.getByTestId('location-echo')).toHaveTextContent('/notifications?id=2')
+    expect(screen.getByTestId('location-state')).toHaveTextContent('null')
     expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('shows failure feedback and retries single-item mark-read inside bell panel', async () => {
+    mutateAsync
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ ok: true, changed: 1 })
+    renderBell()
+    fireEvent.click(screen.getByRole('button', { name: '消息中心，未读 3' }))
+    const panel = await screen.findByRole('dialog', { name: '近期消息' })
+
+    fireEvent.click(within(panel).getByRole('button', { name: '将「处分待核对 · 张三 · 计科2301」标为已读' }))
+    const alert = await within(panel).findByRole('alert')
+    expect(alert).toHaveTextContent('标为已读失败')
+
+    fireEvent.click(within(alert).getByRole('button', { name: /重\s*试/ }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2))
+    expect(mutateAsync).toHaveBeenLastCalledWith({ id: '2' })
+    await waitFor(() => expect(within(panel).queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('preserves frozen boundary when read-all fails and is retried after newer notifications arrive', async () => {
+    let currentAll = allPage
+    vi.mocked(useInboxBell).mockImplementation((unread = false) => ({
+      data: unread ? unreadPage : currentAll,
+      isError: false,
+      isPending: false,
+      refetch: vi.fn(),
+    }) as never)
+    mutateAsync
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ ok: true, changed: 3 })
+
+    const { rerender } = renderBell()
+    fireEvent.click(screen.getByRole('button', { name: '消息中心，未读 3' }))
+    const panel = await screen.findByRole('dialog', { name: '近期消息' })
+
+    fireEvent.click(within(panel).getByRole('button', { name: '全部标为已读' }))
+    fireEvent.click(await screen.findByRole('button', { name: /确\s*认/ }))
+
+    const alert = await within(panel).findByRole('alert')
+    expect(alert).toHaveTextContent('全部标为已读失败')
+    expect(mutateAsync).toHaveBeenCalledWith({ id: '2', all: true })
+
+    // 确认失败后轮询到达新消息 id=99，重试必须继续使用冻结边界 id=2，绝不误标新消息。
+    currentAll = {
+      ...allPage,
+      through: '99',
+      unread: 4,
+      items: [{ ...unreadItem, id: '99' }, ...allPage.items],
+    }
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/']}>
+          <NotificationBell />
+          <Routes>
+            <Route path="*" element={<LocationEcho />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(within(panel).getByRole('button', { name: /重\s*试/ }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2))
+    expect(mutateAsync).toHaveBeenLastCalledWith({ id: '2', all: true })
+    expect(mutateAsync).not.toHaveBeenCalledWith({ id: '99', all: true })
   })
 
   it('allows manually marking a single unread item read from the bell panel', async () => {
@@ -156,11 +227,26 @@ describe('NotificationBell', () => {
     fireEvent.keyDown(all, { key: 'ArrowRight' })
     expect(unread).toHaveAttribute('aria-selected', 'true')
     expect(unread).toHaveFocus()
-    expect(useInboxBell).toHaveBeenCalledWith(true)
+    expect(useInboxBell).toHaveBeenCalledWith(true, true)
     expect(within(panel).queryByText(/规则状态：启用/)).not.toBeInTheDocument()
 
     fireEvent.keyDown(unread, { key: 'ArrowLeft' })
     expect(all).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('disables unread bucket polling while bell panel is closed or on the all tab', async () => {
+    vi.mocked(useInboxBell).mockClear()
+    renderBell()
+    expect(useInboxBell).toHaveBeenCalledWith(false)
+    expect(useInboxBell).toHaveBeenCalledWith(true, false)
+    expect(useInboxBell).not.toHaveBeenCalledWith(true, true)
+
+    fireEvent.click(screen.getByRole('button', { name: '消息中心，未读 3' }))
+    const panel = await screen.findByRole('dialog', { name: '近期消息' })
+    expect(useInboxBell).not.toHaveBeenCalledWith(true, true)
+
+    fireEvent.click(within(panel).getByRole('tab', { name: /未读/ }))
+    expect(useInboxBell).toHaveBeenCalledWith(true, true)
   })
 
   it('shows correct empty state for each tab', async () => {

@@ -85,6 +85,14 @@ type Submission struct {
 }
 
 type SubmissionRecord struct {
+	StudentName   string `json:"studentName,omitempty"`
+	ClassName     string `json:"className,omitempty"`
+	Date          string `json:"date,omitempty"`
+	ObjectName    string `json:"objectName,omitempty"`
+	CourseName    string `json:"courseName,omitempty"`
+	Period        string `json:"period,omitempty"`
+	Result        string `json:"result,omitempty"`
+	CanEdit       bool   `json:"canEdit,omitempty"`
 	ID            string `json:"id"`
 	RowVersion    int    `json:"rowVersion"`
 	Status        string `json:"status"`
@@ -119,15 +127,18 @@ type ZeroReceiptScopeStatus struct {
 }
 
 type ViewAccess struct {
-	ConfirmedOnly      bool
-	ActorID            string
-	Unrestricted       bool
-	IsMember           bool
-	MemberDepartmentID string
-	Permissions        []permission.EffectivePermission
+	MemberDepartmentIDs []string
+	MobileOnly          bool
+	ConfirmedOnly       bool
+	ActorID             string
+	Unrestricted        bool
+	IsMember            bool
+	MemberDepartmentID  string
+	Permissions         []permission.EffectivePermission
 }
 
 type Actor struct {
+	MobileOnly   bool
 	ID           string
 	IsSuperAdmin bool
 }
@@ -402,7 +413,7 @@ func (s *Service) viewAccess(ctx context.Context, actor Actor) (ViewAccess, erro
 	if err != nil {
 		return ViewAccess{}, ErrInvalidSubmit
 	}
-	access := ViewAccess{ActorID: actorID.String(), Unrestricted: actor.IsSuperAdmin}
+	access := ViewAccess{MobileOnly: actor.MobileOnly, ActorID: actorID.String(), Unrestricted: actor.IsSuperAdmin}
 	if !actor.IsSuperAdmin {
 		if s.permissions == nil {
 			return ViewAccess{}, ErrSubmissionScope
@@ -415,6 +426,7 @@ func (s *Service) viewAccess(ctx context.Context, actor Actor) (ViewAccess, erro
 		access.Permissions = effective.Permissions
 		if effective.SystemRole == permission.SystemRoleMember {
 			access.IsMember = true
+			access.MemberDepartmentIDs = effective.DepartmentIDs
 			access.MemberDepartmentID = effective.PrimaryDepartmentID
 		}
 	}

@@ -1,3 +1,6 @@
+import { recordRoute } from '@four-check/http-client'
+import { useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import { RemovalWorkbench } from '../pages/report/RemovalWorkbench'
 import { DisciplineDocumentPage } from '../pages/discipline/DisciplineDocumentPage'
 import { DisciplineArchivePage } from '../pages/discipline/DisciplineArchivePage'
@@ -79,6 +82,8 @@ const superAdminOnly = (page: ReactNode) => <SuperAdminOnly>{page}</SuperAdminOn
 const adminOrSystemAdmin = (page: ReactNode) => <SuperAdminRoute>{page}</SuperAdminRoute>
 
 export default function App() {
+  const location = useLocation()
+  useEffect(() => { recordRoute(location.pathname) }, [location.pathname])
   return <Routes>
     <Route path="/login" element={<LoginPage />} />
     <Route path="/register" element={<RegisterPage />} />

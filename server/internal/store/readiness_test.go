@@ -34,6 +34,12 @@ func TestReadyRequiresCurrentSchema(t *testing.T) {
 		t.Fatalf("read migrations: %v (files=%d)", err, len(files))
 	}
 	for _, f := range files {
+		if filepath.Base(f) == "096_mobile_operations.sql" && db.Ready(ctx) == nil {
+			t.Fatal("missing mobile operations")
+		}
+		if filepath.Base(f) == "095_mobile_sessions.sql" && db.Ready(ctx) == nil {
+			t.Fatal("schema missing mobile sessions reports ready")
+		}
 		if filepath.Base(f) == "094_hygiene_person_dedup.sql" && db.Ready(ctx) == nil {
 			t.Fatal("schema missing hygiene responsibility deduplication reports ready")
 		}
@@ -80,6 +86,26 @@ func TestReadyRequiresCurrentSchema(t *testing.T) {
 	}
 	if e = db.Ready(ctx); e != nil {
 		t.Fatal(e)
+	}
+	if _, e = db.Pool.Exec(ctx, "ALTER TABLE login_sessions RENAME COLUMN purpose TO hidden_purpose"); e != nil {
+		t.Fatal(e)
+	}
+	if db.Ready(ctx) == nil {
+		t.Fatal("ready without login purpose")
+	}
+	if _, e = db.Pool.Exec(ctx, "ALTER TABLE login_sessions RENAME COLUMN hidden_purpose TO purpose"); e != nil {
+		t.Fatal(e)
+	}
+	for _, table := range []string{"mobile_refresh_sessions", "mobile_operations", "mobile_write_gates"} {
+		if _, e = db.Pool.Exec(ctx, "ALTER TABLE "+table+" RENAME TO hidden_for_readiness"); e != nil {
+			t.Fatal(e)
+		}
+		if db.Ready(ctx) == nil {
+			t.Fatal("ready without", table)
+		}
+		if _, e = db.Pool.Exec(ctx, "ALTER TABLE hidden_for_readiness RENAME TO "+table); e != nil {
+			t.Fatal(e)
+		}
 	}
 	if _, e = db.Pool.Exec(ctx, "DELETE FROM system_settings WHERE key='work_week_override'"); e != nil {
 		t.Fatal(e)

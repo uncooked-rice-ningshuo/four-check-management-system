@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, Drawer, Form, Space, Spin, Typography, message } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { morningScheduleApi } from '../../../shared/api/morningScheduleApi'
 
 const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
@@ -31,7 +31,7 @@ export function MorningScheduleDialog({ weekId, onClose }: { weekId: string; onC
       message.success('早签计划已保存')
       onClose()
     },
-    onError: failure => setError(failure instanceof ApiError && failure.status < 500 ? failure.message : '保存早签计划失败，请刷新后重试。'),
+    onError: failure => setError(failure instanceof ApiError && failure.status < 500 ? failure.message : withDiagnostic(failure, '保存早签计划失败，请刷新后重试。')),
   })
   const dates = schedule.data ? scheduleDates(schedule.data.startDate, schedule.data.endDate) : []
   const setDate = (date: string, checked: boolean) => setSelectedOverride(current => {

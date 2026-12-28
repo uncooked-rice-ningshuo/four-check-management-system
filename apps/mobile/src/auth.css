@@ -1,0 +1,217 @@
+.auth .campus {
+  position: sticky;
+  top: 0;
+  overflow: hidden;
+  align-self: start;
+  height: 100vh;
+  height: 100svh;
+  background: #c6e6ff url('./assets/campus.webp') center 76% / cover no-repeat;
+}
+.auth .brand,
+.auth .partners,
+.auth .plane {
+  position: absolute;
+  height: auto;
+}
+.auth .brand {
+  top: 1%;
+  left: 4%;
+  width: min(60%, 440px);
+}
+.auth .plane {
+  right: 21%;
+  top: 18%;
+  width: min(26%, 23vh);
+}
+.auth .partners {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 10%;
+  width: min(77%, 67vh);
+}
+.auth .partners img {
+  position: relative;
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.auth .partners:before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 8%;
+  width: 85%;
+  height: 4%;
+  background: #18386d55;
+  filter: blur(10px);
+  border-radius: 50%;
+}
+.auth {
+  display: grid;
+  grid-template-columns: 54% minmax(0, 1fr);
+  min-height: 100svh;
+  overflow-wrap: anywhere;
+}
+.auth main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  margin: 0;
+  background: var(--mobile-background);
+  padding: clamp(36px, 7vh, 80px) clamp(32px, 5vw, 100px) 0;
+}
+.auth section {
+  width: min(100%, 400px);
+  margin: auto 0;
+  text-align: center;
+}
+.auth h1 {
+  font-size: clamp(2rem, 3.3vw, 3rem);
+  line-height: 1.24;
+  letter-spacing: 0.02em;
+  margin: 0;
+  color: #091d47;
+}
+.auth .intro {
+  margin: 14px 0 34px;
+  color: #50617c;
+}
+.auth form {
+  display: grid;
+  text-align: left;
+  gap: 20px;
+}
+.auth label {
+  margin: 0 0 7px;
+  font-weight: 650;
+  color: var(--mobile-heading);
+}
+.auth-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.auth-control > svg {
+  position: absolute;
+  left: 14px;
+  color: #526887;
+  pointer-events: none;
+}
+.auth-control input {
+  margin: 0;
+  padding: 12px 48px 12px 44px;
+  min-height: 52px;
+  background: linear-gradient(115deg, #ffffffed, #ffffffb8);
+  border: 1px solid #fffe;
+  border-radius: var(--mobile-radius-control);
+  box-shadow:
+    0 10px 22px -7px #354d9e25,
+    inset 0 1px 2px white;
+}
+.auth-control input:focus {
+  background: white;
+  outline: 2px solid #115bfa;
+}
+.auth-control input::placeholder {
+  color: var(--mobile-secondary);
+}
+.auth button,
+.auth footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.auth button:not(.primary) {
+  border: 0;
+  background: transparent;
+  color: #0b50db;
+  margin: 12px auto;
+}
+.auth .auth-control button {
+  position: absolute;
+  right: 2px;
+  width: 46px;
+  padding: 0;
+  color: #526887;
+  margin: 0;
+}
+.auth .primary {
+  margin-top: 6px;
+  gap: 14px;
+  border: 0;
+  border-radius: 13px;
+  min-height: 52px;
+  font-size: 1.125rem;
+  background: var(--mobile-primary);
+  box-shadow: 0 12px 24px -6px #175af44a;
+}
+.auth .primary:enabled:is(:hover, :active) {
+  background: #074bdc;
+}
+.auth .error {
+  margin: 0;
+}
+.auth footer {
+  color: #415271;
+  gap: 6px;
+  font-size: 0.875rem;
+  padding: 16px 0 max(4svh, env(safe-area-inset-bottom));
+}
+.auth footer svg {
+  width: 17px;
+  flex: none;
+}
+@media (max-width: 880px) {
+  .auth {
+    display: flex;
+    flex-direction: column;
+  }
+  .auth .campus {
+    width: 100%;
+    position: relative;
+    height: clamp(193px, min(69vw, 34svh), 330px);
+    background-size: 100% 118%;
+    background-position: center top;
+  }
+  .auth .brand {
+    width: min(61%, 310px);
+    top: 0;
+  }
+  .auth .partners {
+    width: min(60%, 33svh, 310px);
+    top: 31%;
+    bottom: auto;
+  }
+  .auth .plane {
+    top: 23%;
+    right: 19%;
+    width: min(16%, 85px);
+  }
+  .auth main {
+    flex: 1;
+    margin-top: -34px;
+    border-radius: var(--mobile-radius-page) var(--mobile-radius-page) 0 0;
+    padding: clamp(24px, 4svh, 52px) clamp(22px, 9.5vw, 56px) 0;
+  }
+  .auth section {
+    margin: 0 auto auto;
+  }
+  .auth .intro {
+    margin: 10px 0 clamp(18px, 4svh, 36px);
+    font-size: 0.94rem;
+  }
+  .auth.changing .campus {
+    height: clamp(152px, min(55vw, 24svh), 250px);
+  }
+  .auth.changing .partners {
+    width: min(52%, 24svh, 235px);
+  }
+  .auth.changing form {
+    gap: 14px;
+  }
+  .auth.changing main {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

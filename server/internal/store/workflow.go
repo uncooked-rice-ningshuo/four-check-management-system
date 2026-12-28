@@ -29,23 +29,22 @@ const submissionDisplaySnapshotSQL = `
 // SubmitDepartmentBatch creates one member batch and its first immutable
 // revision. All source records, submission state and audit commit together.
 func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.SubmitCommand) (workflow.Submission, error) {
-	tx, err := p.Pool.Begin(ctx)
-	if err != nil {
-		return workflow.Submission{}, err
-	}
-	defer tx.Rollback(ctx)
+	return runSubmitBatch(ctx, p.Pool.Begin, command, false)
+}
 
+func enabledSubmissionScope(ctx context.Context, tx pgx.Tx, scope workflow.Scope, kind workflow.SubmissionKind) (string, string, error) {
+	var err error
 	var typeCode, academicYearID string
-	if command.Scope.DepartmentID == "" {
+	if scope.DepartmentID == "" {
 		err = tx.QueryRow(ctx, `SELECT it.code,y.id FROM semester_weeks w
  JOIN semesters sem ON sem.id=w.semester_id
  JOIN academic_years y ON y.id=sem.academic_year_id
  JOIN inspection_types it ON it.id=$3
  WHERE sem.id=$1 AND w.id=$2 AND sem.enabled AND w.enabled AND y.enabled AND it.enabled
-		FOR SHARE OF w,sem,y,it`, command.Scope.SemesterID, command.Scope.WeekID, command.Scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
+		FOR SHARE OF w,sem,y,it`, scope.SemesterID, scope.WeekID, scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
 	} else {
 		actionColumn := "ds.can_enter"
-		if command.Kind == workflow.SubmissionKindZeroRecord {
+		if kind == workflow.SubmissionKindZeroRecord {
 			actionColumn = "ds.can_review"
 		}
 		err = tx.QueryRow(ctx, `SELECT it.code,y.id FROM semester_weeks w
@@ -55,17 +54,32 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
  JOIN inspection_types it ON it.id=$4
  JOIN department_inspection_scopes ds ON ds.department_id=d.id AND ds.inspection_type_id=it.id
  WHERE sem.id=$1 AND w.id=$2 AND sem.enabled AND w.enabled AND y.enabled AND d.enabled AND it.enabled
-   AND ds.enabled AND `+actionColumn+` FOR SHARE OF w,sem,y,d,it,ds`, command.Scope.SemesterID, command.Scope.WeekID,
-			command.Scope.DepartmentID, command.Scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
+   AND ds.enabled AND `+actionColumn+` FOR SHARE OF w,sem,y,d,it,ds`, scope.SemesterID, scope.WeekID,
+			scope.DepartmentID, scope.InspectionTypeID).Scan(&typeCode, &academicYearID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.Submission{}, workflow.ErrSubmissionScope
+		return "", "", workflow.ErrSubmissionScope
 	}
+	if err != nil {
+		return "", "", err
+	}
+	if !activeSubmissionType(typeCode) {
+		return "", "", workflow.ErrSubmissionScope
+	}
+	return typeCode, academicYearID, nil
+}
+
+// For mobile, begin opens a pgx savepoint. Releasing it never commits the outer receipt transaction.
+func runSubmitBatch(ctx context.Context, begin func(context.Context) (pgx.Tx, error), command workflow.SubmitCommand, mobileOnly bool) (workflow.Submission, error) {
+	tx, err := begin(ctx)
 	if err != nil {
 		return workflow.Submission{}, err
 	}
-	if !activeSubmissionType(typeCode) {
-		return workflow.Submission{}, workflow.ErrSubmissionScope
+	defer tx.Rollback(ctx)
+
+	_, academicYearID, err := enabledSubmissionScope(ctx, tx, command.Scope, command.Kind)
+	if err != nil {
+		return workflow.Submission{}, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
 		command.Scope.SemesterID+":"+command.Scope.WeekID+":"+command.Scope.DepartmentID+":"+command.Scope.InspectionTypeID); err != nil {
@@ -103,6 +117,10 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 	id := uuid.NewString()
 	result := workflow.Submission{ID: id, Scope: command.Scope, Status: workflow.PendingReview,
 		Kind: command.Kind, RevisionNo: 1, RowVersion: 1, CreatedBy: command.ActorID, SubmittedBy: command.ActorID}
+	var webKey any = command.IdempotencyKey
+	if mobileOnly {
+		webKey = nil
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO department_submissions(
 		 id,semester_id,week_id,department_id,inspection_type_id,submission_kind,status,revision_no,row_version,
  created_by,submitted_by,idempotency_key,request_fingerprint,submitted_at,administrator_channel)
@@ -110,13 +128,13 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
  ON CONFLICT (created_by,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
  RETURNING created_at,submitted_at`, id, command.Scope.SemesterID, command.Scope.WeekID,
 		command.Scope.DepartmentID, command.Scope.InspectionTypeID, command.Kind, command.ActorID,
-		command.IdempotencyKey, command.Fingerprint, command.CanRouteOwn && command.Scope.DepartmentID == "", func() string {
+		webKey, command.Fingerprint, command.CanRouteOwn && command.Scope.DepartmentID == "", func() string {
 			if command.DirectConfirm {
 				return "CONFIRMED"
 			}
 			return "PENDING_REVIEW"
 		}()).Scan(&result.CreatedAt, &result.SubmittedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if !mobileOnly && errors.Is(err, pgx.ErrNoRows) {
 		var fingerprint string
 		err = tx.QueryRow(ctx, `SELECT id,semester_id,week_id,COALESCE(department_id::text,''),inspection_type_id,submission_kind,status,
  revision_no,row_version,created_by,submitted_by,created_at,submitted_at,request_fingerprint
@@ -142,6 +160,7 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 		// revoked member could use an old key to read a batch's current state.
 		for _, requested := range command.Records {
 			args := []any{requested.ID, result.ID, command.CanRouteOwn, command.ActorID}
+			access.MobileOnly = mobileOnly
 			guard := inspectionAccessSQL(access, "submit", &args)
 			if !command.CanRouteAdministrator && !command.Unrestricted {
 				guard += " AND ir.attribution_mode<>'ADMINISTRATOR'"
@@ -179,9 +198,14 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
 	snapshots := make([]json.RawMessage, 0, len(command.Records))
 	for _, requested := range command.Records {
 		args := []any{requested.ID, command.Scope.SemesterID, command.Scope.WeekID, command.Scope.DepartmentID, command.Scope.InspectionTypeID, command.CanRouteOwn, command.ActorID}
+		access.MobileOnly = mobileOnly
 		guard := inspectionAccessSQL(access, "submit", &args)
 		if !command.CanRouteAdministrator && !command.Unrestricted {
 			guard += " AND ir.attribution_mode<>'ADMINISTRATOR'"
+		}
+		owner := "ir.created_by=$7::uuid"
+		if mobileOnly {
+			owner = mobileOwner("ir", "$7")
 		}
 		var version int
 		var snapshot json.RawMessage
@@ -203,7 +227,7 @@ func (p *Postgres) SubmitDepartmentBatch(ctx context.Context, command workflow.S
  LEFT JOIN dorm_hygiene_details dh ON dh.record_id=ir.id
 	 LEFT JOIN classroom_hygiene_details ch ON ch.record_id=ir.id
 	 LEFT JOIN public_dormitory_hygiene_details pdh ON pdh.record_id=ir.id
- WHERE ir.id=$1 AND ir.semester_id=$2 AND ir.week_id=$3 AND ((ir.attribution_mode<>'ADMINISTRATOR' AND ir.department_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid) OR ($6::boolean AND ir.created_by=$7::uuid)) AND ir.inspection_type_id=$5
+ WHERE ir.id=$1 AND ir.semester_id=$2 AND ir.week_id=$3 AND ((ir.attribution_mode<>'ADMINISTRATOR' AND ir.department_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid) OR ($6::boolean AND `+owner+`)) AND ir.inspection_type_id=$5
    AND ir.status='DRAFT' AND ir.submission_id IS NULL AND ir.locked_by_report_id IS NULL
    AND ir.deleted_at IS NULL AND `+guard+` FOR UPDATE OF ir`, args...).Scan(&version, &snapshot)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -478,19 +502,29 @@ func (p *Postgres) DecideDepartmentBatch(ctx context.Context, command workflow.D
 // ResubmitDepartmentBatch preserves the batch and its original record set.
 // Every returned record must still be in scope and carry the supplied version.
 func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow.ResubmitCommand) (workflow.Submission, error) {
-	tx, err := p.Pool.Begin(ctx)
+	return runResubmitBatch(ctx, p.Pool.Begin, command, false)
+}
+
+// For mobile, begin opens a pgx savepoint. Releasing it never commits the outer receipt transaction.
+func runResubmitBatch(ctx context.Context, begin func(context.Context) (pgx.Tx, error), command workflow.ResubmitCommand, mobileOnly bool) (workflow.Submission, error) {
+	tx, err := begin(ctx)
 	if err != nil {
 		return workflow.Submission{}, err
 	}
 	defer tx.Rollback(ctx)
-	var lockKey string
-	err = tx.QueryRow(ctx, `SELECT ds.semester_id::text || ':' || ds.week_id::text || ':' || COALESCE(ds.department_id::text,'') || ':' || ds.inspection_type_id::text
-	 FROM department_submissions ds WHERE ds.id=$1`, command.SubmissionID).Scan(&lockKey)
+	var initial workflow.Scope
+	err = tx.QueryRow(ctx, `SELECT semester_id,week_id,COALESCE(department_id::text,''),inspection_type_id FROM department_submissions WHERE id=$1`, command.SubmissionID).Scan(&initial.SemesterID, &initial.WeekID, &initial.DepartmentID, &initial.InspectionTypeID)
+	lockKey := initial.SemesterID + ":" + initial.WeekID + ":" + initial.DepartmentID + ":" + initial.InspectionTypeID
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.Submission{}, workflow.ErrSubmissionMissing
 	}
 	if err != nil {
 		return workflow.Submission{}, err
+	}
+	if mobileOnly {
+		if _, _, err = enabledSubmissionScope(ctx, tx, initial, command.Kind); err != nil {
+			return workflow.Submission{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, lockKey); err != nil {
 		return workflow.Submission{}, err
@@ -520,6 +554,18 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 	if result.Kind == workflow.SubmissionKindZeroRecord && zeroReceiptState == "INVALIDATED" {
 		return workflow.Submission{}, workflow.ErrInvalidTransition
 	}
+	if mobileOnly {
+		if initial != result.Scope {
+			return workflow.Submission{}, workflow.ErrSubmissionScope
+		}
+		var allowed bool
+		if err = tx.QueryRow(ctx, "SELECT "+mobileBatch("$2")+" FROM department_submissions ds WHERE ds.id=$1", command.SubmissionID, command.ActorID).Scan(&allowed); err != nil {
+			return workflow.Submission{}, err
+		}
+		if !allowed {
+			return workflow.Submission{}, workflow.ErrSubmissionMissing
+		}
+	}
 	var priorRecordIDs []string
 	var revisionKind workflow.SubmissionKind
 	err = tx.QueryRow(ctx, `SELECT submission_kind,record_ids FROM department_submission_revisions
@@ -530,6 +576,9 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 	if revisionKind != result.Kind {
 		return workflow.Submission{}, workflow.ErrSubmissionScope
 	}
+	if mobileOnly {
+		slices.Sort(priorRecordIDs)
+	}
 	if len(priorRecordIDs) != len(command.Records) {
 		return workflow.Submission{}, workflow.ErrInvalidSubmit
 	}
@@ -538,7 +587,14 @@ func (p *Postgres) ResubmitDepartmentBatch(ctx context.Context, command workflow
 			return workflow.Submission{}, workflow.ErrInvalidSubmit
 		}
 	}
-	access := inspection.MutationAccess{TargetDepartmentID: result.Scope.DepartmentID, ActorID: command.ActorID, Unrestricted: command.Unrestricted, Permissions: command.Permissions}
+	access := inspection.MutationAccess{MobileOnly: mobileOnly, TargetDepartmentID: result.Scope.DepartmentID, ActorID: command.ActorID, Unrestricted: command.Unrestricted, Permissions: command.Permissions}
+	if mobileOnly && !command.Unrestricted {
+		effective := permission.EffectiveResult{Permissions: command.Permissions}
+		if command.MemberDepartmentID != nil {
+			effective.SystemRole = permission.SystemRoleMember
+		}
+		access.Permissions = effective.ForDepartment(result.Scope.DepartmentID).Permissions
+	}
 	if result.Kind == workflow.SubmissionKindZeroRecord {
 		// Keep the original resubmission path for batches already in flight.
 		if err := requireWholeCellAction(result.Scope, academicYearID, access, permission.ActionInspectionEnter); err != nil {

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
 	"four-check-management-system/server/internal/documentpreview"
 	"four-check-management-system/server/internal/inbox"
+	"four-check-management-system/server/internal/observability"
 	"log"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +45,36 @@ type storageRuntimeConfig struct {
 }
 
 func main() {
+	if path := os.Getenv("OBSERVABILITY_LOG_PATH"); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			log.Print("observability log unavailable")
+		} else {
+			httpapi.SetObservationLog(observability.AsyncLogSink(f))
+		}
+	}
+	sampleRate := 0.1
+	tracingEndpoint := os.Getenv("OBSERVABILITY_OTLP_ENDPOINT")
+	if raw := os.Getenv("OBSERVABILITY_TRACE_SAMPLE_RATE"); raw != "" {
+		parsed, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || math.IsNaN(parsed) || parsed < 0 || parsed > 1 {
+			log.Print("observability tracing disabled: invalid sample rate")
+			tracingEndpoint = ""
+		} else {
+			sampleRate = parsed
+		}
+	}
+	shutdownTracing, err := observability.Start(context.Background(), tracingEndpoint, sampleRate)
+	if err != nil {
+		log.Print("observability tracing disabled: invalid configuration")
+		shutdownTracing = func(context.Context) error { return nil }
+	}
+
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(ctx)
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	db, err := store.Open(ctx, mustEnv("DATABASE_URL"))
@@ -98,6 +131,18 @@ func main() {
 	}
 	services := newApplicationServices(db, storageService, storageConfig.MaxFileSize)
 	services.StudentAuth = studentService
+	// Mobile remains disabled until mixed-version rejection has been verified.
+	if os.Getenv("MOBILE_AUTH_COMPAT_VERIFIED") == "true" {
+		mobileSecret := []byte(os.Getenv("MOBILE_JWT_SECRET"))
+		mac := hmac.New(sha256.New, jwtSecret)
+		_, _ = mac.Write([]byte("four-check-student-session-v1"))
+		if mobileSecretValid(mobileSecret, jwtSecret, mac.Sum(nil)) {
+			services.MobileOperations = db
+			services.MobileAuth = auth.NewMobileService(db, store.MobileSessions{DB: db}, mobileSecret, 15*time.Minute, 7*24*time.Hour)
+		} else {
+			log.Print("mobile authentication disabled: invalid signing key configuration")
+		}
+	}
 	services.Documents = documentpreview.New(db, objectStorage)
 	services.StudentRemoval = studentremoval.New(db)
 	services.StudentRemoval.SetObjects(objectStorage)
@@ -107,6 +152,7 @@ func main() {
 	}
 	services.PostgresReady = db
 	services.ObjectStorageReady = objectStorage
+	services.RUMEnabled = os.Getenv("OBSERVABILITY_RUM_ENABLED") == "true"
 	r := httpapi.NewRouter(svc, os.Getenv("COOKIE_SECURE") == "true", services)
 	if err := httpapi.ConfigureTrustedProxies(r, os.Getenv("TRUSTED_PROXY_CIDRS")); err != nil {
 		log.Fatal(err)
@@ -246,4 +292,9 @@ func mustEnv(k string) string {
 		log.Fatalf("%s is required", k)
 	}
 	return v
+}
+
+// mobileSecretValid keeps mobile credentials isolated even during mixed-version rollouts.
+func mobileSecretValid(mobileSecret, webSecret, studentSecret []byte) bool {
+	return len(mobileSecret) >= 32 && !bytes.Equal(mobileSecret, webSecret) && !bytes.Equal(mobileSecret, studentSecret)
 }

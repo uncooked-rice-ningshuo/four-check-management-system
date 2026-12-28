@@ -46,6 +46,35 @@ func (s *MorningScheduleService) Get(ctx context.Context, actor ManualActor, wee
 	if _, err := uuid.Parse(weekID); err != nil || strings.TrimSpace(actor.ID) == "" {
 		return MorningSchedule{}, ErrInspectionRequest
 	}
+	if actor.MobileOnly {
+		loader, ok := s.repository.(interface {
+			LoadMobileMorningSchedule(context.Context, string) (MorningSchedule, permission.Scope, error)
+		})
+		if !ok {
+			return MorningSchedule{}, ErrScopeMismatch
+		}
+		schedule, scope, e := loader.LoadMobileMorningSchedule(ctx, weekID)
+		if e != nil {
+			return MorningSchedule{}, e
+		}
+		if actor.IsSuperAdmin {
+			return schedule, nil
+		}
+		effective, e := s.permissions.Effective(ctx, actor.ID)
+		if e != nil {
+			return MorningSchedule{}, e
+		}
+		for _, grant := range effective.Permissions {
+			scope.DepartmentID = grant.SourceDepartmentID
+			scoped := effective.ForDepartment(scope.DepartmentID)
+			for _, action := range []string{permission.ActionInspectionView, permission.ActionInspectionEnter, permission.ActionInspectionManage} {
+				if scoped.Allowed(action, scope) {
+					return schedule, nil
+				}
+			}
+		}
+		return MorningSchedule{}, ErrScopeMismatch
+	}
 	schedule, scope, err := s.repository.LoadMorningSchedule(ctx, weekID)
 	if err != nil {
 		return MorningSchedule{}, err

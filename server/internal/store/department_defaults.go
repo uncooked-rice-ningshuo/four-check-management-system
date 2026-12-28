@@ -163,7 +163,7 @@ func (p *Postgres) SaveDepartmentDefaults(ctx context.Context, input organizatio
 	if err != nil {
 		return result, err
 	}
-	err = p.withAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
+	err = p.withAuthorizationAudit(ctx, mutation.Metadata, mutation.Entry, func(tx pgx.Tx) error {
 		for _, policy := range input.RolePolicies {
 			for _, action := range policy.OperationRanges {
 				if err := validateRangeClasses(ctx, tx, action.Ranges); err != nil {
@@ -257,8 +257,12 @@ func (p *Postgres) SaveDepartmentDefaults(ctx context.Context, input organizatio
 		if !liveChanged {
 			return nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,now())
-			WHERE account_id IN (SELECT id FROM accounts WHERE id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1::uuid)) AND revoked_at IS NULL`, input.DepartmentID)
+		if _, err = tx.Exec(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,now())
+			WHERE account_id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1::uuid) AND revoked_at IS NULL`, input.DepartmentID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE mobile_refresh_sessions SET revoked_at=COALESCE(revoked_at,now())
+            WHERE account_id IN (SELECT account_id FROM user_org_roles WHERE department_id=$1::uuid) AND revoked_at IS NULL`, input.DepartmentID)
 		return err
 	})
 	if err != nil {

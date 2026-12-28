@@ -19,6 +19,27 @@ import (
 // inspectionAccessSQL requires authorization for every responsibility class.
 // This prevents an allowed class from exposing another class's students or permitting partial edits.
 func inspectionAccessSQL(a inspection.MutationAccess, mode string, args *[]any) string {
+	if a.MobileOnly {
+		if mode == "read" {
+			*args = append(*args, a.ActorID)
+			owner := mobileOwner("ir", fmt.Sprintf("$%d", len(*args)))
+			// Record reads use the source department. Submission reads use the batch destination instead.
+			a.RouteOptions = true
+			if !a.Unrestricted && a.EntryDepartmentIDs != nil {
+				*args = append(*args, a.EntryDepartmentIDs)
+				owner += fmt.Sprintf(" AND ir.department_id::text=ANY($%d::text[])", len(*args))
+			}
+			return "(" + owner + " AND " + inspectionBaseSQL(a, mode, args) + ")"
+		}
+		scope := mobileRecordScope(a.ActorID, args)
+		if mode == "mutate" {
+			scope += " AND EXISTS(SELECT 1 FROM mobile_write_gates gate WHERE gate.inspection_type_id=ir.inspection_type_id AND gate.enabled)"
+		}
+		return "(" + scope + " AND " + inspectionBaseSQL(a, mode, args) + ")"
+	}
+	return inspectionBaseSQL(a, mode, args)
+}
+func inspectionBaseSQL(a inspection.MutationAccess, mode string, args *[]any) string {
 	if a.Unrestricted {
 		return "TRUE"
 	}
@@ -54,7 +75,7 @@ func inspectionPermissionSQL(a inspection.MutationAccess, mode string, args *[]a
 					if r.ConfirmedOnly && mode == "read" {
 						ands = append(ands, confirmedInspectionSQL)
 					}
-					if a.SubmissionView && r.SourceDepartmentID != "" && !r.ConfirmedOnly {
+					if a.SubmissionView && r.SourceDepartmentID != "" && (!r.ConfirmedOnly || a.MobileOnly) {
 						*args = append(*args, r.SourceDepartmentID)
 						ands = append(ands, fmt.Sprintf("ds.department_id=$%d::uuid", len(*args)))
 					}
@@ -113,6 +134,9 @@ func inspectionPermissionSQL(a inspection.MutationAccess, mode string, args *[]a
 		}
 		*args = append(*args, a.ActorID)
 		owner := fmt.Sprintf("ir.created_by=$%d::uuid", len(*args))
+		if a.MobileOnly {
+			owner = mobileOwner("ir", fmt.Sprintf("$%d", len(*args)))
+		}
 		manage := action(permission.ActionInspectionManage)
 		if mode == "mutate" || mode == "write" {
 			// Routing an administrator's draft to a department never transfers maintenance.
@@ -352,9 +376,14 @@ func inspectionMutationMiss(ctx context.Context, q mutationQueryer, id string, a
 
 func (t *inspectionTx) Read(ctx context.Context, id string, a inspection.MutationAccess, mode string, lock bool) (inspection.InspectionRecord, error) {
 	args := []any{id}
-	editable := inspectionAccessSQL(a, "mutate", &args)
+	editAccess := a
+	if a.MobileOnly && mode == "submit" {
+		editAccess.TargetDepartmentID = ""
+		editAccess.Permissions = a.SourcePermissions
+	}
+	editable := inspectionAccessSQL(editAccess, "mutate", &args)
 	sql := inspectionColumns + `,(` + inspectionEditableSQL + ` AND ` + editable + `),(` + inspectionDeletableSQL + ` AND ` + editable + `),COALESCE(actual_submitter.name,''),ds.submitted_at` + inspectionFrom + ` WHERE ir.id=$1 AND ir.deleted_at IS NULL AND ` + inspectionAccessSQL(a, mode, &args)
-	if a.ConfirmedOnly {
+	if a.ConfirmedOnly && (!a.MobileOnly || mode == "read") {
 		sql += " AND " + confirmedInspectionSQL
 	}
 	if lock {
@@ -363,7 +392,7 @@ func (t *inspectionTx) Read(ctx context.Context, id string, a inspection.Mutatio
 	var r inspection.InspectionRecord
 	err := t.tx.QueryRow(ctx, sql, args...).Scan(&r.ID, &r.SemesterID, &r.WeekID, &r.InspectionTypeID, &r.TypeCode, &r.DepartmentID, &r.AttributionMode, &r.Status, &r.Source, &r.ImportBatchID, &r.RowVersion, &r.CreatedBy, &r.CreatedByName, &r.SubmitterName, &r.CreatedAt, &r.UpdatedAt, &r.HasSubmission, &r.HasReportLock, &r.StudentNumber, &r.StudentName, &r.ClassName, &r.ClassID, &r.Grade, &r.CanEdit, &r.CanDelete, &r.SubmittedByName, &r.SubmittedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if mode == "mutate" {
+		if mode == "mutate" && !a.MobileOnly {
 			return r, inspectionMutationMiss(ctx, t.tx, id, a)
 		}
 		return r, inspection.ErrRecordNotFound
@@ -379,8 +408,14 @@ func (t *inspectionTx) Read(ctx context.Context, id string, a inspection.Mutatio
 	if err != nil {
 		return r, err
 	}
-	if err = t.responsibilityLabels(ctx, &r); err != nil {
+	if err = t.responsibilityLabels(ctx, &r, a.MobileOnly); err != nil {
 		return r, err
+	}
+	if a.MobileOnly && !mobileEditableDetails(r.Details) {
+		r.CanEdit = false
+		if mode == "mutate" {
+			return r, inspection.ErrRecordNotEditable
+		}
 	}
 	err = t.currentReferenceLabels(ctx, &r)
 	return r, err
@@ -403,7 +438,12 @@ func (p *Postgres) ListInspections(ctx context.Context, f inspection.InspectionF
 	}
 	result := inspection.InspectionPage{Items: []inspection.InspectionRecord{}, Page: f.Page, PageSize: f.PageSize}
 	args := []any{}
-	where := ` WHERE ir.deleted_at IS NULL AND ` + inspectionAccessSQL(a, "read", &args)
+	mode := "read"
+	if a.MobileOnly && f.SubmissionCandidatesOnly {
+		mode = "submit"
+		a.ConfirmedOnly = false
+	}
+	where := ` WHERE ir.deleted_at IS NULL AND ` + inspectionAccessSQL(a, mode, &args)
 	if f.IDs != "" {
 		args = append(args, strings.Split(f.IDs, ","))
 		where += fmt.Sprintf(" AND ir.id::text=ANY($%d::text[])", len(args))
@@ -421,7 +461,9 @@ func (p *Postgres) ListInspections(ctx context.Context, f inspection.InspectionF
 	if f.DepartmentID != "" || f.CollegeOnly {
 		args = append(args, f.DepartmentID)
 		target := fmt.Sprintf("%s IS NOT DISTINCT FROM NULLIF($%d,'')::uuid", departmentColumn, len(args))
-		if f.SubmissionCandidatesOnly && (a.CanRouteOwn || a.Unrestricted) {
+		if f.SubmissionCandidatesOnly && a.MobileOnly && (a.CanRouteOwn || a.Unrestricted) {
+			target = "(" + target + " OR " + mobileRecordScope(a.ActorID, &args) + ")"
+		} else if f.SubmissionCandidatesOnly && (a.CanRouteOwn || a.Unrestricted) {
 			args = append(args, a.ActorID)
 			target = fmt.Sprintf("((%s AND ir.attribution_mode<>'ADMINISTRATOR') OR (ir.created_by=$%d::uuid))", target, len(args))
 		}
@@ -431,7 +473,12 @@ func (p *Postgres) ListInspections(ctx context.Context, f inspection.InspectionF
 		args = append(args, f.ImportBatchID)
 		where += fmt.Sprintf(" AND ir.import_batch_id=$%d", len(args))
 	}
-	if f.Keyword != "" {
+	if a.MobileOnly && f.Keyword != "" {
+		args = append(args, "%"+strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(f.Keyword)+"%")
+		where += fmt.Sprintf(` AND (ir.student_name_snapshot ILIKE $%[1]d OR ir.class_name_snapshot ILIKE $%[1]d OR RIGHT(ir.student_no_snapshot,4) ILIKE $%[1]d
+        OR EXISTS(SELECT 1 FROM inspection_responsibility_students rs WHERE rs.record_id=ir.id AND (rs.student_name_snapshot ILIKE $%[1]d OR RIGHT(rs.student_no_snapshot,4) ILIKE $%[1]d))
+        OR EXISTS(SELECT 1 FROM inspection_responsibility_classes rc WHERE rc.record_id=ir.id AND rc.class_name_snapshot ILIKE $%[1]d))`, len(args))
+	} else if f.Keyword != "" {
 		args = append(args, "%"+f.Keyword+"%")
 		where += fmt.Sprintf(" AND (ir.student_no_snapshot ILIKE $%d OR ir.student_name_snapshot ILIKE $%d OR ir.class_name_snapshot ILIKE $%d OR ir.remark ILIKE $%d)", len(args), len(args), len(args), len(args))
 	}
@@ -456,7 +503,9 @@ func (p *Postgres) ListInspections(ctx context.Context, f inspection.InspectionF
 		if !(a.CanRouteAdministrator || a.Unrestricted) {
 			where += " AND ir.attribution_mode<>'ADMINISTRATOR'"
 		}
-		where += " AND " + inspectionAccessSQL(a, "submit", &args)
+		if !a.MobileOnly {
+			where += " AND " + inspectionAccessSQL(a, "submit", &args)
+		}
 	}
 	if f.ConfirmedSubmissionOnly || a.ConfirmedOnly {
 		where += " AND " + confirmedInspectionSQL
@@ -515,7 +564,7 @@ func (p *Postgres) ListInspections(ctx context.Context, f inspection.InspectionF
 		return result, err
 	}
 	for _, item := range ids {
-		r, e := (&inspectionTx{tx}).Read(ctx, item.id, a, "read", false)
+		r, e := (&inspectionTx{tx}).Read(ctx, item.id, a, mode, false)
 		if e != nil {
 			return result, e
 		}
@@ -561,8 +610,67 @@ func (t *inspectionTx) readDetails(ctx context.Context, r inspection.InspectionR
 	err := t.tx.QueryRow(ctx, `SELECT `+common+` || `+extra+` FROM inspection_records ir JOIN `+table+` d ON d.record_id=ir.id WHERE ir.id=$1`, r.ID).Scan(&raw)
 	return raw, err
 }
+
+// Legacy area and reason fields are not collected on mobile. Route such
+// records to Web rather than silently erasing their historical references.
+func mobileEditableDetails(details inspection.InspectionDetails) bool {
+	_, _, _, _, _, area, h, rooms := inspection.InspectionDetailReferences(details)
+	var clock string
+	switch d := details.(type) {
+	case *inspection.AttendanceDetails:
+		clock = d.Time
+	case *inspection.UnattendedClassroomDetails:
+		clock = d.Time
+	case *inspection.EveningSelfStudyDetails:
+		clock = d.Time
+	case *inspection.LateReturnDetails:
+		clock = d.Time
+	}
+	if h != nil {
+		clock = h.Time
+		if h.Round != "" {
+			return false
+		}
+	}
+	if clock != "" && clock != "00:00:00" && clock != "00:00" {
+		return false
+	}
+	if h == nil {
+		return true
+	}
+	_, public := details.(*inspection.PublicDormitoryHygieneDetails)
+	return area == "" && h.ReasonCode == "" && len(h.ResponsibleClassIDs) == 1 && len(h.ResponsibleStudentIDs) == 1 && (!public || len(rooms) == 1)
+}
+
+func mobileRoom(details inspection.InspectionDetails) (string, string) {
+	_, _, _, _, room, _, h, rooms := inspection.InspectionDetailReferences(details)
+	if h == nil || len(h.ResponsibleStudentIDs) != 1 {
+		return "", ""
+	}
+	if len(rooms) == 1 {
+		room = rooms[0]
+	}
+	return room, h.ResponsibleStudentIDs[0]
+}
+
 func (t *inspectionTx) Save(ctx context.Context, r inspection.InspectionRecord, old *inspection.InspectionRecord, a inspection.MutationAccess) (inspection.InspectionRecord, error) {
 	student, class, _, _, _, _, h, _ := inspection.InspectionDetailReferences(r.Details)
+	if a.MobileOnly && h != nil {
+		if !mobileEditableDetails(r.Details) {
+			return r, inspection.ErrInspectionRequest
+		}
+		room, person := mobileRoom(r.Details)
+		var previousRoom, previousPerson string
+		if old != nil {
+			previousRoom, previousPerson = mobileRoom(old.Details)
+		}
+		if room != "" && (previousRoom != room || previousPerson != person) {
+			var valid bool
+			if err := t.tx.QueryRow(ctx, "SELECT true FROM students WHERE id=$1 AND dormitory_id=$2 FOR SHARE", person, room).Scan(&valid); err != nil {
+				return r, referenceError(err)
+			}
+		}
+	}
 	var sn, name, cn, grade, remark string
 	if h == nil {
 		if len(r.References.Students) != 1 || len(r.References.Classes) != 1 {
@@ -657,7 +765,7 @@ func (t *inspectionTx) Save(ctx context.Context, r inspection.InspectionRecord, 
 			return r, readErr
 		}
 	}
-	if err = t.responsibilityLabels(ctx, &r); err != nil {
+	if err = t.responsibilityLabels(ctx, &r, a.MobileOnly); err != nil {
 		return r, err
 	}
 	err = t.currentReferenceLabels(ctx, &r)
@@ -825,7 +933,7 @@ func classGradeLabel(className, grade string) string {
 }
 
 // responsibilityLabels reads only snapshots attached to an already authorized record.
-func (t *inspectionTx) responsibilityLabels(ctx context.Context, r *inspection.InspectionRecord) error {
+func (t *inspectionTx) responsibilityLabels(ctx context.Context, r *inspection.InspectionRecord, mobile bool) error {
 	if r.TypeCode != inspection.InspectionTypeDormitoryHygiene &&
 		r.TypeCode != inspection.InspectionTypeClassroomHygiene &&
 		r.TypeCode != inspection.InspectionTypePublicDormitoryHygiene {
@@ -851,7 +959,11 @@ func (t *inspectionTx) responsibilityLabels(ctx context.Context, r *inspection.I
 	if r.ResponsibleClasses, err = t.responsibilityClasses(ctx, r.ID); err != nil {
 		return err
 	}
-	r.ResponsibleStudents, err = read(`SELECT student_id,student_name_snapshot || '（' || student_no_snapshot || '）' FROM inspection_responsibility_students WHERE record_id=$1 ORDER BY student_id`)
+	label := `student_name_snapshot || '（' || student_no_snapshot || '）'`
+	if mobile {
+		label = "student_name_snapshot"
+	}
+	r.ResponsibleStudents, err = read(`SELECT student_id,` + label + ` FROM inspection_responsibility_students WHERE record_id=$1 ORDER BY student_id`)
 	if err != nil {
 		return err
 	}

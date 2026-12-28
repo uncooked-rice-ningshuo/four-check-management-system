@@ -9,6 +9,7 @@ apps/web/midscene_run/
 apps/web/vite.config.js
 apps/web/vite.config.d.ts
 apps/student/node_modules/
+apps/student/.vite/
 apps/student/dist/
 apps/student/*.tsbuildinfo
 apps/student/.env*
@@ -37,3 +38,15 @@ output/
 .workbuddy/
 midscene_run/
 draft_a90de984_folder/
+
+/deploy/observability/api/
+/deploy/observability/gateway/
+
+apps/mobile/node_modules
+apps/mobile/dist/
+apps/mobile/.vite/
+apps/mobile/*.tsbuildinfo
+apps/mobile/.env*
+apps/mobile/test-results/
+
+/.env.mobile.local

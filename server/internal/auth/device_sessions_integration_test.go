@@ -137,7 +137,7 @@ func TestDeviceSessionMigrationPreservesNewestThreePostgres(t *testing.T) {
 	for _, path := range paths {
 		if filepath.Base(path) == "028_login_device_sessions.sql" {
 			latest = path
-			continue
+			break
 		}
 		body, e := os.ReadFile(path)
 		if e != nil {
@@ -150,11 +150,11 @@ func TestDeviceSessionMigrationPreservesNewestThreePostgres(t *testing.T) {
 	if latest == "" {
 		t.Fatal("device session migration missing")
 	}
-	svc := auth.NewService(db, db, []byte("01234567890123456789012345678901"), time.Minute, time.Hour)
-	account, err := svc.BootstrapAdmin(ctx, "legacy-device-limit", "Legacy fixture", "InitialPassword123")
-	if err != nil {
+	account := auth.Account{ID: "00000000-0000-4000-8000-000000000028"}
+	if _, err = db.Pool.Exec(ctx, `INSERT INTO accounts(id,login_name,name,password_hash,status,account_kind,system_role) VALUES($1,'legacy-device-limit','Legacy fixture','fixture','ACTIVE','SYSTEM','SUPER_ADMIN')`, account.ID); err != nil {
 		t.Fatal(err)
 	}
+
 	for i := 0; i < 4; i++ {
 		_, err = db.Pool.Exec(ctx, `INSERT INTO refresh_sessions(id,account_id,token_hash,created_at,expires_at)
 			VALUES(gen_random_uuid(),$1,$2,now()-($3::integer*interval '1 minute'),now()+interval '1 hour')`, account.ID, fmt.Sprintf("%064x", i+1), 4-i)
@@ -168,6 +168,22 @@ func TestDeviceSessionMigrationPreservesNewestThreePostgres(t *testing.T) {
 	}
 	if _, err = db.Pool.Exec(ctx, string(body)); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if filepath.Base(path) <= "028_login_device_sessions.sql" {
+			continue
+		}
+		body, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Pool.Exec(ctx, string(body)); e != nil {
+			t.Fatalf("migration %s: %v", filepath.Base(path), e)
+		}
+	}
+	var nonWeb int
+	if err = db.Pool.QueryRow(ctx, `SELECT count(*) FROM login_sessions WHERE account_id=$1 AND purpose<>'WEB'`, account.ID).Scan(&nonWeb); err != nil || nonWeb != 0 {
+		t.Fatalf("legacy purpose: %d %v", nonWeb, err)
 	}
 	var active, evicted, unmapped int
 	err = db.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FILTER (WHERE revoked_reason='EVICTED')

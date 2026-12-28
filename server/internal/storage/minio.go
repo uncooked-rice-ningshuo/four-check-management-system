@@ -6,7 +6,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"time"
+
+	"four-check-management-system/server/internal/observability"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -92,45 +97,58 @@ func newMinIOWithClient(bucket string, operationTimeout time.Duration, client mi
 func (m *MinIO) Bucket() string { return m.bucket }
 
 func (m *MinIO) Put(ctx context.Context, key string, reader io.Reader, size int64, contentType string) (ObjectInfo, error) {
+	ctx, span := observability.Begin(ctx, "minio.put")
+	defer span.End()
 	ctx, cancel := m.operationContext(ctx)
 	defer cancel()
 	info, err := m.client.put(ctx, m.bucket, key, reader, size, contentType)
 	if err != nil {
+		span.SetStatus(codes.Error, "object operation failed")
 		return ObjectInfo{}, mapMinIOError(err)
 	}
 	if info.Size != size {
+		span.SetStatus(codes.Error, "object integrity failed")
 		return ObjectInfo{}, ErrIntegrityMismatch
 	}
 	return ObjectInfo{Size: info.Size, ETag: info.ETag}, nil
 }
 
 func (m *MinIO) Open(ctx context.Context, key string) (Object, error) {
+	ctx, span := observability.Begin(ctx, "minio.open")
 	ctx, cancel := m.operationContext(ctx)
 	body, info, err := m.client.open(ctx, m.bucket, key)
 	if err != nil {
+		span.SetStatus(codes.Error, "object operation failed")
+		span.End()
 		cancel()
 		if body != nil {
 			_ = body.Close()
 		}
 		return Object{}, mapMinIOError(err)
 	}
-	return Object{Body: cancelReadCloser{ReadCloser: body, cancel: cancel}, Info: objectInfo(info)}, nil
+	return Object{Body: &tracedReadCloser{ReadCloser: cancelReadCloser{ReadCloser: body, cancel: cancel}, span: span}, Info: objectInfo(info)}, nil
 }
 
 func (m *MinIO) Stat(ctx context.Context, key string) (ObjectInfo, error) {
+	ctx, span := observability.Begin(ctx, "minio.stat")
+	defer span.End()
 	ctx, cancel := m.operationContext(ctx)
 	defer cancel()
 	info, err := m.client.stat(ctx, m.bucket, key)
 	if err != nil {
+		span.SetStatus(codes.Error, "object operation failed")
 		return ObjectInfo{}, mapMinIOError(err)
 	}
 	return objectInfo(info), nil
 }
 
 func (m *MinIO) Remove(ctx context.Context, key string) error {
+	ctx, span := observability.Begin(ctx, "minio.remove")
+	defer span.End()
 	ctx, cancel := m.operationContext(ctx)
 	defer cancel()
 	if err := m.client.remove(ctx, m.bucket, key); err != nil {
+		span.SetStatus(codes.Error, "object operation failed")
 		mapped := mapMinIOError(err)
 		if mapped == ErrObjectMissing {
 			return nil
@@ -196,4 +214,32 @@ func (m *MinIO) PreviewKeys(ctx context.Context) ([]string, error) {
 		keys = append(keys, item.Key)
 	}
 	return keys, ctx.Err()
+}
+
+// tracedReadCloser keeps the span open until the object stream is consumed or closed.
+type tracedReadCloser struct {
+	io.ReadCloser
+	span trace.Span
+	once sync.Once
+}
+
+func (r *tracedReadCloser) finish(err error) {
+	r.once.Do(func() {
+		if err != nil && err != io.EOF {
+			r.span.SetStatus(codes.Error, "object stream failed")
+		}
+		r.span.End()
+	})
+}
+func (r *tracedReadCloser) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		r.finish(err)
+	}
+	return n, err
+}
+func (r *tracedReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	r.finish(err)
+	return err
 }

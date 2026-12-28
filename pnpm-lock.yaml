@@ -8,6 +8,46 @@ importers:
 
   .: {}
 
+  apps/mobile:
+    dependencies:
+      '@four-check/http-client':
+        specifier: workspace:*
+        version: link:../../packages/http-client
+      '@tanstack/react-query':
+        specifier: ^5.90.0
+        version: 5.101.2(react@19.2.7)
+      react:
+        specifier: ^19.2.0
+        version: 19.2.7
+      react-dom:
+        specifier: ^19.2.0
+        version: 19.2.7(react@19.2.7)
+      react-router-dom:
+        specifier: ^7.12.0
+        version: 7.18.1(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.2.3(@types/react@19.2.17)
+      '@vitejs/plugin-react':
+        specifier: ^5.1.0
+        version: 5.2.0(vite@7.3.6(@types/node@26.6.6))
+      jsdom:
+        specifier: ^27.4.0
+        version: 27.4.0
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.0
+        version: 7.3.6(@types/node@26.6.6)
+      vitest:
+        specifier: ^4.0.0
+        version: 4.1.10(@types/node@26.6.6)(jsdom@27.4.0)(vite@7.3.6(@types/node@26.6.6))
+
   apps/student:
     dependencies:
       '@base-ui/react':

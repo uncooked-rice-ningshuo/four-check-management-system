@@ -1,3 +1,5 @@
+import { recordRequest } from './rum'
+export { initializeRum, recordRoute } from './rum'
 import type { ApiErrorBody, ApiErrorDetail } from '@four-check/contracts'
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -19,9 +21,15 @@ function errorBody(value: unknown): ApiErrorBody {
 
 // ApiError 保留机器可读错误码，同时避免页面直接依赖底层传输细节。
 export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message: string, public readonly details: ApiErrorDetail[] = []) {
+  constructor(public readonly status: number, public readonly code: string, message: string, public readonly details: ApiErrorDetail[] = [], public readonly diagnosticId?: string) {
     super(message)
   }
+}
+
+/** Preserve a local fallback while exposing only a verified diagnostic identifier. */
+export function withDiagnostic(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.status >= 500 && error.diagnosticId && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(error.diagnosticId)
+    ? `${fallback}（错误编号：${error.diagnosticId}）` : fallback
 }
 
 /** Sends a request without retaining credentials or session state. */
@@ -31,16 +39,23 @@ export async function send(url: string, init: RequestInit, token: string | null)
     headers.set('Content-Type', 'application/json')
   }
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(url, {
-    ...init,
-    credentials: 'include',
-    headers,
-  })
+  const started = performance.now()
+  let response: Response
+  try {
+    response = await fetch(url, { ...init, credentials: 'include', headers })
+  } catch (error) {
+    recordRequest(url, (init.method ?? 'GET').toUpperCase(), 0, performance.now() - started, '')
+    throw error
+  }
+  recordRequest(url, (init.method ?? 'GET').toUpperCase(), response.status, performance.now() - started, response.headers?.get('X-Diagnostic-ID') ?? '')
 
   if (!response.ok) {
     const body = errorBody(await response.json().catch(() => ({})))
     init.signal?.throwIfAborted()
-    throw new ApiError(response.status, body.code ?? 'REQUEST_FAILED', body.message ?? '请求失败', body.details)
+    const diagnostic = response.headers?.get('X-Diagnostic-ID') ?? ''
+    const validDiagnostic = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(diagnostic)
+    const message = (body.message ?? '请求失败') + (response.status >= 500 && validDiagnostic ? `（错误编号：${diagnostic}）` : '')
+    throw new ApiError(response.status, body.code ?? 'REQUEST_FAILED', message, body.details, validDiagnostic ? diagnostic : undefined)
   }
   return response
 }

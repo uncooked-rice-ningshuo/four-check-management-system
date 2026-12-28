@@ -5,7 +5,7 @@ import { CheckCircleOutlined, CloudUploadOutlined, DownloadOutlined, FileExcelOu
 import { Alert, Button, Descriptions, Modal, Progress, Select, Space, Steps, Tag, Typography, Upload } from 'antd'
 import { useMemo, useRef, useState } from 'react'
 import type { InspectionContext } from '../../../entities/inspection/model/inspection'
-import { ApiError } from '../../../shared/api/httpClient'
+import { ApiError, withDiagnostic } from '../../../shared/api/httpClient'
 import { createIdempotencyKey } from '../../../shared/utils/idempotencyKey'
 import { COLLEGE_DEPARTMENT_OPTION_ID, departmentOptionId } from '../../../entities/inspection/model/inspectionScope'
 import { useConfirmImport, useImportBatch, useImportRows, useImportTemplate, useUploadAttendanceImport } from '../hooks/useImportBatch'
@@ -123,7 +123,7 @@ export function AttendanceImportDrawer({ typeCode = 'ATTENDANCE_RATE', open, con
       setPage(1)
       setFilter('ALL')
     } catch (error) {
-      setConfirmError(importErrorMessage(error instanceof ApiError ? error.code : undefined))
+      setConfirmError(withDiagnostic(error, importErrorMessage(error instanceof ApiError ? error.code : undefined)))
     }
   }
 
@@ -148,7 +148,7 @@ export function AttendanceImportDrawer({ typeCode = 'ATTENDANCE_RATE', open, con
       setImportedRows(result.importedRows)
       setConfirmOpen(false)
     } catch (error) {
-      setConfirmError(importErrorMessage(error instanceof ApiError ? error.code : undefined))
+      setConfirmError(withDiagnostic(error, importErrorMessage(error instanceof ApiError ? error.code : undefined)))
       setConfirmOpen(false)
     } finally {
       confirmingRef.current = false

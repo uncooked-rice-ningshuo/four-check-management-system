@@ -68,6 +68,9 @@ func (r *accounts) UpdatePassword(_ context.Context, id, hash string, mustChange
 	}
 	return auth.ErrAccountNotFound
 }
+func (r *accounts) UpdateMobilePassword(ctx context.Context, id, sid, hash string, version int, _ time.Time, mutation audit.Mutation) error {
+	return r.UpdatePassword(ctx, id, hash, false, version, mutation)
+}
 func (r *accounts) ListPending(_ context.Context) ([]auth.Account, error) {
 	var result []auth.Account
 	for _, value := range r.values {

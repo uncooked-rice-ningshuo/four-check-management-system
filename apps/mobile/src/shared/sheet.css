@@ -1,0 +1,139 @@
+html:has(dialog[open]) {
+  overscroll-behavior: none;
+}
+dialog.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.sheet {
+  max-width: 100%;
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 640px);
+  height: auto;
+  max-height: min(88dvh, calc(var(--available-height, 100dvh) - 16px));
+  padding: 0 20px max(12px, env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  background: linear-gradient(165deg, #edf4ff, white 28%);
+  color: var(--mobile-heading);
+  overscroll-behavior: contain;
+}
+dialog.sheet::backdrop {
+  touch-action: none;
+  background: #0d1e3e66;
+  backdrop-filter: blur(3px);
+}
+.sheet header {
+  flex: none;
+  padding: 10px 0;
+}
+.office .sheet header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.office .sheet header button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  color: #485775;
+  background: radial-gradient(circle, #e7eefb 49%, transparent 51%);
+  margin-right: -6px;
+}
+.sheet-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 3px 3px 10px;
+  margin-inline: -3px;
+}
+.sheet-body > input[type='search'] {
+  margin: 0 0 12px;
+}
+.sheet-options,
+.filter-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid #e8edf6;
+  padding: 14px 0;
+}
+.filter-group h3 {
+  width: 100%;
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.office :is(.sheet-options, .filter-group) button {
+  min-width: 74px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  background: #f2f5fa;
+  color: #354763;
+  padding: 8px 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  max-width: 100%;
+  white-space: normal;
+}
+.office :is(.sheet-options, .filter-group) button[aria-pressed='true'] {
+  background: #e8f0ff;
+  box-shadow: inset 0 0 0 1.5px #4b83fa;
+  color: #104fc8;
+  font-weight: 600;
+}
+.sheet-options svg {
+  flex: none;
+  width: 18px;
+}
+.sheet footer {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  border-top: 1px solid #e4eaf3;
+  padding: 14px 0 4px;
+}
+.office .sheet footer button {
+  min-height: 52px;
+  font-weight: 650;
+  flex: 1;
+  min-width: 0;
+  border-radius: 14px;
+  font-size: 1.06rem;
+}
+.office .sheet footer .primary {
+  flex: 2;
+}
+.office .sheet .search label {
+  margin-top: 0;
+}
+.office .sheet .people {
+  overflow: visible;
+}
+.office .periods .choice {
+  margin: 0;
+}
+.office .periods button {
+  padding-inline: 8px;
+}
+.office .person:disabled {
+  opacity: 1;
+  color: #62708b;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet[open] {
+    animation: slide-in 0.16s ease-out;
+  }
+  @keyframes slide-in {
+    from {
+      transform: translateY(24px);
+      opacity: 0.65;
+    }
+  }
+}

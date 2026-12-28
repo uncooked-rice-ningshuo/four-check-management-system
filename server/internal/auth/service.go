@@ -78,6 +78,7 @@ type RefreshSession struct {
 type accessClaims struct {
 	SessionVersion int    `json:"ver"`
 	LoginSessionID string `json:"sid"`
+	Purpose        string `json:"purpose,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -144,10 +145,16 @@ type Service struct {
 	secret                []byte
 	accessTTL, refreshTTL time.Duration
 	now                   func() time.Time
+	purpose               string
 }
 
 func NewService(a AccountRepository, s SessionRepository, secret []byte, accessTTL, refreshTTL time.Duration) *Service {
 	return &Service{accounts: a, sessions: s, secret: secret, accessTTL: accessTTL, refreshTTL: refreshTTL, now: time.Now}
+}
+
+// NewMobileService creates an independently signed mobile authentication service.
+func NewMobileService(a AccountRepository, sessions SessionRepository, secret []byte, accessTTL, refreshTTL time.Duration) *Service {
+	return &Service{accounts: a, sessions: sessions, secret: secret, accessTTL: accessTTL, refreshTTL: refreshTTL, now: time.Now, purpose: "MOBILE"}
 }
 
 // BootstrapAdmin 幂等创建不依赖学号的系统管理员；已有管理员不会被启动配置覆盖。
@@ -337,6 +344,22 @@ func (s *Service) Login(ctx context.Context, loginName, password string) (Tokens
 
 // ChangePassword 校验当前密码并撤销全部刷新会话，防止旧会话在改密后继续续期。
 func (s *Service) ChangePassword(ctx context.Context, actor Account, currentPassword, newPassword string, metadata ...audit.Metadata) error {
+	return s.changePassword(ctx, actor, "", time.Time{}, currentPassword, newPassword, metadata...)
+}
+
+// ChangeMobilePassword rechecks the mobile sid inside the password transaction.
+func (s *Service) ChangeMobilePassword(ctx context.Context, actor Account, sid string, accessExpiresAt time.Time, currentPassword, newPassword string, metadata ...audit.Metadata) error {
+	if s.purpose != "MOBILE" || sid == "" {
+		return ErrInvalidAccessToken
+	}
+	// bcrypt limits the encoded password to 72 bytes, including multibyte text.
+	if len(newPassword) > 72 {
+		return ErrInvalidInput
+	}
+	return s.changePassword(ctx, actor, sid, accessExpiresAt, currentPassword, newPassword, metadata...)
+}
+
+func (s *Service) changePassword(ctx context.Context, actor Account, sid string, accessExpiresAt time.Time, currentPassword, newPassword string, metadata ...audit.Metadata) error {
 	if len(newPassword) < 12 || currentPassword == newPassword {
 		return ErrInvalidInput
 	}
@@ -361,7 +384,17 @@ func (s *Service) ChangePassword(ctx context.Context, actor Account, currentPass
 	}
 	mutation := accountMutation(metadata, actor.ID, audit.ActionAccountPasswordReset, current.ID,
 		map[string]any{"mustChangePassword": current.MustChangePassword}, map[string]any{"mustChangePassword": false}, "")
-	if err := s.accounts.UpdatePassword(ctx, current.ID, hash, false, current.SessionVersion, mutation); err != nil {
+	if sid != "" {
+		repository, ok := s.accounts.(interface {
+			UpdateMobilePassword(context.Context, string, string, string, int, time.Time, audit.Mutation) error
+		})
+		if !ok {
+			return ErrInvalidAccessToken
+		}
+		if err := repository.UpdateMobilePassword(ctx, current.ID, sid, hash, current.SessionVersion, accessExpiresAt, mutation); err != nil {
+			return err
+		}
+	} else if err := s.accounts.UpdatePassword(ctx, current.ID, hash, false, current.SessionVersion, mutation); err != nil {
 		return err
 	}
 	return nil
@@ -420,7 +453,7 @@ func accountAuditState(account Account) map[string]any {
 
 func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 	now := s.now().UTC()
-	session, err := s.sessions.FindRefreshSession(ctx, tokenHash(token), now)
+	session, err := s.sessions.FindRefreshSession(ctx, s.refreshHash(token), now)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -435,7 +468,7 @@ func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 	if err != nil {
 		return Tokens{}, err
 	}
-	if err = s.sessions.Rotate(ctx, tokenHash(token), now, replacement, a.SessionVersion); err != nil {
+	if err = s.sessions.Rotate(ctx, s.refreshHash(token), now, replacement, a.SessionVersion); err != nil {
 		return Tokens{}, err
 	}
 	return tokens, nil
@@ -445,10 +478,73 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
-	return s.sessions.Revoke(ctx, tokenHash(token), s.now().UTC())
+	return s.sessions.Revoke(ctx, s.refreshHash(token), s.now().UTC())
 }
 
 func (s *Service) AuthenticateAccessToken(ctx context.Context, raw string) (Account, error) {
+	a, _, _, err := s.AuthenticateAccessTokenWithSession(ctx, raw)
+	return a, err
+}
+
+// LogoutMobile revokes the authenticated session, even if a late response
+// replaced its browser cookie. An expired access token cannot authorize a
+// revocation by itself. It can only restrict a live refresh to the same sid.
+func (s *Service) LogoutMobile(ctx context.Context, bearer, cookie string) error {
+	if s.purpose != "MOBILE" {
+		return ErrInvalidAccessToken
+	}
+	if bearer == "" {
+		return s.Logout(ctx, cookie)
+	}
+	a, sid, _, err := s.AuthenticateAccessTokenWithSession(ctx, bearer)
+	if err == nil {
+		repo, ok := s.sessions.(interface {
+			RevokeMobileSession(context.Context, string, string, time.Time) error
+		})
+		if !ok {
+			return ErrInvalidAccessToken
+		}
+		return repo.RevokeMobileSession(ctx, a.ID, sid, s.now().UTC())
+	}
+	if !errors.Is(err, ErrInvalidAccessToken) || cookie == "" {
+		return err
+	}
+	claims, ok := s.signedMobileClaims(bearer)
+	if !ok {
+		return ErrInvalidAccessToken
+	}
+	live, e := s.sessions.FindRefreshSession(ctx, s.refreshHash(cookie), s.now().UTC())
+	if e != nil {
+		return e
+	}
+	if live.LoginSessionID != claims.LoginSessionID || live.AccountID != claims.Subject {
+		return ErrInvalidAccessToken
+	}
+	return s.Logout(ctx, cookie)
+}
+
+// IsMobileCredential recognizes a signed mobile credential even after expiry.
+// It is used only to deny legacy routes, never to grant access.
+func (s *Service) IsMobileCredential(raw string) bool {
+	_, ok := s.signedMobileClaims(raw)
+	return ok
+}
+func (s *Service) signedMobileClaims(raw string) (accessClaims, bool) {
+	if s.purpose != "MOBILE" {
+		return accessClaims{}, false
+	}
+	claims := accessClaims{}
+	token, err := jwt.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {
+		if token.Method != jwt.SigningMethodHS256 {
+			return nil, ErrInvalidAccessToken
+		}
+		return s.secret, nil
+	}, jwt.WithoutClaimsValidation())
+	return claims, err == nil && token.Valid && claims.Purpose == "MOBILE" && len(claims.Audience) == 1 && claims.Audience[0] == "mobile"
+}
+
+// AuthenticateAccessTokenWithSession verifies token purpose and the live parent session.
+func (s *Service) AuthenticateAccessTokenWithSession(ctx context.Context, raw string) (Account, string, time.Time, error) {
 	claims := accessClaims{}
 	t, err := jwt.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {
 		if token.Method != jwt.SigningMethodHS256 {
@@ -457,29 +553,40 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, raw string) (Acco
 		return s.secret, nil
 	})
 	if err != nil || !t.Valid {
-		return Account{}, ErrInvalidAccessToken
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
+	}
+	if s.purpose == "MOBILE" {
+		if claims.Purpose != "MOBILE" || len(claims.Audience) != 1 || claims.Audience[0] != "mobile" || claims.ExpiresAt == nil {
+			return Account{}, "", time.Time{}, ErrInvalidAccessToken
+		}
+	} else if claims.Purpose != "" && claims.Purpose != "WEB" {
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
 	}
 	sub, err := claims.GetSubject()
 	if err != nil || sub == "" {
-		return Account{}, ErrInvalidAccessToken
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
 	}
 	a, err := s.accounts.FindByID(ctx, sub)
 	if errors.Is(err, ErrAccountNotFound) {
-		return Account{}, ErrInvalidAccessToken
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
 	}
 	if err != nil {
-		return Account{}, err
+		return Account{}, "", time.Time{}, err
 	}
 	if a.Status != StatusActive || claims.SessionVersion != a.SessionVersion {
-		return Account{}, ErrInvalidAccessToken
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
 	}
 	if claims.LoginSessionID == "" {
-		return Account{}, ErrInvalidAccessToken
+		return Account{}, "", time.Time{}, ErrInvalidAccessToken
 	}
 	if err := s.sessions.CheckAccessSession(ctx, a.ID, claims.LoginSessionID, s.now().UTC()); err != nil {
-		return Account{}, err
+		return Account{}, "", time.Time{}, err
 	}
-	return a, nil
+	var expiresAt time.Time
+	if claims.ExpiresAt != nil {
+		expiresAt = claims.ExpiresAt.Time
+	}
+	return a, claims.LoginSessionID, expiresAt, nil
 }
 
 func (s *Service) issueTokens(ctx context.Context, a Account) (Tokens, error) {
@@ -504,6 +611,10 @@ func (s *Service) prepareTokens(a Account, loginSessionID string, now time.Time)
 			Subject: a.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(accessExp), Issuer: "four-check-management-system",
 		},
 	}
+	if s.purpose == "MOBILE" {
+		claims.Purpose = "MOBILE"
+		claims.Audience = jwt.ClaimStrings{"mobile"}
+	}
 	access, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
 	if err != nil {
 		return Tokens{}, RefreshSession{}, err
@@ -513,7 +624,7 @@ func (s *Service) prepareTokens(a Account, loginSessionID string, now time.Time)
 		return Tokens{}, RefreshSession{}, err
 	}
 	refresh := base64.RawURLEncoding.EncodeToString(refreshBytes)
-	return Tokens{AccessToken: access, RefreshToken: refresh, AccessExpiresAt: accessExp, RefreshExpiresAt: refreshExp}, RefreshSession{ID: uuid.NewString(), AccountID: a.ID, TokenHash: tokenHash(refresh), LoginSessionID: loginSessionID, ExpiresAt: refreshExp}, nil
+	return Tokens{AccessToken: access, RefreshToken: refresh, AccessExpiresAt: accessExp, RefreshExpiresAt: refreshExp}, RefreshSession{ID: uuid.NewString(), AccountID: a.ID, TokenHash: s.refreshHash(refresh), LoginSessionID: loginSessionID, ExpiresAt: refreshExp}, nil
 }
 
 func hashPassword(password string) (string, error) {
@@ -524,4 +635,11 @@ func hashPassword(password string) (string, error) {
 func tokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return fmt.Sprintf("%x", sum[:])
+}
+
+func (s *Service) refreshHash(token string) string {
+	if s.purpose == "MOBILE" {
+		return tokenHash("mobile-refresh-v1:" + token)
+	}
+	return tokenHash(token)
 }

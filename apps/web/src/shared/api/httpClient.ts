@@ -1,5 +1,5 @@
 import { ApiError, send as sendTransport, readResponse, readDownload } from '@four-check/http-client'
-export { ApiError } from '@four-check/http-client'
+export { ApiError, withDiagnostic } from '@four-check/http-client'
 export type { ApiErrorBody, ApiErrorDetail } from '@four-check/contracts'
 
 // Access Token 只保存在内存中，避免使用 localStorage 扩大脚本注入后的令牌暴露窗口。

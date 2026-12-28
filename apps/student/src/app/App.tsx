@@ -1,3 +1,4 @@
+import { recordRoute } from '@four-check/http-client'
 import { safeReturnTo } from "../features/auth/returnTo";
 import { showStudentNavigation } from "./navigation";
 import { Icon } from "../shared/Icon";
@@ -31,6 +32,7 @@ export function App() {
   const [, render] = useState(0);
   const client = useQueryClient();
   const location = useLocation();
+  useEffect(() => { recordRoute(location.pathname) }, [location.pathname]);
   useEffect(() => {
     const stop = onSessionChanged(() => {
       client.clear();

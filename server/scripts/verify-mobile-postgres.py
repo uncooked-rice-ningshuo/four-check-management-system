@@ -14,6 +14,7 @@ cases = {
     'TestMobileAuthorizationLockOrder': ('store', 'MOBILE'),
     'TestMobileBusiness': ('store', 'MOBILE'),
     'TestMobileConfiguredOptions': ('store', 'MOBILE'),
+    'TestMobileOptionOrdering': ('store', 'MOBILE'),
     'TestMobileSessionMigration': ('auth', 'MOBILE'),
     'TestMobileSessionLimit': ('auth', 'MOBILE'),
     'TestMobileResolve': ('store', 'MOBILE'),

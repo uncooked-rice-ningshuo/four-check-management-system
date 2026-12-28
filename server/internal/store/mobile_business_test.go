@@ -10,6 +10,7 @@ import (
 	"four-check-management-system/server/internal/permission"
 	"four-check-management-system/server/internal/workflow"
 	"github.com/google/uuid"
+	"strings"
 	"testing"
 )
 
@@ -498,5 +499,181 @@ func TestMobileConfiguredOptions(t *testing.T) {
 	page, err := service.ContextOptions(ctx, actor, inspection.ContextOptionQuery{TypeCode: inspection.InspectionTypeAttendance, Purpose: "view", Kind: "classes", SemesterID: rf("03"), WeekID: emptyWeek})
 	if err != nil || page.Total != 0 {
 		t.Fatalf("outside roster: %d, %v", page.Total, err)
+	}
+}
+
+// Mobile class pickers keep newest grades first while honoring configured major/class
+// roster order (falling back to natural Chinese class numbers), and student pickers
+// sort by full student number ascending without altering web option order.
+func TestMobileOptionOrdering(t *testing.T) {
+	db, ctx, s := mobileFixture(t)
+	_, err := db.Pool.Exec(ctx, `
+		INSERT INTO faculties(id,name) VALUES
+			('b0500000-0000-0000-0000-000000000001','计算机科学与工程学院');
+		INSERT INTO grades(id,name) VALUES
+			('b1000000-0000-0000-0000-000000000025','2025级'),
+			('b1000000-0000-0000-0000-000000000026','2026级');
+		INSERT INTO majors(id,faculty_id,name) VALUES
+			('b2000000-0000-0000-0000-000000000001','b0500000-0000-0000-0000-000000000001','计算机科学与技术'),
+			('b2000000-0000-0000-0000-000000000002','b0500000-0000-0000-0000-000000000001','信息安全'),
+			('b2000000-0000-0000-0000-000000000003','b0500000-0000-0000-0000-000000000001','物联网工程');
+		INSERT INTO classes(id,grade_id,faculty_id,major_id,name) VALUES
+			('b3000000-0000-0000-0000-000000000001','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全一班'),
+			('b3000000-0000-0000-0000-000000000002','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全二班'),
+			('b3000000-0000-0000-0000-000000000003','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全三班'),
+			('b3000000-0000-0000-0000-000000000004','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全四班'),
+			('b3000000-0000-0000-0000-000000000010','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全十班'),
+			('b3000000-0000-0000-0000-000000000011','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000002','信息安全十一班'),
+			('b3000000-0000-0000-0000-000000000021','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000001','计算机一班'),
+			('b3000000-0000-0000-0000-000000000031','b1000000-0000-0000-0000-000000000026','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000003','物联网一班'),
+			('b3000000-0000-0000-0000-000000000041','b1000000-0000-0000-0000-000000000025','b0500000-0000-0000-0000-000000000001','b2000000-0000-0000-0000-000000000001','计算机一班');
+		INSERT INTO students(id,grade_id,class_id,student_no,name) VALUES
+			('b4000000-0000-0000-0000-000000000001','b1000000-0000-0000-0000-000000000026','b3000000-0000-0000-0000-000000000001','2605050101','Z_赵一'),
+			('b4000000-0000-0000-0000-000000000002','b1000000-0000-0000-0000-000000000026','b3000000-0000-0000-0000-000000000001','2605050102','Y_钱二'),
+			('b4000000-0000-0000-0000-000000000003','b1000000-0000-0000-0000-000000000026','b3000000-0000-0000-0000-000000000001','2605050112','A_安十二'),
+			('b4000000-0000-0000-0000-000000000004','b1000000-0000-0000-0000-000000000026','b3000000-0000-0000-0000-000000000001','24520000004','B_国际生');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mobileAccess := inspection.MutationAccess{ActorID: s.ActorID, Unrestricted: true, MobileOnly: true}
+	webAccess := inspection.MutationAccess{ActorID: s.ActorID, Unrestricted: true, MobileOnly: false}
+	entryQuery := inspection.EntryOptionQuery{
+		SemesterID:       rf("03"),
+		WeekID:           rf("04"),
+		InspectionTypeID: "30000000-0000-0000-0000-000000000001",
+		DepartmentID:     "10000000-0000-0000-0000-000000000002",
+		Kind:             "classes",
+		Page:             1,
+		PageSize:         50,
+	}
+
+	// 1. Fallback natural Chinese class order when no explicit roster exists.
+	unconfigured, err := db.ListEntryOptions(ctx, entryQuery, mobileAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secNames []string
+	for _, item := range unconfigured.Items {
+		if item.MajorName == "信息安全" {
+			secNames = append(secNames, item.ClassName)
+		}
+	}
+	wantFallback := []string{"信息安全一班", "信息安全二班", "信息安全三班", "信息安全四班", "信息安全十班", "信息安全十一班"}
+	if strings.Join(secNames, ",") != strings.Join(wantFallback, ",") {
+		t.Fatalf("fallback natural class order = %v, want %v", secNames, wantFallback)
+	}
+
+	// 2. Configured academic-year roster overrides natural/lexical order for majors and classes,
+	//    while grades stay ordered newest first (2026级 before 2025级).
+	for _, stmt := range []string{
+		`INSERT INTO academic_year_rosters(academic_year_id,version)
+		 SELECT academic_year_id,1 FROM semesters WHERE id=$1`,
+		`INSERT INTO academic_year_roster_grades(academic_year_id,grade_id,sort_order)
+		 SELECT s.academic_year_id,g.id,g.ord FROM semesters s CROSS JOIN (VALUES
+			('b1000000-0000-0000-0000-000000000025'::uuid,0),
+			('b1000000-0000-0000-0000-000000000026'::uuid,1)
+		 ) g(id,ord) WHERE s.id=$1`,
+		`INSERT INTO academic_year_roster_majors(academic_year_id,major_id,sort_order)
+		 SELECT s.academic_year_id,m.id,m.ord FROM semesters s CROSS JOIN (VALUES
+			('b2000000-0000-0000-0000-000000000001'::uuid,0),
+			('b2000000-0000-0000-0000-000000000002'::uuid,1),
+			('b2000000-0000-0000-0000-000000000003'::uuid,2)
+		 ) m(id,ord) WHERE s.id=$1`,
+		`INSERT INTO academic_year_roster_grade_majors(academic_year_id,grade_id,major_id,sort_order)
+		 SELECT academic_year_id,gid,mid,ord FROM semesters s CROSS JOIN (VALUES
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000001'::uuid,0),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000002'::uuid,1),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000003'::uuid,2),
+			('b1000000-0000-0000-0000-000000000025'::uuid,'b2000000-0000-0000-0000-000000000001'::uuid,0)
+		 ) gm(gid,mid,ord) WHERE s.id=$1`,
+		`INSERT INTO academic_year_roster_classes(academic_year_id,grade_id,major_id,class_id,sort_order)
+		 SELECT academic_year_id,gid,mid,cid,ord FROM semesters s CROSS JOIN (VALUES
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000001'::uuid,'b3000000-0000-0000-0000-000000000021'::uuid,0),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000002'::uuid,'b3000000-0000-0000-0000-000000000001'::uuid,0),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000002'::uuid,'b3000000-0000-0000-0000-000000000002'::uuid,1),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000002'::uuid,'b3000000-0000-0000-0000-000000000003'::uuid,2),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000002'::uuid,'b3000000-0000-0000-0000-000000000004'::uuid,3),
+			('b1000000-0000-0000-0000-000000000026'::uuid,'b2000000-0000-0000-0000-000000000003'::uuid,'b3000000-0000-0000-0000-000000000031'::uuid,0),
+			('b1000000-0000-0000-0000-000000000025'::uuid,'b2000000-0000-0000-0000-000000000001'::uuid,'b3000000-0000-0000-0000-000000000041'::uuid,0)
+		 ) rc(gid,mid,cid,ord) WHERE s.id=$1`,
+	} {
+		if _, err = db.Pool.Exec(ctx, stmt, rf("03")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wantClasses := []string{
+		"2026级/计算机科学与技术/计算机一班",
+		"2026级/信息安全/信息安全一班",
+		"2026级/信息安全/信息安全二班",
+		"2026级/信息安全/信息安全三班",
+		"2026级/信息安全/信息安全四班",
+		"2026级/物联网工程/物联网一班",
+		"2025级/计算机科学与技术/计算机一班",
+	}
+	formatClasses := func(items []inspection.EntryOption) []string {
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, item.Grade+"/"+item.MajorName+"/"+item.ClassName)
+		}
+		return out
+	}
+
+	configuredEntry, err := db.ListEntryOptions(ctx, entryQuery, mobileAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := formatClasses(configuredEntry.Items); strings.Join(got, "|") != strings.Join(wantClasses, "|") {
+		t.Fatalf("mobile entry classes = %v, want %v", got, wantClasses)
+	}
+
+	// Context options (filter dropdown) with and without semesterId must match the same order.
+	for _, semID := range []string{rf("03"), ""} {
+		ctxPage, err := db.ListContextOptions(ctx, inspection.ContextOptionQuery{
+			TypeCode:   inspection.InspectionTypeAttendance,
+			Purpose:    "view",
+			Kind:       "classes",
+			SemesterID: semID,
+			Page:       1,
+			PageSize:   50,
+		}, mobileAccess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := formatClasses(ctxPage.Items); strings.Join(got, "|") != strings.Join(wantClasses, "|") {
+			t.Fatalf("mobile context classes (sem=%q) = %v, want %v", semID, got, wantClasses)
+		}
+	}
+
+	// 3. Mobile student options sort by full student_no ascending (10-digit before 11-digit),
+	//    while web student options retain label sorting.
+	studentQuery := entryQuery
+	studentQuery.Kind = "students"
+	studentQuery.ClassID = "b3000000-0000-0000-0000-000000000001"
+	mobileStudents, err := db.ListEntryOptions(ctx, studentQuery, mobileAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotMobileIDs := make([]string, 0, len(mobileStudents.Items))
+	for _, item := range mobileStudents.Items {
+		gotMobileIDs = append(gotMobileIDs, item.ID)
+	}
+	wantMobileIDs := []string{
+		"b4000000-0000-0000-0000-000000000001", // 2605050101 赵一
+		"b4000000-0000-0000-0000-000000000002", // 2605050102 钱二
+		"b4000000-0000-0000-0000-000000000003", // 2605050112 安十二
+		"b4000000-0000-0000-0000-000000000004", // 24520000004 国际生 (11-digit after 10-digit)
+	}
+	if strings.Join(gotMobileIDs, ",") != strings.Join(wantMobileIDs, ",") {
+		t.Fatalf("mobile students order = %v, want %v", gotMobileIDs, wantMobileIDs)
+	}
+
+	webStudents, err := db.ListEntryOptions(ctx, studentQuery, webAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(webStudents.Items) != 4 || webStudents.Items[0].ID != "b4000000-0000-0000-0000-000000000003" {
+		t.Fatalf("web student order unexpectedly changed: %+v", webStudents.Items)
 	}
 }

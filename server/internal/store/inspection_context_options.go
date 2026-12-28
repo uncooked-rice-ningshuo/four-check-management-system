@@ -176,14 +176,42 @@ func (p *Postgres) ListContextOptions(ctx context.Context, q inspection.ContextO
 	}
 	tree := a.MobileOnly && q.Kind == "classes"
 	if tree {
-		columns += ",COALESCE((SELECT name FROM faculties WHERE id=c.faculty_id),''),COALESCE((SELECT name FROM majors WHERE id=c.major_id),'')"
+		columns += ",c.grade_id,c.major_id,COALESCE((SELECT name FROM faculties WHERE id=c.faculty_id),'') AS faculty_name,COALESCE((SELECT name FROM majors WHERE id=c.major_id),'') AS major_name"
 	}
 	selection := "SELECT DISTINCT " + columns + "," + gradeColumn + "," + penaltyColumn + base
 	if err = tx.QueryRow(ctx, "SELECT count(*) FROM ("+selection+") options", args...).Scan(&result.Total); err != nil {
 		return result, err
 	}
+	query := selection
+	orderBy := "label,id"
+	if tree {
+		var orderJoin string
+		if q.SemesterID != "" {
+			args = append(args, q.SemesterID)
+			orderJoin = fmt.Sprintf(` LEFT JOIN LATERAL (
+				SELECT gm.sort_order AS major_order, rc.sort_order AS class_order
+				FROM semesters sem_ord
+				JOIN academic_year_roster_classes rc ON rc.academic_year_id=sem_ord.academic_year_id AND rc.class_id=options.id AND rc.grade_id=options.grade_id AND rc.major_id=options.major_id
+				JOIN academic_year_roster_grade_majors gm ON gm.academic_year_id=rc.academic_year_id AND gm.grade_id=rc.grade_id AND gm.major_id=rc.major_id
+				WHERE sem_ord.id=$%d::uuid
+				LIMIT 1
+			) ord ON true`, len(args))
+		} else {
+			orderJoin = ` LEFT JOIN LATERAL (
+				SELECT gm.sort_order AS major_order, rc.sort_order AS class_order
+				FROM academic_year_roster_classes rc
+				JOIN academic_year_roster_grade_majors gm ON gm.academic_year_id=rc.academic_year_id AND gm.grade_id=rc.grade_id AND gm.major_id=rc.major_id
+				JOIN academic_years ay ON ay.id=rc.academic_year_id
+				WHERE rc.class_id=options.id AND rc.grade_id=options.grade_id AND rc.major_id=options.major_id AND ay.enabled
+				ORDER BY ay.start_date DESC, ay.name DESC
+				LIMIT 1
+			) ord ON true`
+		}
+		query = "SELECT options.id,options.label,options.faculty_name,options.major_name,options.grade,options.attendance_penalty_multiplier FROM (" + selection + ") options" + orderJoin
+		orderBy = mobileClassOrderBySQL("options.grade", "COALESCE(ord.major_order,2147483647)", "options.faculty_name", "options.major_name", "COALESCE(ord.class_order,2147483647)", "options.label", "options.id")
+	}
 	args = append(args, q.PageSize, (q.Page-1)*q.PageSize)
-	rows, err := tx.Query(ctx, selection+fmt.Sprintf(" ORDER BY label,id LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	rows, err := tx.Query(ctx, query+fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", orderBy, len(args)-1, len(args)), args...)
 	if err != nil {
 		return result, err
 	}

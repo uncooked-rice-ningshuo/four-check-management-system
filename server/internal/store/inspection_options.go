@@ -97,7 +97,9 @@ func (p *Postgres) ListEntryOptions(ctx context.Context, q inspection.EntryOptio
 	case "classes":
 		columns = "c.id,c.name || '（' || CASE WHEN right(g.name, 1) = '级' THEN g.name ELSE g.name || '级' END || COALESCE(' · ' || f.name,'') || COALESCE(' · ' || m.name,'') || '）' AS label"
 		if mobileOnly {
-			columns += ",g.name,c.name,COALESCE(f.name,''),COALESCE(m.name,'')"
+			base += " LEFT JOIN academic_year_roster_classes rc ON rc.academic_year_id=sem.academic_year_id AND rc.class_id=c.id AND rc.grade_id=c.grade_id AND rc.major_id=c.major_id"
+			base += " LEFT JOIN academic_year_roster_grade_majors gm ON gm.academic_year_id=rc.academic_year_id AND gm.grade_id=rc.grade_id AND gm.major_id=rc.major_id"
+			columns += ",g.name AS grade_name,c.name AS class_name,COALESCE(f.name,'') AS faculty_name,COALESCE(m.name,'') AS major_name,COALESCE(gm.sort_order,2147483647) AS major_order,COALESCE(rc.sort_order,2147483647) AS class_order"
 		}
 	case "students":
 		base += " JOIN students s ON s.class_id=c.id "
@@ -110,7 +112,7 @@ func (p *Postgres) ListEntryOptions(ctx context.Context, q inspection.EntryOptio
 		}
 		columns = "s.id,s.name || '（' || s.student_no || '，' || c.name || '）' AS label,s.class_id AS class_id,c.name AS class_name"
 		if mobileOnly {
-			columns = "s.id,s.name || '（尾号' || right(s.student_no,4) || '，' || c.name || '）' AS label,s.class_id AS class_id,c.name AS class_name"
+			columns = "s.id,s.name || '（尾号' || right(s.student_no,4) || '，' || c.name || '）' AS label,s.class_id AS class_id,c.name AS class_name,length(s.student_no) AS student_no_len,s.student_no AS student_no"
 			if q.Keyword != "" {
 				args = append(args, q.Keyword)
 				where += fmt.Sprintf(" AND (strpos(s.name,$%d)>0 OR right(s.student_no,4)=$%d)", len(args), len(args))
@@ -196,6 +198,12 @@ func (p *Postgres) ListEntryOptions(ctx context.Context, q inspection.EntryOptio
 	if q.Kind == "situation-snippets" {
 		listQuery = "SELECT id,label,order_hint FROM (" + selection + ") options"
 		orderBy = "order_hint,id"
+	} else if mobileOnly && q.Kind == "classes" {
+		listQuery = "SELECT id,label,grade_name,class_name,faculty_name,major_name FROM (" + selection + ") options"
+		orderBy = mobileClassOrderBySQL("grade_name", "major_order", "faculty_name", "major_name", "class_order", "class_name", "id")
+	} else if mobileOnly && q.Kind == "students" {
+		listQuery = "SELECT id,label,class_id,class_name FROM (" + selection + ") options"
+		orderBy = "student_no_len ASC,student_no ASC,id ASC"
 	}
 	args = append(args, q.PageSize, (q.Page-1)*q.PageSize)
 	rows, err := tx.Query(ctx, listQuery+fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", orderBy, len(args)-1, len(args)), args...)
@@ -230,4 +238,26 @@ func (p *Postgres) ListEntryOptions(ctx context.Context, q inspection.EntryOptio
 		return result, err
 	}
 	return result, tx.Commit(ctx)
+}
+
+// mobileClassOrderBySQL sorts mobile class options newest-grade first, then by the
+// configured academic-year roster major/class order, falling back to natural Chinese/Arabic
+// class numbers when a historical academic year has no explicit roster order.
+func mobileClassOrderBySQL(gradeCol, majorOrderExpr, facultyCol, majorCol, classOrderExpr, classCol, idCol string) string {
+	gradeDigits := fmt.Sprintf("regexp_replace(%s, '[^0-9]', '', 'g')", gradeCol)
+	gradeNum := fmt.Sprintf("CASE WHEN %[1]s ~ '^[0-9]{1,9}$' THEN (%[1]s)::int ELSE -1 END", gradeDigits)
+	prefix := fmt.Sprintf("regexp_replace(%s, '([0-9]+|[〇零一二两三四五六七八九十]+)\\s*班?$', '')", classCol)
+	rawTok := fmt.Sprintf("translate(COALESCE(substring(%s FROM '([0-9]+|[〇零一二两三四五六七八九十]+)\\s*班?$'), ''), '〇零一二两三四五六七八九', '001223456789')", classCol)
+	naturalNum := fmt.Sprintf(`CASE
+		WHEN %[1]s ~ '^[0-9]+$' AND length(%[1]s) <= 9 THEN (%[1]s)::int
+		WHEN %[1]s = '十' THEN 10
+		WHEN %[1]s ~ '^十[0-9]$' THEN 10 + right(%[1]s, 1)::int
+		WHEN %[1]s ~ '^[0-9]十$' THEN left(%[1]s, 1)::int * 10
+		WHEN %[1]s ~ '^[0-9]十[0-9]$' THEN left(%[1]s, 1)::int * 10 + right(%[1]s, 1)::int
+		ELSE 2147483647
+	END`, rawTok)
+	return fmt.Sprintf(
+		"%s DESC,%s DESC,%s ASC,%s ASC,%s ASC,%s ASC,%s ASC,%s ASC,%s ASC,%s ASC",
+		gradeNum, gradeCol, majorOrderExpr, facultyCol, majorCol, classOrderExpr, prefix, naturalNum, classCol, idCol,
+	)
 }

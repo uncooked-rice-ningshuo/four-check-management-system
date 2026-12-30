@@ -1,6 +1,6 @@
 , student_classes AS (
  SELECT DISTINCT ON (number) number,name,grade,major,class,nullif(class_id,'')::uuid AS class_id
- FROM amounts ORDER BY number,week_no DESC,version_no DESC,class_id,name
+ FROM amounts ORDER BY number,(class_id=''),week_no DESC,version_no DESC,class_id,name
 ), entered AS (SELECT statement_timestamp() AS at)
 INSERT INTO discipline_cases(semester_id,student_number,group_key,tier_code,report_version_id,
  rule_version_id,accumulated_amount,evidence,status,created_at,due_at,responsibility_class_id,decision_source,decided_at,previous_case_id)

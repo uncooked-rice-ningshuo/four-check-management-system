@@ -1,9 +1,16 @@
 import type { Page } from '@playwright/test'
 
-// ProTable 原生查询区的共享定位器；旧自定义卡片筛选的选择器已不再适用。
-export const records = (page: Page) => page.locator('.ant-table-tbody tr[data-row-key]')
+// 新版消息中心卡片列表与工具栏的共享定位器（基于可访问角色与语义名称）。
+export const records = (page: Page) => page.getByRole('list', { name: '消息列表' }).getByRole('listitem')
 
-export const searchForm = (page: Page) => page.locator('form.ant-pro-query-filter')
+export const searchForm = (page: Page) => page.locator('.inbox-toolbar')
+
+const categoryTabLabel: Record<'全部类别' | '部门与角色' | '个人授权' | '处分事项', string> = {
+  全部类别: '全部',
+  部门与角色: '组织变更',
+  个人授权: '个人授权',
+  处分事项: '处分事项',
+}
 
 export async function chooseOption(page: Page, field: string, option: string) {
   await page.getByRole('combobox', { name: field }).click()
@@ -11,26 +18,34 @@ export async function chooseOption(page: Page, field: string, option: string) {
 }
 
 export async function applySearch(page: Page) {
-  await searchForm(page).getByRole('button', { name: /查\s*询/ }).click()
+  // 新版消息中心筛选即时生效，无需点击单独的查询提交按钮。
+  void page
 }
 
 export async function resetSearch(page: Page) {
-  await searchForm(page).getByRole('button', { name: /重\s*置/ }).click()
+  const button = page.getByRole('button', { name: '重置筛选' })
+  if (await button.isVisible()) {
+    await button.click()
+  }
 }
 
 export async function setReadStatus(page: Page, status: '全部' | '仅未读') {
-  await chooseOption(page, '阅读状态', status)
-  await applySearch(page)
+  const toggle = page.getByRole('switch', { name: '仅看未读' })
+  const wantChecked = status === '仅未读'
+  const currentChecked = (await toggle.getAttribute('aria-checked')) === 'true'
+  if (currentChecked !== wantChecked) {
+    await toggle.click()
+  }
 }
 
 export async function setCategory(page: Page, category: '全部类别' | '部门与角色' | '个人授权' | '处分事项') {
-  await chooseOption(page, '消息类别', category)
-  await applySearch(page)
+  const tabName = categoryTabLabel[category]
+  await page.getByRole('tablist', { name: '消息类别筛选' }).getByRole('tab', { name: new RegExp(`^${tabName}`) }).click()
 }
 
-// 批量操作的原生提示条只在选择行后出现。
-export const batchAlert = (page: Page) => page.locator('.ant-pro-table-alert')
+// 批量操作条只在勾选当前页消息后出现。
+export const batchAlert = (page: Page) => page.locator('.inbox-list-bar--batch')
 
 export async function selectAllRows(page: Page) {
-  await page.locator('.ant-table-thead input[type="checkbox"]').check()
+  await page.getByRole('checkbox', { name: '全选当前页消息' }).check()
 }

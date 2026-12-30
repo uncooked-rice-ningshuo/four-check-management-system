@@ -1,83 +1,111 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getInbox, markInboxRead, type InboxQuery } from '../../shared/api/inboxApi'
+import { ApiError } from '../../shared/api/httpClient'
+import {
+  getInbox,
+  getInboxItem,
+  markInboxRead,
+  markInboxUnread,
+  type InboxItem,
+  type InboxQuery,
+} from '../../shared/api/inboxApi'
 import { InboxPage } from './InboxPage'
 
 vi.mock('../../shared/api/inboxApi', async importOriginal => {
   const actual = await importOriginal<typeof import('../../shared/api/inboxApi')>()
-  return { ...actual, getInbox: vi.fn(), markInboxRead: vi.fn() }
+  return { ...actual, getInbox: vi.fn(), getInboxItem: vi.fn(), markInboxRead: vi.fn(), markInboxUnread: vi.fn() }
 })
 
-interface RecordFixture {
-  id: string
-  category: string
-  action?: string
-  body: string
-  createdAt: string
-  read: boolean
-}
-
-const records: RecordFixture[] = [
-  { id: '2', category: 'organization', body: '部门与角色已更新，即时生效。当前主部门：学习部；学习部（老师）', read: false, createdAt: '2026-11-22T02:00:00Z' },
-  { id: '1', category: 'permission', action: 'DISCIPLINE_LEDGER_VIEW', body: '个人授权已修改。生效时间（北京时间）：2026-11-22 → 2026-11-23。', read: false, createdAt: '2026-11-22T01:00:00Z' },
+const baseRecords: InboxItem[] = [
+  {
+    id: '3',
+    category: 'discipline',
+    caseId: 'case-1',
+    eventStatus: 'PENDING',
+    relatedDeferredIds: ['case-old'],
+    discipline: {
+      studentName: '张三',
+      studentNumber: '20230001',
+      className: '计科2301',
+      tier: '警告',
+      groupName: '旷课',
+      dueAt: '2026-12-26T10:00:00Z',
+      caseStatus: 'PENDING',
+    },
+    body: '学生 张三，20230001，计科2301 待核对档位：警告。处理截止：2026-12-26 18:00（北京时间）。该学生另有已延迟事项。',
+    read: false,
+    createdAt: '2026-11-22T03:00:00Z',
+  },
+  {
+    id: '2',
+    category: 'organization',
+    body: '部门与角色已更新，即时生效。当前主部门：学习部；学习部（老师）',
+    read: false,
+    createdAt: '2026-11-22T02:00:00Z',
+  },
+  {
+    id: '1',
+    category: 'permission',
+    action: 'DISCIPLINE_LEDGER_VIEW',
+    body: '个人授权已修改。权限设置：允许；生效时间（北京时间）：2026-11-22 → 2026-11-23。',
+    read: false,
+    createdAt: '2026-11-22T01:00:00Z',
+  },
 ]
+
+let records: InboxItem[] = []
 
 function response(query: InboxQuery) {
   const visible = records.filter(item => (!query.unread || !item.read) && (!query.category || item.category === query.category))
   return {
-    items: visible.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+    items: visible.slice((query.page - 1) * query.pageSize, query.page * query.pageSize).map(item => ({ ...item })),
     total: visible.length,
     unread: records.filter(item => !item.read).length,
-    through: records[0].id,
+    categoryUnread: {
+      discipline: records.filter(item => !item.read && item.category === 'discipline').length,
+      permission: records.filter(item => !item.read && item.category === 'permission').length,
+      organization: records.filter(item => !item.read && item.category === 'organization').length,
+    },
+    through: records[0]?.id ?? '0',
     page: query.page,
     pageSize: query.pageSize,
     sort: query.sort,
   }
 }
 
-function renderPage() {
+function renderPage(initialEntry: string | { pathname: string; search?: string; state?: unknown } = '/notifications') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
-  const view = render(<QueryClientProvider client={client}><InboxPage recipientName="张同学" /></QueryClientProvider>)
+  const view = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <InboxPage recipientName="张老师" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
   return { client, ...view }
 }
 
 const query = (patch: Partial<InboxQuery>) => expect.objectContaining({ page: 1, unread: false, category: '', from: '', to: '', sort: 'newest', ...patch })
 
-const filterForm = () => {
-  const form = screen.getByRole('combobox', { name: '消息类别' }).closest('form')
-  if (!form) throw new Error('未找到原生查询表单')
-  return within(form)
-}
-
-async function submitSearch(patch: { category?: string; read?: string }) {
-  const form = filterForm()
-  if (patch.category) {
-    fireEvent.mouseDown(form.getByRole('combobox', { name: '消息类别' }))
-    fireEvent.click(await screen.findByText(patch.category, { selector: '.ant-select-item-option-content' }))
-  }
-  if (patch.read) {
-    fireEvent.mouseDown(form.getByRole('combobox', { name: '阅读状态' }))
-    fireEvent.click(await screen.findByText(patch.read, { selector: '.ant-select-item-option-content' }))
-  }
-  fireEvent.click(form.getByRole('button', { name: /查\s*询/ }))
-}
-
-function batchBar() {
-  const alert = document.querySelector('.ant-pro-table-alert')
-  if (!alert) throw new Error('未找到批量操作提示条')
-  return within(alert as HTMLElement)
-}
-
 describe('InboxPage', () => {
   beforeEach(() => {
-    records.forEach(item => { item.read = false })
+    records = baseRecords.map(item => ({ ...item }))
     vi.mocked(getInbox).mockReset()
+    vi.mocked(getInboxItem).mockReset()
     vi.mocked(markInboxRead).mockReset()
+    vi.mocked(markInboxUnread).mockReset()
+    vi.mocked(getInboxItem).mockImplementation(async id => {
+      const found = records.find(item => item.id === id)
+      if (!found) throw new ApiError(404, 'NOT_FOUND', '消息不存在')
+      return found
+    })
     vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 1 })
+    vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 1 })
   })
 
-  it('renders a retryable load failure in the content area and recovers', async () => {
+  it('renders retryable load failure and recovers with differentiated full cards', async () => {
     vi.mocked(getInbox)
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementation(filters => Promise.resolve(response(filters)))
@@ -86,30 +114,67 @@ describe('InboxPage', () => {
 
     expect(await screen.findByText('读取消息失败')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }))
-    expect(await screen.findByRole('cell', { name: /部门与角色变更/ })).toBeVisible()
-    expect(screen.getByText('共 2 条')).toBeVisible()
+
+    expect(await screen.findByRole('button', { name: '处分待核对 · 张三 · 计科2301' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '部门与角色变更' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '学期违纪台账查看 · 个人授权已修改' })).toBeVisible()
+    // 完整展示授权变更字段，不再只截取第一段
+    expect(screen.getByText(/权限设置：允许；生效时间（北京时间）：2026-11-22 → 2026-11-23/)).toBeVisible()
+    expect(screen.getByText('共 3 条')).toBeVisible()
   })
 
-  it('applies native search fields and toolbar sort from the first page', async () => {
+  it('filters immediately with category tabs, unread toggle, and sort without a search submit button', async () => {
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
 
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    await screen.findByRole('button', { name: '部门与角色变更' })
     expect(getInbox).toHaveBeenCalledWith(query({}))
 
-    await submitSearch({ read: '仅未读' })
+    fireEvent.click(screen.getByRole('switch', { name: '仅看未读' }))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
 
-    await submitSearch({ category: '个人授权' })
+    fireEvent.click(screen.getByRole('tab', { name: /个人授权/ }))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true, category: 'permission' })))
-    expect(screen.queryByRole('cell', { name: /部门与角色变更/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '部门与角色变更' })).not.toBeInTheDocument()
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '消息排序' }))
     fireEvent.click(await screen.findByText('未读优先', { selector: '.ant-select-item-option-content' }))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true, category: 'permission', sort: 'unread-first' })))
   })
 
-  it('keeps unread messages visible when marking read fails, then succeeds on retry', async () => {
+  it('keeps manual confirmation: opening detail never auto-marks read and supports manual read/unread toggle', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockImplementation(async ({ id }) => {
+      records.forEach(item => { if (item.id === id) item.read = true })
+      return { ok: true, changed: 1 }
+    })
+    vi.mocked(markInboxUnread).mockImplementation(async ({ id }) => {
+      records.forEach(item => { if (item.id === id) item.read = false })
+      return { ok: true, changed: 1 }
+    })
+
+    renderPage()
+    await screen.findByRole('button', { name: '处分待核对 · 张三 · 计科2301' })
+
+    expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '处分待核对 · 张三 · 计科2301' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(markInboxRead).not.toHaveBeenCalled()
+    expect(detail).toHaveTextContent('张三 · 20230001')
+    expect(detail).toHaveTextContent('计科2301')
+    expect(within(detail).getByRole('link', { name: /前往核对处理/ })).toBeVisible()
+    expect(within(detail).getByRole('link', { name: /查看已延迟事项/ })).toBeVisible()
+
+    fireEvent.click(within(detail).getByRole('button', { name: '标为已读' }))
+    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: '3' }, expect.anything()))
+    await waitFor(() => expect(within(detail).getByRole('button', { name: '标为未读' })).toBeVisible())
+
+    fireEvent.click(within(detail).getByRole('button', { name: '标为未读' }))
+    await waitFor(() => expect(markInboxUnread).toHaveBeenCalledWith({ id: '3' }, expect.anything()))
+    await waitFor(() => expect(within(detail).getByRole('button', { name: '标为已读' })).toBeVisible())
+  })
+
+  it('keeps unread items visible when marking read fails, then succeeds on retry', async () => {
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
     vi.mocked(markInboxRead)
       .mockRejectedValueOnce(new Error('failed'))
@@ -119,54 +184,106 @@ describe('InboxPage', () => {
       })
 
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-    expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(2)
+    await screen.findByRole('button', { name: '部门与角色变更' })
+    const buttons = screen.getAllByRole('button', { name: '标为已读' })
+    expect(buttons).toHaveLength(3)
 
-    fireEvent.click(screen.getAllByRole('button', { name: '标为已读' })[0])
+    fireEvent.click(buttons[0])
     expect(await screen.findByText('更新失败，请重试')).toBeVisible()
-    expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(3)
 
     fireEvent.click(screen.getAllByRole('button', { name: '标为已读' })[0])
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已将 1 条消息标为已读'))
-    expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(2)
   })
 
-  it('explains a filtered empty result and restores the list with native reset', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => {
-      const payload = response(filters)
-      return Promise.resolve({ ...payload, items: filters.unread ? [] : payload.items })
+  it('batch marks selected items read and unread directly without blocking confirm modals', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockImplementation(async ({ ids }) => {
+      records.forEach(item => { if (ids?.includes(item.id)) item.read = true })
+      return { ok: true, changed: ids?.length ?? 0 }
+    })
+    vi.mocked(markInboxUnread).mockImplementation(async ({ ids }) => {
+      records.forEach(item => { if (ids?.includes(item.id)) item.read = false })
+      return { ok: true, changed: ids?.length ?? 0 }
     })
 
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    await screen.findByRole('button', { name: '部门与角色变更' })
 
-    await submitSearch({ read: '仅未读' })
-    expect(await screen.findByText('当前仅看未读，切换到全部消息可查看已读记录。')).toBeVisible()
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    expect(screen.getByText(/已选择/)).toHaveTextContent('已选择 3 条消息')
 
-    fireEvent.click(filterForm().getByRole('button', { name: /重\s*置/ }))
-    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({})))
-    expect(await screen.findByRole('cell', { name: /部门与角色变更/ })).toBeVisible()
+    const batchBar = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBar).getByRole('button', { name: '标为已读' }))
+    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ ids: ['3', '2', '1'] }, expect.anything()))
+    expect(await screen.findByText('已将选中的 3 条消息标为已读')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    const batchBarAfter = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBarAfter).getByRole('button', { name: '标为未读' }))
+    await waitFor(() => expect(markInboxUnread).toHaveBeenCalledWith({ ids: ['3', '2', '1'] }, expect.anything()))
+    expect(await screen.findByText('已将选中的 3 条消息标为未读')).toBeVisible()
   })
 
-  it('shows loading placeholders instead of zero counts before data arrives', () => {
-    vi.mocked(getInbox).mockImplementation(() => new Promise(() => {}))
+  it('freezes the unread count and submit boundary while mark-all Popconfirm is open', async () => {
+    let request = 0
+    const arrived: InboxItem = { id: '4', category: 'permission', body: '新到的授权变更', read: false, createdAt: '2026-11-22T04:00:00Z' }
+    vi.mocked(getInbox).mockImplementation(filters => {
+      const base = response(filters)
+      if (request++ === 0) return Promise.resolve(base)
+      return Promise.resolve({
+        ...base,
+        items: [arrived, ...base.items],
+        total: base.total + 1,
+        unread: base.unread + 1,
+        through: arrived.id,
+      })
+    })
+    vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 3 })
+
+    const { client } = renderPage()
+    await screen.findByRole('button', { name: '部门与角色变更' })
+
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    expect(await screen.findByText(/覆盖本人全部 3 条未读消息/)).toBeInTheDocument()
+
+    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
+    expect(await screen.findByText('新到的授权变更')).toBeVisible()
+    expect(document.querySelector('.inbox-heading-count')).toHaveTextContent('未读 4 条')
+    expect(screen.getByText(/覆盖本人全部 3 条未读消息/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '确认标为已读' }))
+    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: '3', all: true }, expect.anything()))
+    expect(markInboxRead).not.toHaveBeenCalledWith({ id: '4', all: true }, expect.anything())
+  })
+
+  it('opens focused notification from URL query parameter ?id= without auto-reading', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    renderPage('/notifications?id=1')
+
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(await within(detail).findByText('学期违纪台账查看 · 个人授权已修改')).toBeVisible()
+    expect(detail).toHaveTextContent('2026-11-22')
+    expect(detail).toHaveTextContent('2026-11-23')
+    expect(markInboxRead).not.toHaveBeenCalled()
+  })
+
+  it('closes detail on Escape and restores focus to opener', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
     renderPage()
-    expect(screen.getByText('未读数加载中…')).toBeVisible()
-    expect(screen.queryByText('共 0 条')).not.toBeInTheDocument()
-    expect(screen.queryByText('未读 0 条')).not.toBeInTheDocument()
+    const trigger = await screen.findByRole('button', { name: '部门与角色变更' })
+
+    fireEvent.click(trigger)
+    expect(await screen.findByRole('region', { name: '消息详情' })).toHaveTextContent('部门与角色已更新')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
-  it('keeps counts unavailable after a failed load', async () => {
-    vi.mocked(getInbox).mockRejectedValue(new Error('offline'))
-    renderPage()
-    expect(await screen.findByText('读取消息失败')).toBeVisible()
-    expect(screen.getByText('未读数读取失败')).toBeVisible()
-    expect(screen.queryByText('共 0 条')).not.toBeInTheDocument()
-    expect(screen.queryByText('未读 0 条')).not.toBeInTheDocument()
-  })
-
-  it('returns to the last valid page after reading the final unread item', async () => {
-    const many = Array.from({ length: 21 }, (_, index) => ({
+  it('returns to last valid page when reading the last unread item on page 2', async () => {
+    const many: InboxItem[] = Array.from({ length: 21 }, (_, index) => ({
       id: String(21 - index),
       category: 'organization',
       body: `部门变更 ${21 - index}`,
@@ -193,262 +310,390 @@ describe('InboxPage', () => {
     })
 
     renderPage()
-    await screen.findByRole('cell', { name: /部门变更 21/ })
-    await submitSearch({ read: '仅未读' })
+    await screen.findByText('部门变更 21')
+    fireEvent.click(screen.getByRole('switch', { name: '仅看未读' }))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
+
     fireEvent.click(await screen.findByTitle('2'))
     await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ page: 2, unread: true })))
-    await screen.findByRole('cell', { name: /部门变更 1/ })
+    await screen.findByText('部门变更 1')
 
     fireEvent.click(screen.getAllByRole('button', { name: '标为已读' })[0])
-    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
-    await waitFor(() => expect(screen.getAllByRole('cell', { name: /部门变更 \d+/ })).toHaveLength(20))
+    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ page: 1, unread: true })))
   })
 
-  it('confirms the account-wide scope before marking all messages read', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    vi.mocked(markInboxRead).mockImplementation(async ({ all }) => {
-      if (all) records.forEach(item => { item.read = true })
-      return { ok: true, changed: 2 }
-    })
+  it('shows loading placeholders and filtered empty states with one-click reset', async () => {
+    vi.mocked(getInbox).mockImplementation(() => new Promise(() => {}))
+    const { unmount } = renderPage()
+    expect(screen.getByText('未读数加载中…')).toBeVisible()
+    expect(screen.queryByText('未读 0 条')).not.toBeInTheDocument()
+    unmount()
 
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-    await submitSearch({ category: '个人授权' })
-    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ category: 'permission' })))
-    await screen.findByRole('cell', { name: /个人授权已修改/ })
-
-    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('将本人全部消息标为已读？')
-    expect(dialog).toHaveTextContent('覆盖本人全部 2 条未读消息')
-    fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
-    expect(markInboxRead).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
-    fireEvent.click(await screen.findByRole('button', { name: '确认标为已读' }))
-    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: '2', all: true }, expect.anything()))
-    expect(await screen.findByText(/已将本人全部 2 条未读消息标为已读/)).toBeVisible()
-  })
-
-  it('freezes the unread count and submit boundary while the confirm dialog is open', async () => {
-    let request = 0
-    const arrived = { id: '3', category: 'permission', body: '新到的授权变更', read: false, createdAt: '2026-11-22T03:00:00Z' }
     vi.mocked(getInbox).mockImplementation(filters => {
-      const base = response(filters)
-      if (request++ === 0) return Promise.resolve(base)
-      return Promise.resolve({
-        ...base,
-        items: [arrived, ...base.items],
-        total: base.total + 1,
-        unread: base.unread + 1,
-        through: arrived.id,
-      })
+      const payload = response(filters)
+      return Promise.resolve({ ...payload, items: filters.unread ? [] : payload.items, total: filters.unread ? 0 : payload.total })
     })
-    vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 2 })
-
-    const { client } = renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('覆盖本人全部 2 条未读消息')
-
-    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
-    expect(await screen.findByRole('cell', { name: /新到的授权变更/ })).toBeVisible()
-    expect(document.querySelector('.inbox-heading-count')).toHaveTextContent('未读 3 条')
-    expect(screen.getByRole('dialog')).toHaveTextContent('覆盖本人全部 2 条未读消息')
-
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认标为已读' }))
-    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: '2', all: true }, expect.anything()))
-    expect(markInboxRead).not.toHaveBeenCalledWith({ id: '3', all: true }, expect.anything())
-    expect(await screen.findByText(/已将本人全部 2 条未读消息标为已读/)).toBeVisible()
-  })
-
-  it('distinguishes the message time from the authorization effective date', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    await screen.findByRole('button', { name: '部门与角色变更' })
 
-    const messageTime = document.querySelector('time[dateTime="2026-11-22T02:00:00Z"]')
-    expect(messageTime).toHaveAttribute('dateTime', '2026-11-22T02:00:00Z')
-    fireEvent.click(screen.getByRole('button', { name: /学期违纪台账查看.*个人授权已修改/ }))
-    const letter = screen.getByRole('region', { name: '消息详情' })
-    expect(letter).toHaveTextContent('张同学，您好！')
-    expect(letter).toHaveTextContent('生效时间（北京时间）')
-    expect(letter).toHaveTextContent('2026-11-22 → 2026-11-23')
+    fireEvent.click(screen.getByRole('switch', { name: '仅看未读' }))
+    expect(await screen.findByText('当前仅看未读，关闭「仅看未读」可查看已读记录。')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看全部消息' }))
+    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: false })))
   })
 
-  it('selects rows and marks only the selected messages read', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    vi.mocked(markInboxRead).mockImplementation(async ({ ids }) => {
-      records.forEach(item => { if (ids?.includes(item.id)) item.read = true })
-      return { ok: true, changed: ids?.length ?? 0 }
+  it('never renders stale browser history state when current account cannot fetch the message', async () => {
+    vi.mocked(getInbox).mockResolvedValue({
+      items: [],
+      total: 0,
+      unread: 0,
+      through: '0',
+      page: 1,
+      pageSize: 20,
+      sort: 'newest',
+    })
+    vi.mocked(getInboxItem).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '消息不存在'))
+
+    renderPage({
+      pathname: '/notifications',
+      search: '?id=999',
+      state: {
+        focusId: '999',
+        focusItem: {
+          id: '999',
+          category: 'discipline',
+          body: '上一个账号的私密处分正文',
+          createdAt: '2026-11-22T03:00:00Z',
+          read: false,
+        },
+      },
     })
 
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-    fireEvent.click(screen.getAllByRole('checkbox')[0])
-    expect(batchBar().getByText(/已选择/)).toHaveTextContent('已选择 2 条消息')
-
-    fireEvent.click(batchBar().getByRole('button', { name: '标为已读' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('仅处理当前账号选中的 2 条消息')
-    fireEvent.click(within(dialog).getByRole('button', { name: '确认标为已读' }))
-    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ ids: ['2', '1'] }, expect.anything()))
-    expect(await screen.findByText(/已将选中的 2 条消息标为已读/)).toBeVisible()
-    expect(document.querySelector('.ant-pro-table-alert')).toBeNull()
-  })
-
-  it('uses the native date range field without an extra annotation', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-
-    const form = filterForm()
-    expect(form.getByPlaceholderText('开始日期')).toBeVisible()
-    expect(form.getByPlaceholderText('结束日期')).toBeVisible()
-    expect(document.body).not.toHaveTextContent(/北京时间 UTC\+8/)
-  })
-
-  it('keeps the unfiltered empty state to one centered message without a placeholder row', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve({ ...response(filters), items: [], total: 0, unread: 0 }))
-    renderPage()
-
-    expect(await screen.findByText('收到的通知会显示在这里。')).toBeVisible()
-  })
-
-  it('shows the result count in the table heading alongside selection controls', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-
-    expect(screen.getByText('消息列表')).toBeVisible()
-    expect(screen.getByText('共 2 条')).toBeVisible()
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(1)
-  })
-
-  it('clears the selection when filters change so batch actions never hit stale rows', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-    fireEvent.click(screen.getAllByRole('checkbox')[0])
-    expect(batchBar().getByText(/已选择/)).toBeInTheDocument()
-
-    await submitSearch({ read: '仅未读' })
-    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
-    expect(document.querySelector('.ant-pro-table-alert')).toBeNull()
-  })
-
-  it('opens a non-modal detail that stays view-only until explicitly marked read', async () => {
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
-
-    expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '部门与角色变更' }))
     const detail = await screen.findByRole('region', { name: '消息详情' })
-    expect(detail.querySelector('time')).toHaveAttribute('dateTime', '2026-11-22T02:00:00Z')
-    expect(detail).toHaveTextContent('部门与角色已更新')
-    expect(within(detail).getByRole('button', { name: '标为已读' })).toBeVisible()
-    expect(markInboxRead).not.toHaveBeenCalled()
-
-    fireEvent.click(within(detail).getByRole('button', { name: '标为已读' }))
-    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: '2' }, expect.anything()))
+    expect(await within(detail).findByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(detail).not.toHaveTextContent('上一个账号的私密处分正文')
+    expect(getInboxItem).toHaveBeenCalledWith('999')
   })
 
-  it('switches between records A/B, closes on Escape and restores focus to the opener', async () => {
+  it('switches detail immediately from list item A to bell item B, supports off-page B and browser back', async () => {
+    const offPageItem: InboxItem = {
+      id: '88',
+      category: 'organization',
+      body: '跨页直达的组织通知',
+      read: false,
+      createdAt: '2026-11-20T01:00:00Z',
+    }
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
-    renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    vi.mocked(getInboxItem).mockImplementation(async id => {
+      if (id === '88') return offPageItem
+      const found = records.find(item => item.id === id)
+      if (!found) throw new ApiError(404, 'NOT_FOUND', '消息不存在')
+      return found
+    })
 
-    fireEvent.click(screen.getByRole('button', { name: '部门与角色变更' }))
-    let detail = await screen.findByRole('region', { name: '消息详情' })
-    expect(detail).toHaveTextContent('部门与角色已更新')
+    function NavigationHarness() {
+      const navigate = useNavigate()
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/notifications?id=1')}>模拟铃铛点B</button>
+          <button type="button" onClick={() => navigate('/notifications?id=88')}>模拟铃铛点跨页C</button>
+          <button type="button" onClick={() => navigate(-1)}>模拟浏览器后退</button>
+          <InboxPage recipientName="张老师" />
+        </>
+      )
+    }
 
-    const secondTitle = screen.getByRole('button', { name: /个人授权已修改/ })
-    fireEvent.click(secondTitle)
-    detail = await screen.findByRole('region', { name: '消息详情' })
-    expect(detail).toHaveTextContent('个人授权已修改')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/notifications']}>
+          <NavigationHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '部门与角色变更' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(detail).toHaveTextContent('部门与角色变更')
+
+    // 列表打开 A 后从铃铛点击 B：详情立即切换到 B，不停留在 A。
+    fireEvent.click(screen.getByRole('button', { name: '模拟铃铛点B' }))
+    await waitFor(() => expect(detail).toHaveTextContent('学期违纪台账查看 · 个人授权已修改'))
     expect(detail).not.toHaveTextContent('部门与角色已更新')
 
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
-    await waitFor(() => expect(document.activeElement).toBe(secondTitle))
+    // 铃铛点击不在当前页的 C：通过单条鉴权接口加载。
+    fireEvent.click(screen.getByRole('button', { name: '模拟铃铛点跨页C' }))
+    await waitFor(() => expect(detail).toHaveTextContent('跨页直达的组织通知'))
+    expect(getInboxItem).toHaveBeenCalledWith('88')
+
+    // 浏览器后退回到 B，再后退回到 A。
+    fireEvent.click(screen.getByRole('button', { name: '模拟浏览器后退' }))
+    await waitFor(() => expect(detail).toHaveTextContent('学期违纪台账查看 · 个人授权已修改'))
+    fireEvent.click(screen.getByRole('button', { name: '模拟浏览器后退' }))
+    await waitFor(() => expect(detail).toHaveTextContent('部门与角色变更'))
   })
 
-  it('opens detail from the focusable title and keeps unread styling separate from selection', async () => {
+  it('uses current caseStatus and permissions for transitioned discipline notifications', async () => {
+    records = [
+      {
+        id: '31',
+        category: 'discipline',
+        caseId: 'case-void',
+        eventStatus: 'PENDING',
+        relatedDeferredIds: ['case-old'],
+        discipline: {
+          studentName: '李四',
+          studentNumber: '20230002',
+          className: '计科2302',
+          tier: '警告',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'VOID',
+          voidReason: '处分规则更新',
+          canProcess: true,
+          canViewReview: true,
+          canViewArchive: false,
+        },
+        body: '待核对档位：警告。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T03:00:00Z',
+      },
+      {
+        id: '32',
+        category: 'discipline',
+        caseId: 'case-approved',
+        eventStatus: 'PENDING',
+        discipline: {
+          studentName: '王五',
+          studentNumber: '20230003',
+          className: '计科2302',
+          tier: '严重警告',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'APPROVED',
+          canProcess: false,
+          canViewReview: true,
+          canViewArchive: true,
+        },
+        body: '待核对档位：严重警告。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T02:00:00Z',
+      },
+      {
+        id: '33',
+        category: 'discipline',
+        caseId: 'case-deferred',
+        eventStatus: 'PENDING',
+        discipline: {
+          studentName: '赵六',
+          studentNumber: '20230004',
+          className: '计科2302',
+          tier: '通报批评',
+          dueAt: '2026-12-30T10:00:00Z',
+          caseStatus: 'DEFERRED',
+          delayReason: '等待核实材料',
+          canProcess: true,
+          canViewReview: true,
+          canViewArchive: false,
+        },
+        body: '待核对档位：通报批评。处理截止：2026-12-30 18:00（北京时间）。',
+        read: false,
+        createdAt: '2026-11-22T01:00:00Z',
+      },
+    ]
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
 
-    const firstRow = screen.getAllByRole('row')[1]
-    expect(firstRow).toHaveClass('inbox-row--unread')
-    expect(firstRow).not.toHaveClass('ant-table-row-selected')
-    fireEvent.click(screen.getAllByRole('checkbox')[0])
-    expect(firstRow).toHaveClass('ant-table-row-selected')
-    expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument()
+    // 1) 待核对转已作废：显示“该事项已作废，无需处理”，移除倒计时，不提供前往核对处理或无权归档入口。
+    fireEvent.click(await screen.findByRole('button', { name: '处分已作废 · 李四 · 计科2302' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(detail).toHaveTextContent('该事项已作废，无需处理')
+    expect(detail).toHaveTextContent('处分规则更新')
+    expect(detail).not.toHaveTextContent('处理截止（北京时间）')
+    expect(within(detail).queryByRole('link', { name: /前往核对处理/ })).not.toBeInTheDocument()
+    expect(within(detail).queryByRole('link', { name: /查看归档记录/ })).not.toBeInTheDocument()
 
-    const title = within(firstRow).getByRole('button', { name: '部门与角色变更' })
-    title.focus()
-    expect(document.activeElement).toBe(title)
-    fireEvent.click(title)
-    expect(await screen.findByRole('region', { name: '消息详情' })).toBeVisible()
+    // 2) 待核对转已确认且有归档查看权：保留原事件说明，提供处分归档入口，无倒计时。
+    fireEvent.click(screen.getByRole('button', { name: '处分已确认 · 王五 · 计科2302' }))
+    await waitFor(() => expect(detail).toHaveTextContent('王五 · 20230003'))
+    expect(detail).toHaveTextContent('已确认归档')
+    expect(detail).not.toHaveTextContent('处理截止（北京时间）')
+    expect(within(detail).getByRole('link', { name: /查看处分归档/ })).toBeVisible()
+
+    // 3) 待核对转已延迟：显示延迟原因和延迟事项入口，无倒计时。
+    fireEvent.click(screen.getByRole('button', { name: '处分已延迟 · 赵六 · 计科2302' }))
+    await waitFor(() => expect(detail).toHaveTextContent('等待核实材料'))
+    expect(within(detail).getByRole('link', { name: /查看延迟事项/ })).toBeVisible()
   })
 
-  it('keeps checkbox, batch and row actions from opening the detail pane', async () => {
+  it('keeps batch unread count and submitted IDs aligned with current page when polling pushes an item off-page', async () => {
+    const initial: InboxItem[] = [
+      { id: '10', category: 'organization', body: '已读首条', read: true, createdAt: '2026-11-22T03:00:00Z' },
+      { id: '9', category: 'organization', body: '已读末条', read: true, createdAt: '2026-11-22T01:00:00Z' },
+    ]
+    const polled: InboxItem[] = [
+      { id: '11', category: 'organization', body: '轮询新到达', read: false, createdAt: '2026-11-22T04:00:00Z' },
+      { id: '10', category: 'organization', body: '已读首条', read: true, createdAt: '2026-11-22T03:00:00Z' },
+    ]
+    let pollStep = 0
+    vi.mocked(getInbox).mockImplementation(async filters => {
+      const list = pollStep++ === 0 ? initial : polled
+      return {
+        items: list,
+        total: 3,
+        unread: list.filter(i => !i.read).length,
+        through: list[0].id,
+        page: filters.page,
+        pageSize: filters.pageSize,
+        sort: filters.sort,
+      }
+    })
+    vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 1 })
+
+    const { client } = renderPage()
+    await screen.findByText('已读末条')
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    expect(screen.getByText(/已选择/)).toHaveTextContent('已选择 2 条消息')
+
+    // 轮询到达新消息，将 id=9 挤出当前页。
+    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
+    await screen.findByText('轮询新到达')
+    expect(screen.getByText(/已选择/)).toHaveTextContent('已选择 1 条消息')
+
+    const batchBar = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBar).getByRole('button', { name: '标为未读' }))
+    await waitFor(() => expect(markInboxUnread).toHaveBeenCalledWith({ ids: ['10'] }, expect.anything()))
+    expect(markInboxUnread).not.toHaveBeenCalledWith({ ids: ['10', '9'] }, expect.anything())
+  })
+
+  it('keeps detail mounted without flashing or extra detail request when marking read in unread-only mode', async () => {
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockImplementation(async ({ id }) => {
+      records.forEach(item => { if (item.id === id) item.read = true })
+      return { ok: true, changed: 1 }
+    })
+
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    await screen.findByRole('button', { name: '部门与角色变更' })
 
-    fireEvent.click(screen.getAllByRole('checkbox')[0])
-    fireEvent.click(batchBar().getByRole('button', { name: '标为已读' }))
-    expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument()
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /取\s*消/ }))
+    fireEvent.click(screen.getByRole('switch', { name: '仅看未读' }))
+    await waitFor(() => expect(getInbox).toHaveBeenCalledWith(query({ unread: true })))
 
-    const firstRow = screen.getAllByRole('row')[1]
-    fireEvent.click(within(firstRow).getByRole('button', { name: '标为已读' }))
-    expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '部门与角色变更' }))
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(getInboxItem).not.toHaveBeenCalled()
+
+    fireEvent.click(within(detail).getByRole('button', { name: '标为已读' }))
+    await waitFor(() => expect(within(detail).getByRole('button', { name: '标为未读' })).toBeVisible())
+    expect(screen.queryByText('正在加载消息详情…')).not.toBeInTheDocument()
+    expect(getInboxItem).not.toHaveBeenCalled()
+
+    // 关闭详情后缓存立即回收，避免 5 秒内重新打开同一条消息时复用旧状态/旧权限。
+    fireEvent.click(within(detail).getByRole('button', { name: '关闭详情' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
   })
 
-  it('closes detail when filters change so a previous record cannot linger', async () => {
+  it('uses result.changed for mark-all notice including 0-change idempotent response', async () => {
     vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockResolvedValueOnce({ ok: true, changed: 0 })
+
     renderPage()
-    await screen.findByRole('cell', { name: /部门与角色变更/ })
+    await screen.findByRole('button', { name: '部门与角色变更' })
 
-    fireEvent.click(screen.getByRole('button', { name: '部门与角色变更' }))
-    expect(await screen.findByRole('region', { name: '消息详情' })).toHaveTextContent('部门与角色已更新')
-
-    await submitSearch({ category: '个人授权' })
-    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
-    expect(screen.queryByRole('cell', { name: /部门与角色变更/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    await screen.findByText(/覆盖本人全部 3 条未读消息/)
+    fireEvent.click(screen.getByRole('button', { name: '确认标为已读' }))
+    expect(await screen.findByText('所选边界内均已为已读状态')).toBeVisible()
   })
 
-  it('closes detail on pagination without carrying the previous record', async () => {
-    const many = Array.from({ length: 25 }, (_, index) => ({
-      id: String(25 - index),
-      category: 'organization',
-      body: `分页消息 ${25 - index}`,
-      read: false,
-      createdAt: '2026-11-22T02:00:00Z',
-    }))
-    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve({
-      items: many.slice((filters.page - 1) * filters.pageSize, filters.page * filters.pageSize),
-      total: many.length,
-      unread: many.length,
-      through: '25',
-      page: filters.page,
-      pageSize: filters.pageSize,
-      sort: filters.sort,
-    }))
+  it('reports already-in-target-state notice when batch mark-read or mark-unread returns changed 0', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+    vi.mocked(markInboxRead).mockResolvedValue({ ok: true, changed: 0 })
+    vi.mocked(markInboxUnread).mockResolvedValue({ ok: true, changed: 0 })
 
     renderPage()
-    await screen.findByRole('cell', { name: /分页消息 25/ })
-    fireEvent.click(screen.getAllByRole('button', { name: '部门与角色变更' })[0])
-    expect(await screen.findByRole('region', { name: '消息详情' })).toHaveTextContent('分页消息 25')
+    await screen.findByRole('button', { name: '部门与角色变更' })
 
-    fireEvent.click(await screen.findByTitle('2'))
-    await waitFor(() => expect(screen.queryByRole('region', { name: '消息详情' })).not.toBeInTheDocument())
-    expect(await screen.findByRole('cell', { name: /分页消息 5/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    const batchBar = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBar).getByRole('button', { name: '标为已读' }))
+    expect(await screen.findByText('所选消息均已为已读状态')).toBeVisible()
+
+    records = baseRecords.map(item => ({ ...item, read: true }))
+    fireEvent.click(screen.getByRole('button', { name: '刷新列表' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '标为未读' })).toHaveLength(3))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前页消息' }))
+    const batchBarUnread = document.querySelector('.inbox-list-bar--batch') as HTMLElement
+    fireEvent.click(within(batchBarUnread).getByRole('button', { name: '标为未读' }))
+    expect(await screen.findByText('所选消息均已为未读状态')).toBeVisible()
+  })
+
+  it('treats invalid URL ?id= and 400 detail responses as not-found without retryable service error', async () => {
+    vi.mocked(getInbox).mockImplementation(filters => Promise.resolve(response(filters)))
+
+    const { unmount } = renderPage('/notifications?id=abc')
+    const detail = await screen.findByRole('region', { name: '消息详情' })
+    expect(within(detail).getByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(within(detail).queryByRole('button', { name: /重\s*试/ })).not.toBeInTheDocument()
+    expect(getInboxItem).not.toHaveBeenCalled()
+    unmount()
+
+    vi.mocked(getInboxItem).mockRejectedValueOnce(new ApiError(400, 'INVALID_REQUEST', '消息编号无效'))
+    renderPage('/notifications?id=99999999999999999999999')
+    const overflowDetail = await screen.findByRole('region', { name: '消息详情' })
+    expect(await within(overflowDetail).findByText('该消息不存在或当前账号无权查看')).toBeVisible()
+    expect(within(overflowDetail).queryByRole('button', { name: /重\s*试/ })).not.toBeInTheDocument()
+  })
+
+  it('uses BigInt comparison for mark-all boundary beyond Number.MAX_SAFE_INTEGER', async () => {
+    const bigThrough = '9007199254740992'
+    const bigNewer = '9007199254740993'
+    records = [
+      { id: bigNewer, category: 'organization', body: '边界之后的新消息', read: false, createdAt: '2026-11-22T04:00:00Z' },
+      { id: bigThrough, category: 'organization', body: '边界内的旧消息', read: false, createdAt: '2026-11-22T03:00:00Z' },
+    ]
+    let step = 0
+    vi.mocked(getInbox).mockImplementation(async filters => {
+      if (step++ === 0) {
+        return {
+          items: [records[1]],
+          total: 1,
+          unread: 1,
+          through: bigThrough,
+          page: filters.page,
+          pageSize: filters.pageSize,
+          sort: filters.sort,
+        }
+      }
+      return {
+        items: records,
+        total: 2,
+        unread: records.filter(item => !item.read).length,
+        through: bigNewer,
+        page: filters.page,
+        pageSize: filters.pageSize,
+        sort: filters.sort,
+      }
+    })
+    vi.mocked(markInboxRead).mockImplementation(async () => {
+      records[1] = { ...records[1], read: true }
+      return { ok: true, changed: 1 }
+    })
+
+    const { client } = renderPage()
+    await screen.findByText('边界内的旧消息')
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    await screen.findByText(/覆盖本人全部 1 条未读消息/)
+
+    await act(async () => { await client.refetchQueries({ queryKey: ['inbox'] }) })
+    await screen.findByText('边界之后的新消息')
+
+    fireEvent.click(screen.getByRole('button', { name: '确认标为已读' }))
+    await waitFor(() => expect(markInboxRead).toHaveBeenCalledWith({ id: bigThrough, all: true }, expect.anything()))
+    // bigNewer (2^53 + 1) must stay unread while bigThrough (2^53) becomes read.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '标为已读' })).toHaveLength(1))
+    expect(screen.getAllByRole('button', { name: '标为未读' })).toHaveLength(1)
   })
 })

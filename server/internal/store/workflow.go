@@ -216,7 +216,7 @@ func runSubmitBatch(ctx context.Context, begin func(context.Context) (pgx.Tx, er
 	 'morningDetails',to_jsonb(md),'lateReturnDetails',to_jsonb(ld),'dormitoryHygieneDetails',to_jsonb(dh),
 	 'classroomHygieneDetails',to_jsonb(ch),'publicDormitoryHygieneDetails',to_jsonb(pdh),
 	 'responsibleClasses',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rc.class_id,'label',rc.class_name_snapshot,'grade',rc.grade_snapshot) ORDER BY rc.class_name_snapshot) FROM inspection_responsibility_classes rc WHERE rc.record_id=ir.id),'[]'::jsonb),
-	 'responsibleStudents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rs.student_id,'label',rs.student_name_snapshot,'studentNumber',rs.student_no_snapshot) ORDER BY rs.student_name_snapshot) FROM inspection_responsibility_students rs WHERE rs.record_id=ir.id),'[]'::jsonb),
+	 'responsibleStudents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rs.student_id,'label',rs.student_name_snapshot,'studentNumber',rs.student_no_snapshot,'classId',rs.class_id,'className',rc.class_name_snapshot,'grade',rc.grade_snapshot) ORDER BY rs.student_name_snapshot) FROM inspection_responsibility_students rs LEFT JOIN inspection_responsibility_classes rc ON rc.record_id=rs.record_id AND rc.class_id=rs.class_id WHERE rs.record_id=ir.id),'[]'::jsonb),
 	 'responsibleDormitories',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rd.dormitory_id,'label',concat(db.name,' ',d.room_no)) ORDER BY db.name,d.room_no) FROM inspection_responsibility_dormitories rd JOIN dormitories d ON d.id=rd.dormitory_id JOIN dormitory_buildings db ON db.id=d.dormitory_building_id WHERE rd.record_id=ir.id),'[]'::jsonb))
  FROM inspection_records ir
  JOIN semesters sem ON sem.id=ir.semester_id
@@ -614,7 +614,7 @@ func runResubmitBatch(ctx context.Context, begin func(context.Context) (pgx.Tx, 
 	 'morningDetails',to_jsonb(md),'lateReturnDetails',to_jsonb(ld),'dormitoryHygieneDetails',to_jsonb(dh),
 	 'classroomHygieneDetails',to_jsonb(ch),'publicDormitoryHygieneDetails',to_jsonb(pdh),
 	 'responsibleClasses',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rc.class_id,'label',rc.class_name_snapshot,'grade',rc.grade_snapshot) ORDER BY rc.class_name_snapshot) FROM inspection_responsibility_classes rc WHERE rc.record_id=ir.id),'[]'::jsonb),
-	 'responsibleStudents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rs.student_id,'label',rs.student_name_snapshot,'studentNumber',rs.student_no_snapshot) ORDER BY rs.student_name_snapshot) FROM inspection_responsibility_students rs WHERE rs.record_id=ir.id),'[]'::jsonb),
+	 'responsibleStudents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rs.student_id,'label',rs.student_name_snapshot,'studentNumber',rs.student_no_snapshot,'classId',rs.class_id,'className',rc.class_name_snapshot,'grade',rc.grade_snapshot) ORDER BY rs.student_name_snapshot) FROM inspection_responsibility_students rs LEFT JOIN inspection_responsibility_classes rc ON rc.record_id=rs.record_id AND rc.class_id=rs.class_id WHERE rs.record_id=ir.id),'[]'::jsonb),
 	 'responsibleDormitories',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',rd.dormitory_id,'label',concat(db.name,' ',d.room_no)) ORDER BY db.name,d.room_no) FROM inspection_responsibility_dormitories rd JOIN dormitories d ON d.id=rd.dormitory_id JOIN dormitory_buildings db ON db.id=d.dormitory_building_id WHERE rd.record_id=ir.id),'[]'::jsonb))
  FROM inspection_records ir
  JOIN semesters sem ON sem.id=ir.semester_id

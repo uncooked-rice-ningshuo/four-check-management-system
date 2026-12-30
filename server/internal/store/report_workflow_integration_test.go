@@ -989,6 +989,158 @@ VALUES('d0000000-0000-0000-0000-000000000001',$1,$2,$3,$4,$5,$5)`, semesterID, n
 			t.Fatalf("historical obligation changed the cell evidence status: %+v", row)
 		}
 	}
+	// Collective dormitory hygiene findings must retain each student's grade and class in the semester ledger,
+	// including historical submission revisions whose responsibleStudents entries predate class snapshots.
+	const (
+		dormWeekID       = "a0000000-0000-0000-0000-000000000034"
+		dormRecordID     = "a0000000-0000-0000-0000-000000000035"
+		dormSubmissionID = "b0000000-0000-0000-0000-000000000035"
+		dormStudentID    = "a0000000-0000-0000-0000-000000000037"
+		otherClassID     = "a0000000-0000-0000-0000-000000000016"
+	)
+	var dormTypeID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM inspection_types WHERE code='DORMITORY_HYGIENE'`).Scan(&dormTypeID); err != nil {
+		t.Fatal("load dormitory hygiene type:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO semester_weeks(id,semester_id,week_no,start_date,end_date)
+VALUES($1,$2,3,'2026-09-15','2026-09-21')`, dormWeekID, semesterID); err != nil {
+		t.Fatal("create third week:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO students(id,student_no,name,grade_id,class_id,enrollment_status)
+VALUES($1,'S-DORM','Dorm student','a0000000-0000-0000-0000-000000000005',$2,'ENROLLED')`, dormStudentID, otherClassID); err != nil {
+		t.Fatal("create dorm student:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO department_inspection_scopes(department_id,inspection_type_id,enabled,can_enter,can_view,can_review)
+VALUES($1,$2,true,true,true,true) ON CONFLICT(department_id,inspection_type_id) DO UPDATE SET enabled=true,can_enter=true,can_view=true,can_review=true`, departmentID, dormTypeID); err != nil {
+		t.Fatal("enable dorm hygiene report cell:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO department_submissions(
+ id,semester_id,week_id,department_id,inspection_type_id,status,revision_no,row_version,created_by,submitted_by,reviewed_by,request_fingerprint,submitted_at,reviewed_at)
+VALUES($1,$2,$3,$4,$5,'CONFIRMED',1,2,$6,$6,$6,repeat('e',64),now(),now())`, dormSubmissionID, semesterID, dormWeekID, departmentID, dormTypeID, actorID); err != nil {
+		t.Fatal("create confirmed dorm submission:", err)
+	}
+	dormTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal("begin dorm fixture:", err)
+	}
+	if _, err = dormTx.Exec(ctx, `INSERT INTO inspection_records(
+ id,inspection_type_id,semester_id,week_id,department_id,inspection_date,occurred_at,occurrence_kind,contract_version,violation_count,remark,source,status,submission_id,dedup_key,dedup_object_id,dedup_class_id,dedup_student_id,row_version,created_by)
+VALUES($1,$2,$3,$4,$5,'2026-09-16'::date,NULL,'DATE',2,1,'宿舍卫生不合格','MANUAL','CONFIRMED',$6,repeat('e',64),'a0000000-0000-0000-0000-000000000012',$7,$8,2,$9)`,
+		dormRecordID, dormTypeID, semesterID, dormWeekID, departmentID, dormSubmissionID, otherClassID, dormStudentID, actorID); err == nil {
+		_, err = dormTx.Exec(ctx, `INSERT INTO dorm_hygiene_details(record_id,dormitory_id,result,reason_code,description)
+VALUES($1,'a0000000-0000-0000-0000-000000000012','UNQUALIFIED','POOR_HYGIENE','地面不洁')`, dormRecordID)
+	}
+	if err == nil {
+		_, err = dormTx.Exec(ctx, `INSERT INTO inspection_responsibility_classes(record_id,class_id,class_name_snapshot,grade_snapshot)
+VALUES($1,$2,'Other fixture class','2026')`, dormRecordID, otherClassID)
+	}
+	if err == nil {
+		_, err = dormTx.Exec(ctx, `INSERT INTO inspection_responsibility_students(record_id,student_id,class_id,student_no_snapshot,student_name_snapshot)
+VALUES($1,$2,$3,'S-DORM','Dorm student')`, dormRecordID, dormStudentID, otherClassID)
+	}
+	if err == nil {
+		_, err = dormTx.Exec(ctx, `INSERT INTO department_submission_revisions(id,submission_id,revision_no,submitted_by,submission_kind,record_ids,records_snapshot)
+SELECT 'c0000000-0000-0000-0000-000000000035',$1,1,$2,'RECORDS',ARRAY[$3::uuid],jsonb_build_array(jsonb_build_object(
+ 'record',to_jsonb(ir),'dormitoryHygieneDetails',to_jsonb(dh),
+ 'responsibleStudents',jsonb_build_array(jsonb_build_object('id',$4::text,'label','Dorm student','studentNumber','S-DORM'))))
+FROM inspection_records ir JOIN dorm_hygiene_details dh ON dh.record_id=ir.id WHERE ir.id=$3`, dormSubmissionID, actorID, dormRecordID, dormStudentID)
+	}
+	if err == nil {
+		err = dormTx.Commit(ctx)
+	} else {
+		_ = dormTx.Rollback(ctx)
+	}
+	if err != nil {
+		t.Fatal("create confirmed dorm record and legacy revision:", err)
+	}
+	dormDraft, err := service.GenerateDraft(ctx, actorID, reporting.GenerateDraftInput{SemesterID: semesterID, WeekID: dormWeekID}, audit.Metadata{})
+	if err != nil {
+		t.Fatal("generate dorm week draft:", err)
+	}
+	dormState := reporting.ReportState{RowVersion: dormDraft.RowVersion}
+	for _, action := range []string{reporting.ReportActionSubmit, reporting.ReportActionApprove, reporting.ReportActionFinalized} {
+		next, err := service.TransitionReport(ctx, actorID, dormDraft.ID, action, reporting.ReportTransitionInput{RowVersion: dormState.RowVersion}, audit.Metadata{})
+		if err != nil {
+			t.Fatalf("dorm report %s: %v", action, err)
+		}
+		dormState = next
+	}
+	dormLedgerRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Grade: "2026", Class: otherClassID, Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("read dorm student from semester ledger:", err)
+	}
+	var dormLedger struct {
+		Total int
+		Items []struct {
+			Number    string
+			Name      string
+			Grade     string
+			ClassName string
+			Values    map[string]float64
+		}
+	}
+	if err := json.Unmarshal(dormLedgerRaw, &dormLedger); err != nil || dormLedger.Total != 1 || len(dormLedger.Items) != 1 ||
+		dormLedger.Items[0].Number != "S-DORM" || dormLedger.Items[0].Grade != "2026" ||
+		dormLedger.Items[0].ClassName != "Other fixture class" || dormLedger.Items[0].Values["DORMITORY_HYGIENE"] != 1 {
+		t.Fatalf("dorm student ledger missing class/grade: %s (err=%v)", dormLedgerRaw, err)
+	}
+	// Finalized historical ledger must remain invariant under later master-data mutations:
+	// adding a major to a previously unconfigured class, renaming a major, or transferring a student.
+	const (
+		lateFacultyID = "a0000000-0000-0000-0000-000000000039"
+		lateMajorID   = "a0000000-0000-0000-0000-000000000038"
+	)
+	if _, err := pool.Exec(ctx, `INSERT INTO faculties(id,name) VALUES($1,'后期测试学院')`, lateFacultyID); err != nil {
+		t.Fatal("insert late faculty:", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO majors(id,name,faculty_id) VALUES($1,'后期补设专业',$2)`, lateMajorID, lateFacultyID); err != nil {
+		t.Fatal("insert late major:", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE classes SET major_id=$1 WHERE id=$2`, lateMajorID, otherClassID); err != nil {
+		t.Fatal("assign late major to finalized class:", err)
+	}
+	majorAfterAddRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Major: "后期补设专业", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query ledger after assigning major:", err)
+	}
+	var majorAfterAdd struct{ Total int }
+	if err := json.Unmarshal(majorAfterAddRaw, &majorAfterAdd); err != nil || majorAfterAdd.Total != 0 {
+		t.Fatalf("assigning major to live class must not rewrite finalized record major: %s (err=%v)", majorAfterAddRaw, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE majors SET name='后期改名专业' WHERE id=$1`, lateMajorID); err != nil {
+		t.Fatal("rename major:", err)
+	}
+	majorAfterRenameRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Major: "后期改名专业", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query ledger after renaming major:", err)
+	}
+	var majorAfterRename struct{ Total int }
+	if err := json.Unmarshal(majorAfterRenameRaw, &majorAfterRename); err != nil || majorAfterRename.Total != 0 {
+		t.Fatalf("renaming live major must not rewrite finalized record major: %s (err=%v)", majorAfterRenameRaw, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE students SET class_id='a0000000-0000-0000-0000-000000000006' WHERE id=$1`, dormStudentID); err != nil {
+		t.Fatal("transfer dorm student to another class:", err)
+	}
+	afterTransferOldRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Grade: "2026", Class: otherClassID, Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query historical class after student transfer:", err)
+	}
+	var afterTransferOld struct {
+		Total int
+		Items []struct{ Number, Grade, ClassName string }
+	}
+	if err := json.Unmarshal(afterTransferOldRaw, &afterTransferOld); err != nil || afterTransferOld.Total != 1 ||
+		len(afterTransferOld.Items) != 1 || afterTransferOld.Items[0].ClassName != "Other fixture class" {
+		t.Fatalf("student transfer must keep finalized class snapshot: %s (err=%v)", afterTransferOldRaw, err)
+	}
+	afterTransferNewRaw, err := database.SemesterLedger(ctx, semesterID, reporting.LedgerFilter{Class: "a0000000-0000-0000-0000-000000000006", Search: "S-DORM"}, 1, 10)
+	if err != nil {
+		t.Fatal("query new class after student transfer:", err)
+	}
+	var afterTransferNew struct{ Total int }
+	if err := json.Unmarshal(afterTransferNewRaw, &afterTransferNew); err != nil || afterTransferNew.Total != 0 {
+		t.Fatalf("student transfer must not move finalized finding into new class: %s (err=%v)", afterTransferNewRaw, err)
+	}
 	// A configured grade remains selectable even when no student has a finalized finding.
 	if _, err := pool.Exec(ctx, `INSERT INTO academic_year_rosters(academic_year_id,version)
 	 SELECT academic_year_id,1 FROM semesters WHERE id=$1`, semesterID); err != nil {

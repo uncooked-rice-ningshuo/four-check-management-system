@@ -88,10 +88,13 @@ export function convertReportTemplate(value: IntroductionDocument, types: Report
       /^\{(?:semesterName|weekNo|weekNoChinese|reportDate)\}$/.test(text) ? { type: 'templateField', attrs: { key: 'report.' + text.slice(1,-1) } } : { ...run, text })),
   }))
   if (types.length) content.push({ type: 'sectionBreak', attrs: { orientation: 'landscape' } })
-  for (const type of types) content.push(
-    { type: 'paragraph', attrs: { style: 'heading', textAlign: 'center' }, content: [{ type: 'text', text: type.title || type.name }] },
-    { type: 'reportTable', attrs: { key: type.code } },
-  )
+  types.forEach((type, index) => {
+    if (index > 0) content.push({ type: 'pageBreak' })
+    content.push(
+      { type: 'paragraph', attrs: { style: 'heading', textAlign: 'center' }, content: [{ type: 'text', text: type.title || type.name }] },
+      { type: 'reportTable', attrs: { key: type.code } },
+    )
+  })
   return { ...value, schemaVersion: 2, orientation: 'portrait', content }
 }
 
@@ -119,6 +122,17 @@ export function WordTemplateEditor({value,onChange,types,context="report",readOn
       const attributes={'data-word-node':name,'data-word-value':attr?key:undefined,contenteditable:'false'}
       if(name==='reportTable'){
         const type=types.find(option=>option.code===key)
+        const previewSections=type?.sections?.length
+          ? type.sections.filter(section=>section.title!=='其他宿舍检查记录')
+          : []
+        if(previewSections.length) return ['div',{...attributes,class:'template-table-block','aria-label':type!.name},
+          ...previewSections.map((section):DOMOutputSpec=>['table',{},
+            ['thead',{},
+              ['tr',{},['th',{colspan:section.columns.length,scope:'colgroup'},section.title]],
+              ['tr',{},...section.columns.map((column):DOMOutputSpec=>['th',{scope:'col'},column])],
+            ],
+            ['tbody',{},['tr',{},['td',{colspan:section.columns.length},'生成文件时填入本周检查数据']]],
+          ])]
         if(type?.columns.length) return ['div',{...attributes,class:'template-table-block','aria-label':type.name},
           ['table',{},['thead',{},['tr',{},...type.columns.map((column):DOMOutputSpec=>['th',{scope:'col'},column])]],
           ['tbody',{},['tr',{},['td',{colspan:type.columns.length},'生成文件时填入本周检查数据']]]]]

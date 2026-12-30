@@ -70,8 +70,8 @@ func (s *Service) ExportDisciplineArchive(ctx context.Context, actor string, f A
 	}
 	var page struct {
 		Items []struct {
-			StudentNumber, Semester, Tier, Status, DecisionSource, DecidedAt string
-			Amount                                                           float64
+			StudentNumber, StudentName, Semester, Tier, Status, DecisionSource, DecidedAt string
+			Amount                                                                        float64
 		}
 	}
 	if err = json.Unmarshal(raw, &page); err != nil {
@@ -79,7 +79,7 @@ func (s *Service) ExportDisciplineArchive(ctx context.Context, actor string, f A
 	}
 	book := excelize.NewFile()
 	defer book.Close()
-	headers := []string{"学号", "学期", "处分档位", "累计值", "状态", "确定方式", "确定时间"}
+	headers := []string{"学号", "姓名", "学期", "处分档位", "累计值", "状态", "确定方式", "确定时间"}
 	if err = book.SetSheetRow("Sheet1", "A1", &headers); err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (s *Service) ExportDisciplineArchive(ctx context.Context, actor string, f A
 		if item.Status == "VOID" {
 			status = "已作废"
 		}
-		row := []any{item.StudentNumber, item.Semester, item.Tier, item.Amount, status, sources[item.DecisionSource], item.DecidedAt}
+		row := []any{item.StudentNumber, item.StudentName, item.Semester, item.Tier, item.Amount, status, sources[item.DecisionSource], item.DecidedAt}
 		if err = book.SetSheetRow("Sheet1", fmt.Sprintf("A%d", i+2), &row); err != nil {
 			return nil, err
 		}

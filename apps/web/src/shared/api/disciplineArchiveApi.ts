@@ -12,6 +12,7 @@ export type ArchivedDecision = {
   id: string
   issueNumber?: string | null
   studentNumber: string
+  studentName?: string | null
   semester: string
   groupName?: string
   group: string

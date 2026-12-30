@@ -49,8 +49,12 @@ type AccountPage struct {
 
 // DirectoryOption is a public name/id pair for directory filtering.
 type DirectoryOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Grade    string   `json:"grade,omitempty"`
+	GradeID  string   `json:"gradeId,omitempty"`
+	MajorID  string   `json:"majorId,omitempty"`
+	GradeIDs []string `json:"gradeIds,omitempty"`
 }
 
 // DirectoryOptions contains all roster-associated filter values.

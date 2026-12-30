@@ -391,7 +391,7 @@ func TestReportOutputSettingsPostgresMigrationAndVersion(t *testing.T) {
 			if closeErr := book.Close(); closeErr != nil {
 				t.Fatal(closeErr)
 			}
-			if err != nil || len(rows) != 2 || len(rows[1]) < 4 || rows[0][3] != "累计值" || rows[1][0] != "验收"+id || rows[1][3] != fmt.Sprint(tc.display) {
+			if err != nil || len(rows) != 2 || len(rows[1]) < 5 || rows[0][1] != "姓名" || rows[0][4] != "累计值" || rows[1][0] != "验收"+id || rows[1][4] != fmt.Sprint(tc.display) {
 				t.Fatalf("Excel for %+v: %v %v", tc, rows, err)
 			}
 			for _, filter := range []reporting.ArchiveFilter{{Student: "验收" + id, Page: 1, PageSize: 20}, {CaseID: id, Page: 1, PageSize: 1}} {

@@ -222,8 +222,10 @@ func classRecordValues(records []reporting.Record, code string, class reporting.
 
 func classRecordNames(records []reporting.Record, code string, class reporting.ReportClassIndicators) string {
 	type studentAbsences struct {
-		name  string
-		count int
+		name     string
+		count    int
+		hours    float64
+		hasHours bool
 	}
 	positions := make(map[string]int)
 	students := make([]studentAbsences, 0)
@@ -243,15 +245,44 @@ func classRecordNames(records []reporting.Record, code string, class reporting.R
 		} else {
 			identity = "number:" + identity
 		}
+		stepCount := 1
+		if code == "MORNING_ATTENDANCE" && record.Details.AbsenceCount != nil && *record.Details.AbsenceCount > 0 {
+			stepCount = *record.Details.AbsenceCount
+		}
+		var stepHours float64
+		hasHours := false
+		if code == "ATTENDANCE_RATE" && record.Details.AbsenceHours != nil && !math.IsNaN(*record.Details.AbsenceHours) && !math.IsInf(*record.Details.AbsenceHours, 0) {
+			stepHours = *record.Details.AbsenceHours
+			hasHours = true
+		}
 		if position, exists := positions[identity]; exists {
-			students[position].count++
+			students[position].count += stepCount
+			if hasHours {
+				students[position].hours += stepHours
+				students[position].hasHours = true
+			}
 		} else {
 			positions[identity] = len(students)
-			students = append(students, studentAbsences{name: wordPersonName(name), count: 1})
+			students = append(students, studentAbsences{
+				name:     wordPersonName(name),
+				count:    stepCount,
+				hours:    stepHours,
+				hasHours: hasHours,
+			})
 		}
 	}
 	names := make([]string, 0, len(students))
 	for _, student := range students {
+		if code == "ATTENDANCE_RATE" {
+			if student.hasHours && student.hours > 0 {
+				names = append(names, fmt.Sprintf("%s（%g）", student.name, student.hours))
+			} else if student.count > 1 {
+				names = append(names, fmt.Sprintf("%s（%d）", student.name, student.count))
+			} else {
+				names = append(names, student.name)
+			}
+			continue
+		}
 		if student.count > 1 {
 			names = append(names, fmt.Sprintf("%s（%d）", student.name, student.count))
 		} else {
@@ -431,23 +462,72 @@ func classRecordCount(records []reporting.Record, code string, class reporting.R
 	return count
 }
 
+func classDistinctStudentCount(records []reporting.Record, code string, class reporting.ReportClassIndicators) int {
+	seen := make(map[string]struct{})
+	for _, record := range records {
+		if record.TypeCode != code || !recordInReportClass(record, class) {
+			continue
+		}
+		identity := strings.TrimSpace(record.StudentNumber)
+		if identity != "" {
+			identity = "number:" + identity
+		} else if name := strings.TrimSpace(record.StudentName); name != "" {
+			identity = "name:" + name
+		} else {
+			continue
+		}
+		seen[identity] = struct{}{}
+	}
+	return len(seen)
+}
+
+func classExpectedStudentCount(content reporting.ReportVersionContent, class reporting.ReportClassIndicators) int {
+	if class.ExpectedStudentCount > 0 {
+		return class.ExpectedStudentCount
+	}
+	if class.AttendanceRate != nil && class.AttendanceRate.ExpectedStudentCount > 0 {
+		return class.AttendanceRate.ExpectedStudentCount
+	}
+	if content.Indicators != nil {
+		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
+		for _, item := range content.Indicators.Inputs.Classes {
+			if classOutputKey(item.ClassID, item.Grade, item.ClassName) == key && item.ExpectedStudentCount > 0 {
+				return item.ExpectedStudentCount
+			}
+		}
+	}
+	if class.MorningAttendance != nil && class.MorningAttendance.PlannedDayCount > 0 && class.MorningAttendance.ExpectedPersonTimes > 0 {
+		return class.MorningAttendance.ExpectedPersonTimes / class.MorningAttendance.PlannedDayCount
+	}
+	return class.ExpectedStudentCount
+}
+
 func morningWordLines(content reporting.ReportVersionContent, records []reporting.Record, teachers map[string]string) [][]string {
 	classes := reportWordClasses(content, records, "MORNING_ATTENDANCE")
 	labels := wordShortClassLabels(classes)
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "MORNING_ATTENDANCE")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
+		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
 		names := classRecordNames(records, "MORNING_ATTENDANCE", class)
 		absence := ""
 		if names == "" {
 			absence = "0"
 		}
-		values := []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], "", names, teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], absence, ""}
+		values := []string{class.Grade, labels[key], "", names, teachers[key], absence, ""}
 		if metricsAvailable && class.MorningAttendance != nil {
 			metric := class.MorningAttendance
-			values[2] = fmt.Sprintf("%d/%d", metric.ExpectedPersonTimes, metric.AttendedPersonTimes)
+			expected := classExpectedStudentCount(content, class)
+			absentStudents := classDistinctStudentCount(records, "MORNING_ATTENDANCE", class)
+			attended := expected - absentStudents
+			if attended < 0 {
+				attended = 0
+			}
+			values[2] = fmt.Sprintf("%d/%d", expected, attended)
 			values[5] = fmt.Sprint(metric.AbsencePersonTimes)
-			if metric.ExpectedPersonTimes > 0 {
+			if metric.Rate != nil {
+				values[6] = rate(metric.Rate)
+			} else if metric.ExpectedPersonTimes > 0 {
 				values[6] = fmt.Sprintf("%.2f%%", float64(metric.AttendedPersonTimes)*100/float64(metric.ExpectedPersonTimes))
 			} else {
 				values[6] = "不可计算"
@@ -464,12 +544,31 @@ func unattendedWordLines(content reporting.ReportVersionContent, records []repor
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "UNATTENDED_CLASSROOM")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
+		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
 		count := classRecordCount(records, "UNATTENDED_CLASSROOM", class)
 		if metricsAvailable && class.UnattendedClassroom != nil {
 			count = class.UnattendedClassroom.RawRecordCount
 		}
 		names, countText := classRecordNames(records, "UNATTENDED_CLASSROOM", class), fmt.Sprint(count)
-		lines = append(lines, []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], names, classRecordCourses(records, "UNATTENDED_CLASSROOM", class), teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], countText})
+		values := []string{class.Grade, labels[key], "", names, classRecordCourses(records, "UNATTENDED_CLASSROOM", class), teachers[key], countText, ""}
+		if metricsAvailable && (class.UnattendedClassroom != nil || classExpectedStudentCount(content, class) > 0) {
+			expected := classExpectedStudentCount(content, class)
+			violatingStudents := classDistinctStudentCount(records, "UNATTENDED_CLASSROOM", class)
+			if violatingStudents == 0 && class.UnattendedClassroom != nil && class.UnattendedClassroom.ViolatingStudentCount > 0 {
+				violatingStudents = class.UnattendedClassroom.ViolatingStudentCount
+			}
+			attended := expected - violatingStudents
+			if attended < 0 {
+				attended = 0
+			}
+			values[2] = fmt.Sprintf("%d/%d", expected, attended)
+			if expected > 0 {
+				values[7] = fmt.Sprintf("%.2f%%", float64(attended)*100/float64(expected))
+			} else {
+				values[7] = "不可计算"
+			}
+		}
+		lines = append(lines, values)
 	}
 	return lines
 }
@@ -480,12 +579,28 @@ func eveningWordLines(content reporting.ReportVersionContent, records []reportin
 	metricsAvailable := content.Indicators != nil && !outputSourceUnsubmitted(content, "EVENING_SELF_STUDY")
 	lines := make([][]string, 0, len(classes))
 	for _, class := range classes {
+		key := classOutputKey(class.ClassID, class.Grade, class.ClassName)
 		count := classRecordCount(records, "EVENING_SELF_STUDY", class)
 		if metricsAvailable && class.EveningSelfStudy != nil {
 			count = class.EveningSelfStudy.RawRecordCount
 		}
 		names, countText := classRecordNames(records, "EVENING_SELF_STUDY", class), fmt.Sprint(count)
-		lines = append(lines, []string{class.Grade, labels[classOutputKey(class.ClassID, class.Grade, class.ClassName)], names, teachers[classOutputKey(class.ClassID, class.Grade, class.ClassName)], countText})
+		values := []string{class.Grade, labels[key], "", names, teachers[key], countText, ""}
+		if metricsAvailable && (class.EveningSelfStudy != nil || classExpectedStudentCount(content, class) > 0) {
+			expected := classExpectedStudentCount(content, class)
+			absentStudents := classDistinctStudentCount(records, "EVENING_SELF_STUDY", class)
+			attended := expected - absentStudents
+			if attended < 0 {
+				attended = 0
+			}
+			values[2] = fmt.Sprintf("%d/%d", expected, attended)
+			if expected > 0 {
+				values[6] = fmt.Sprintf("%.2f%%", float64(attended)*100/float64(expected))
+			} else {
+				values[6] = "不可计算"
+			}
+		}
+		lines = append(lines, values)
 	}
 	return lines
 }
@@ -551,10 +666,10 @@ func outputTypeLayout(code string) (string, []string) {
 			return item.title, []string{"年级", "班级", "应到/实到", "缺到人员", "班主任", "缺勤总次数", "出勤率"}
 		}
 		if code == "UNATTENDED_CLASSROOM" {
-			return item.title, []string{"年级", "班级", "违纪学生", "课程", "班主任", "违规次数"}
+			return item.title, []string{"年级", "班级", "应到/实到", "违纪学生", "课程", "班主任", "违规次数", "到课率"}
 		}
 		if code == "EVENING_SELF_STUDY" {
-			return item.title, []string{"年级", "班级", "缺勤学生", "班主任", "缺勤次数"}
+			return item.title, []string{"年级", "班级", "应到/实到", "缺勤学生", "班主任", "缺勤次数", "出勤率"}
 		}
 		headings := make([]string, 0, len(item.columns))
 		for _, column := range wordRecordColumns(item, nil) {
@@ -844,7 +959,35 @@ func wordRecordLines(records []reporting.Record, columns []column) [][]string {
 	return lines
 }
 
+const wordPageBreakXML = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`
+
+func spacedBannerTitle(title string) string {
+	runes := []rune(strings.TrimSpace(title))
+	if len(runes) <= 1 {
+		return string(runes)
+	}
+	parts := make([]string, len(runes))
+	for i, r := range runes {
+		parts[i] = string(r)
+	}
+	return strings.Join(parts, " ")
+}
+
+func bannerHeaderRow(title string, colSpan, totalWidth int) string {
+	return fmt.Sprintf(
+		`<w:tr><w:trPr><w:trHeight w:val="620" w:hRule="atLeast"/><w:tblHeader/><w:cantSplit/></w:trPr>`+
+			`<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:gridSpan w:val="%d"/><w:vAlign w:val="center"/></w:tcPr>`+
+			`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="STXinwei" w:eastAsia="华文新魏"/><w:sz w:val="38"/></w:rPr>`+
+			`<w:t xml:space="preserve">%s</w:t></w:r></w:p></w:tc></w:tr>`,
+		totalWidth, colSpan, xmlText(spacedBannerTitle(title)),
+	)
+}
+
 func renderWordTablePages(document *strings.Builder, title, code string, columns []column, lines [][]string, grouped bool, layout wordLayout) {
+	renderWordTable(document, "", code, columns, lines, grouped, layout)
+}
+
+func renderWordTable(document *strings.Builder, bannerTitle, code string, columns []column, lines [][]string, grouped bool, layout wordLayout) {
 	widths := wordColumnWidths(columns, grouped && wordClassCellsShort(lines, columns))
 	tableWidth := layout.width
 	if tableWidth <= 0 {
@@ -858,45 +1001,40 @@ func renderWordTablePages(document *strings.Builder, title, code string, columns
 		}
 		widths[len(widths)-1] += remaining
 	}
-	pages := paginateWordRows(lines, widths, columns, layout)
-	for pageIndex, page := range pages {
-		if pageIndex > 0 {
-			document.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
-			if title != "" {
-				document.WriteString(attachmentTitle(title+"（续）", code))
-			}
-		}
-		var grid strings.Builder
-		for _, width := range widths {
-			grid.WriteString(fmt.Sprintf(`<w:gridCol w:w="%d"/>`, width))
-		}
-		document.WriteString(fmt.Sprintf(`<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders></w:tblPr><w:tblGrid>%s</w:tblGrid>`, tableWidth, grid.String()))
-		headings := make([]string, 0, len(columns))
-		for _, item := range columns {
-			headings = append(headings, item.title)
-		}
-		hygiene := code == "DORMITORY_HYGIENE" || code == "PUBLIC_DORMITORY_HYGIENE" || code == "CLASSROOM_HYGIENE"
-		document.WriteString(row(headings, widths, "", true, hygiene, 600))
-		for index, line := range page.lines {
-			values := append([]string(nil), line...)
-			if len(values) > 0 && !strings.HasPrefix(values[0], "本周无") && !strings.HasPrefix(values[0], "暂无已确认数据") {
-				for columnIndex, definition := range columns {
-					if values[columnIndex] == "" && (definition.title == "缺课同学" || definition.title == "课程" || definition.title == "缺到人员" || definition.title == "违纪学生" || definition.title == "缺勤学生") {
-						values[columnIndex] = "无"
-					}
-				}
-			}
-			gradeMerge := ""
-			if grouped && values[1] != "" {
-				gradeMerge = "restart"
-				if index > 0 && page.lines[index-1][0] == line[0] {
-					gradeMerge = "continue"
-				}
-			}
-			document.WriteString(row(values, widths, gradeMerge, false, hygiene, page.rowHeights[index]))
-		}
-		document.WriteString(`</w:tbl>`)
+	rowHeights := wordNaturalRowHeights(lines, widths, columns)
+	var grid strings.Builder
+	for _, width := range widths {
+		grid.WriteString(fmt.Sprintf(`<w:gridCol w:w="%d"/>`, width))
 	}
+	document.WriteString(fmt.Sprintf(`<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders></w:tblPr><w:tblGrid>%s</w:tblGrid>`, tableWidth, grid.String()))
+	if strings.TrimSpace(bannerTitle) != "" {
+		document.WriteString(bannerHeaderRow(bannerTitle, len(columns), tableWidth))
+	}
+	headings := make([]string, 0, len(columns))
+	for _, item := range columns {
+		headings = append(headings, item.title)
+	}
+	hygiene := code == "DORMITORY_HYGIENE" || code == "PUBLIC_DORMITORY_HYGIENE" || code == "CLASSROOM_HYGIENE"
+	document.WriteString(row(headings, widths, "", true, hygiene, 600))
+	for index, line := range lines {
+		values := append([]string(nil), line...)
+		if len(values) > 0 && !strings.HasPrefix(values[0], "本周无") && !strings.HasPrefix(values[0], "暂无已确认数据") {
+			for columnIndex, definition := range columns {
+				if values[columnIndex] == "" && (definition.title == "缺课同学" || definition.title == "课程" || definition.title == "缺到人员" || definition.title == "违纪学生" || definition.title == "缺勤学生") {
+					values[columnIndex] = "无"
+				}
+			}
+		}
+		gradeMerge := ""
+		if grouped && values[1] != "" {
+			gradeMerge = "restart"
+			if index > 0 && lines[index-1][0] == line[0] {
+				gradeMerge = "continue"
+			}
+		}
+		document.WriteString(row(values, widths, gradeMerge, false, hygiene, rowHeights[index]))
+	}
+	document.WriteString(`</w:tbl>`)
 }
 
 func dormitoryWordTables(document *strings.Builder, content reporting.ReportVersionContent, records []reporting.Record, item reportType, teachers map[string]string, layout wordLayout) {
@@ -930,11 +1068,8 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 		if len(members) == 0 {
 			continue
 		}
-		title := group.title
-		if layout.titled {
-			document.WriteString(attachmentTitle(title, item.code))
-		} else {
-			title = ""
+		if written {
+			document.WriteString(wordPageBreakXML)
 		}
 		lines := wordRecordLines(members, group.columns)
 		if group.result == inspection.HygieneExcellent {
@@ -949,7 +1084,7 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 				lines = append(lines, line)
 			}
 		}
-		renderWordTablePages(document, title, item.code, group.columns, lines, false, layout)
+		renderWordTable(document, group.title, item.code, group.columns, lines, false, layout)
 		written = true
 	}
 	var other []reporting.Record
@@ -959,21 +1094,18 @@ func dormitoryWordTables(document *strings.Builder, content reporting.ReportVers
 		}
 	}
 	if len(other) > 0 {
-		columns := wordRecordColumns(item, teachers)
-		title := "其他宿舍检查记录"
-		if layout.titled {
-			document.WriteString(attachmentTitle(title, item.code))
-		} else {
-			title = ""
+		if written {
+			document.WriteString(wordPageBreakXML)
 		}
-		renderWordTablePages(document, title, item.code, columns, wordRecordLines(other, columns), false, layout)
+		columns := wordRecordColumns(item, teachers)
+		renderWordTable(document, "其他宿舍检查记录", item.code, columns, wordRecordLines(other, columns), false, layout)
 		written = true
 	}
 	if !written {
 		columns := wordRecordColumns(item, teachers)
 		empty := make([]string, len(columns))
 		empty[0] = emptyWordOutputText(content, item.code)
-		renderWordTablePages(document, item.title, item.code, columns, [][]string{empty}, false, layout)
+		renderWordTable(document, "", item.code, columns, [][]string{empty}, false, layout)
 	}
 }
 
@@ -990,11 +1122,11 @@ func writeReportTable(document *strings.Builder, content reporting.ReportVersion
 		lines = morningWordLines(content, records, teachers)
 		grouped = true
 	} else if item.code == "UNATTENDED_CLASSROOM" {
-		columns = []column{{title: "年级"}, {title: "班级"}, {title: "违纪学生"}, {title: "课程"}, {title: "班主任"}, {title: "违规次数"}}
+		columns = []column{{title: "年级"}, {title: "班级"}, {title: "应到/实到"}, {title: "违纪学生"}, {title: "课程"}, {title: "班主任"}, {title: "违规次数"}, {title: "到课率"}}
 		lines = unattendedWordLines(content, records, teachers)
 		grouped = true
 	} else if item.code == "EVENING_SELF_STUDY" {
-		columns = []column{{title: "年级"}, {title: "班级"}, {title: "缺勤学生"}, {title: "班主任"}, {title: "缺勤次数"}}
+		columns = []column{{title: "年级"}, {title: "班级"}, {title: "应到/实到"}, {title: "缺勤学生"}, {title: "班主任"}, {title: "缺勤次数"}, {title: "出勤率"}}
 		lines = eveningWordLines(content, records, teachers)
 		grouped = true
 	} else {

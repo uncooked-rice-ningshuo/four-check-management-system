@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { App, Button, Input, Modal, Space, Tag } from "antd";
-import { ProTable, type ProColumns } from "@ant-design/pro-components";
+import {
+  ProTable,
+  type ProColumns,
+  type ProFormInstance,
+} from "@ant-design/pro-components";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../app/providers/authContext";
 import { useAttendancePermissions } from "../../features/attendance/hooks/useAttendancePermissions";
@@ -14,6 +18,7 @@ import {
   useStudentAccounts,
 } from "../../features/student-accounts/hooks/useStudentAccounts";
 import type {
+  StudentAccountClassOption,
   StudentAccountFilter,
   StudentAccountRow,
 } from "../../entities/student-account/model/studentAccount";
@@ -37,6 +42,9 @@ export function StudentAccountsPage() {
     page: 1,
     pageSize: 20,
   });
+  const formRef = useRef<ProFormInstance | undefined>(undefined);
+  const [selectedGradeId, setSelectedGradeId] = useState<string | undefined>();
+  const [selectedMajorId, setSelectedMajorId] = useState<string | undefined>();
   const [selected, setSelected] = useState<StudentAccountRow[]>([]);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [reason, setReason] = useState("");
@@ -97,6 +105,37 @@ export function StudentAccountsPage() {
   };
   const choices = (values: { id: string; name: string }[] | undefined) =>
     (values ?? []).map((item) => ({ label: item.name, value: item.id }));
+  const formatClassLabel = (item: StudentAccountClassOption) => {
+    if (!item.grade) return item.name;
+    const gradeLabel = item.grade.endsWith("级")
+      ? item.grade
+      : `${item.grade}级`;
+    return `${item.name}（${gradeLabel}）`;
+  };
+  const availableMajors = (options.data?.majors ?? []).filter((item) => {
+    if (!selectedGradeId) return true;
+    if (Array.isArray(item.gradeIds)) {
+      return item.gradeIds.includes(selectedGradeId);
+    }
+    return true;
+  });
+  const availableClasses = (options.data?.classes ?? []).filter((item) => {
+    if (selectedGradeId && item.gradeId && item.gradeId !== selectedGradeId) {
+      return false;
+    }
+    if (
+      selectedMajorId &&
+      (item.gradeId || item.majorId) &&
+      item.majorId !== selectedMajorId
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const classChoices = availableClasses.map((item) => ({
+    label: formatClassLabel(item),
+    value: item.id,
+  }));
   const columns: ProColumns<StudentAccountRow>[] = [
     { title: "学号", dataIndex: "studentNo" },
     { title: "姓名", dataIndex: "name" },
@@ -109,6 +148,9 @@ export function StudentAccountsPage() {
       fieldProps: {
         options: choices(options.data?.grades),
         loading: options.isPending,
+        allowClear: true,
+        showSearch: true,
+        optionFilterProp: "label",
       },
     },
     { title: "专业", dataIndex: "major", search: false },
@@ -118,8 +160,11 @@ export function StudentAccountsPage() {
       hideInTable: true,
       valueType: "select",
       fieldProps: {
-        options: choices(options.data?.majors),
+        options: choices(availableMajors),
         loading: options.isPending,
+        allowClear: true,
+        showSearch: true,
+        optionFilterProp: "label",
       },
     },
     { title: "班级", dataIndex: "class", search: false },
@@ -129,8 +174,11 @@ export function StudentAccountsPage() {
       hideInTable: true,
       valueType: "select",
       fieldProps: {
-        options: choices(options.data?.classes),
+        options: classChoices,
         loading: options.isPending,
+        allowClear: true,
+        showSearch: true,
+        optionFilterProp: "label",
       },
     },
     {
@@ -239,16 +287,63 @@ export function StudentAccountsPage() {
       {!records.isError && (
         <ProTable<StudentAccountRow>
           rowKey="studentId"
+          formRef={formRef}
           columns={columns}
           dataSource={records.data?.items}
           loading={records.isPending}
           search={{ labelWidth: "auto" }}
+          form={{
+            onValuesChange: (changed, all) => {
+              if (!("gradeId" in changed) && !("majorId" in changed)) return;
+              const nextGradeId = all.gradeId as string | undefined;
+              let nextMajorId = all.majorId as string | undefined;
+              const nextClassId = all.classId as string | undefined;
+              const patch: Record<string, undefined> = {};
+
+              if ("gradeId" in changed && nextMajorId && nextGradeId) {
+                const major = (options.data?.majors ?? []).find(
+                  (item) => item.id === nextMajorId,
+                );
+                if (
+                  major &&
+                  Array.isArray(major.gradeIds) &&
+                  !major.gradeIds.includes(nextGradeId)
+                ) {
+                  nextMajorId = undefined;
+                  patch.majorId = undefined;
+                }
+              }
+
+              if (nextClassId) {
+                const cls = (options.data?.classes ?? []).find(
+                  (item) => item.id === nextClassId,
+                );
+                const gradeMismatch =
+                  nextGradeId && cls?.gradeId && cls.gradeId !== nextGradeId;
+                const majorMismatch =
+                  nextMajorId &&
+                  (cls?.gradeId || cls?.majorId) &&
+                  cls.majorId !== nextMajorId;
+                if (gradeMismatch || majorMismatch) {
+                  patch.classId = undefined;
+                }
+              }
+
+              if (Object.keys(patch).length > 0) {
+                formRef.current?.setFieldsValue(patch);
+              }
+              setSelectedGradeId(nextGradeId);
+              setSelectedMajorId(nextMajorId);
+            },
+          }}
           onSubmit={(values) => {
             setSelected([]);
             setFilter({ page: 1, pageSize: filter.pageSize, ...values });
           }}
           onReset={() => {
             setSelected([]);
+            setSelectedGradeId(undefined);
+            setSelectedMajorId(undefined);
             setFilter({ page: 1, pageSize: filter.pageSize });
           }}
           pagination={{

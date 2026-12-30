@@ -4,11 +4,12 @@ import { Alert, Button, Modal, Radio, Select, Space, Typography, message } from 
 import { FileExcelOutlined, FileWordOutlined } from '@ant-design/icons'
 import type { ReportVersion } from '../../../entities/reporting/model/reporting'
 import { reportOutputApi, type ReportOutputSelection } from '../../../shared/api/reportOutputApi'
+import { reportOutputFileName } from '../model/reportNumber'
 import { displayReportInspectionTypeName } from './ReportRecordTable'
 
 const supported = new Set(['ATTENDANCE_RATE', 'UNATTENDED_CLASSROOM', 'MORNING_ATTENDANCE', 'EVENING_SELF_STUDY', 'DORMITORY_HYGIENE', 'PUBLIC_DORMITORY_HYGIENE', 'LATE_RETURN', 'CLASSROOM_HYGIENE'])
 
-export function ReportOutputPanel({ version, semesterId, weekId, canOutput = false }: { version: ReportVersion; semesterId: string; weekId: string; canOutput?: boolean }) {
+export function ReportOutputPanel({ version, semesterId, weekId, canOutput = false, finalized = false }: { version: ReportVersion; semesterId: string; weekId: string; canOutput?: boolean; finalized?: boolean }) {
   const [messageApi, contextHolder] = message.useMessage()
   const [activeFormat, setActiveFormat] = useState<'WORD' | 'EXCEL' | null>(null)
   const [selection, setSelection] = useState<ReportOutputSelection | null>(null)
@@ -28,7 +29,7 @@ export function ReportOutputPanel({ version, semesterId, weekId, canOutput = fal
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = `通报-V${version.versionNo}.${input.format === 'WORD' ? 'docx' : 'xlsx'}`
+      anchor.download = reportOutputFileName(version.content.period.weekNo, finalized, input.format)
       document.body.append(anchor)
       anchor.click()
       anchor.remove()

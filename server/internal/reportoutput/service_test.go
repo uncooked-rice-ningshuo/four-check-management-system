@@ -361,3 +361,44 @@ func TestOfficeMemberCanDownloadFinalizedFileWithOutputPermission(t *testing.T) 
 		t.Fatal("file output changed report status")
 	}
 }
+
+func TestReportOutputFileNameUsesWeekAndStage(t *testing.T) {
+	cases := []struct {
+		weekNo    int
+		finalized bool
+		format    string
+		want      string
+	}{
+		{8, false, "WORD", "第八周日常管理通报（草稿）.docx"},
+		{12, true, "WORD", "第十二周日常管理通报（定稿）.docx"},
+		{8, false, "EXCEL", "第八周日常管理通报（草稿）.xlsx"},
+		{12, true, "EXCEL", "第十二周日常管理通报（定稿）.xlsx"},
+		{0, true, "WORD", "日常管理通报（定稿）.docx"},
+	}
+	for _, tc := range cases {
+		if got := ReportOutputFileName(tc.weekNo, tc.finalized, tc.format); got != tc.want {
+			t.Fatalf("ReportOutputFileName(%d, %v, %q)=%q, want %q", tc.weekNo, tc.finalized, tc.format, got, tc.want)
+		}
+	}
+}
+
+func TestGenerateDownloadFileNameTracksDraftAndFinalizedVersions(t *testing.T) {
+	period := reporting.PeriodOption{SemesterID: "10000000-0000-0000-0000-000000000001", WeekID: "10000000-0000-0000-0000-000000000002", SemesterName: "示例学期", WeekNo: 11}
+	v1 := reporting.ReportVersion{ID: "v1", VersionNo: 1, Content: reporting.ReportVersionContent{Period: period, Rows: []reporting.ReportCountRow{{InspectionTypeCode: "LATE_RETURN"}}}}
+	v2 := reporting.ReportVersion{ID: "v2", VersionNo: 2, Content: reporting.ReportVersionContent{Period: period, Rows: []reporting.ReportCountRow{{InspectionTypeCode: "LATE_RETURN"}}}}
+	workflow := reporting.ReportWorkflow{
+		Report:   &reporting.ReportState{Status: reporting.ReportStatusDraft, VersionNo: 2},
+		Versions: []reporting.ReportVersion{v1, v2},
+		Reviews:  []reporting.ReportReview{{VersionNo: 1, Action: reporting.ReportActionFinalized}},
+	}
+	repo := &outputRepositoryStub{settings: Settings{Version: 1}, weekDate: WeekDate{IssueDate: "2026-11-15"}}
+	service := NewService(repo, &outputFilesStub{}, outputPermissionsStub{[]permission.EffectivePermission{{Action: permission.ActionReportFileOutput, Effect: permission.EffectAllow}}}, outputWorkflowStub{workflow})
+	outV1, _, err := service.GenerateDownload(context.Background(), "actor", GenerateInput{SemesterID: period.SemesterID, WeekID: period.WeekID, VersionNo: 1, Format: "WORD", TypeCodes: []string{"LATE_RETURN"}, Combined: true, SettingsVersion: 1}, audit.Metadata{})
+	if err != nil || outV1.FileName != "第十一周日常管理通报（定稿）.docx" {
+		t.Fatalf("v1 output=%+v err=%v", outV1, err)
+	}
+	outV2, _, err := service.GenerateDownload(context.Background(), "actor", GenerateInput{SemesterID: period.SemesterID, WeekID: period.WeekID, VersionNo: 2, Format: "EXCEL", TypeCodes: []string{"LATE_RETURN"}, Combined: true, SettingsVersion: 1}, audit.Metadata{})
+	if err != nil || outV2.FileName != "第十一周日常管理通报（草稿）.xlsx" {
+		t.Fatalf("v2 output=%+v err=%v", outV2, err)
+	}
+}

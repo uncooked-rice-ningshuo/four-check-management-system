@@ -212,6 +212,40 @@ func TestWordAbsenceNamesShowRepeatedCountInFourTypes(t *testing.T) {
 	}
 }
 
+func TestWordAttendanceNamesShowHoursWhileOtherTablesShowCounts(t *testing.T) {
+	twoHours := 2.0
+	attendanceRecords := []reporting.Record{
+		{TypeCode: "ATTENDANCE_RATE", Grade: "2024级", ClassName: "计五", StudentName: "李明", StudentNumber: "001", CurrentCourseName: "AI 软件工程", Details: reporting.RecordDetails{AbsenceHours: &twoHours}},
+		{TypeCode: "ATTENDANCE_RATE", Grade: "2024级", ClassName: "计五", StudentName: "李明", StudentNumber: "001", CurrentCourseName: "C 语言课程设计", Details: reporting.RecordDetails{AbsenceHours: &twoHours}},
+		{TypeCode: "ATTENDANCE_RATE", Grade: "2024级", ClassName: "计五", StudentName: "李明", StudentNumber: "001", CurrentCourseName: "Android 安全", Details: reporting.RecordDetails{AbsenceHours: &twoHours}},
+		{TypeCode: "ATTENDANCE_RATE", Grade: "2024级", ClassName: "计五", StudentName: "伍思睿", StudentNumber: "002", CurrentCourseName: "AI 软件工程", Details: reporting.RecordDetails{AbsenceHours: &twoHours}},
+	}
+	data, err := RenderWord(reporting.ReportVersionContent{}, attendanceRecords, []string{"ATTENDANCE_RATE"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := wordDocumentForTest(t, data)
+	row := wordRowForClass(t, document, "计五")
+	if row[3] != "李　明（6）、伍思睿（2）" || row[6] != "8" {
+		t.Fatalf("attendance row=%v, want 缺课同学=李　明（6）、伍思睿（2） 缺课总课时=8", row)
+	}
+
+	countTwo := 2
+	morningRecords := []reporting.Record{
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2024级", ClassName: "计五", StudentName: "张三", StudentNumber: "001", Details: reporting.RecordDetails{AbsenceCount: &countTwo}},
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2024级", ClassName: "计五", StudentName: "张三", StudentNumber: "001"},
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2024级", ClassName: "计五", StudentName: "李四", StudentNumber: "002"},
+	}
+	morningData, err := RenderWord(reporting.ReportVersionContent{}, morningRecords, []string{"MORNING_ATTENDANCE"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	morningRow := wordRowForClass(t, wordDocumentForTest(t, morningData), "计五")
+	if morningRow[3] != "张　三（3）、李　四" {
+		t.Fatalf("morning row=%v, want 缺到人员=张　三（3）、李　四", morningRow)
+	}
+}
+
 func TestWordKeepsSameNamedClassesSeparate(t *testing.T) {
 	content := reporting.ReportVersionContent{Period: reporting.PeriodOption{SemesterName: "示例学期", WeekNo: 8}, Indicators: &reporting.ReportIndicators{Classes: []reporting.ReportClassIndicators{
 		{ClassID: "class-a", Grade: "2026级", ClassName: "一班", MajorName: "软件工程"},
@@ -357,20 +391,49 @@ func TestWordMorningWithoutIndicatorsGroupsStudentsByClass(t *testing.T) {
 }
 
 func TestWordMorningUsesFrozenAttendanceCountsAndRate(t *testing.T) {
-	content := reporting.ReportVersionContent{Indicators: &reporting.ReportIndicators{Classes: []reporting.ReportClassIndicators{{Grade: "2026级", ClassName: "一班", ReportIndicatorValues: reporting.ReportIndicatorValues{MorningAttendance: &reporting.ReportMorningAttendanceMetric{ExpectedPersonTimes: 20, AttendedPersonTimes: 17, AbsencePersonTimes: 3}}}}}}
-	data, err := RenderWord(content, nil, []string{"MORNING_ATTENDANCE"}, "", false)
+	rateVal := 85.0
+	perfect := 100.0
+	content := reporting.ReportVersionContent{Indicators: &reporting.ReportIndicators{Classes: []reporting.ReportClassIndicators{
+		{
+			Grade: "2026级", ClassName: "一班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 30,
+				MorningAttendance: &reporting.ReportMorningAttendanceMetric{
+					PlannedDayCount: 5, ExpectedPersonTimes: 150, AttendedPersonTimes: 147, AbsencePersonTimes: 3, Rate: &rateVal,
+				},
+			},
+		},
+		{
+			Grade: "2026级", ClassName: "二班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 28,
+				MorningAttendance: &reporting.ReportMorningAttendanceMetric{
+					PlannedDayCount: 3, ExpectedPersonTimes: 84, AttendedPersonTimes: 84, AbsencePersonTimes: 0, Rate: &perfect,
+				},
+			},
+		},
+	}}}
+	records := []reporting.Record{
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001"},
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001"},
+		{TypeCode: "MORNING_ATTENDANCE", Grade: "2026级", ClassName: "一班", StudentName: "学生乙", StudentNumber: "002"},
+	}
+	data, err := RenderWord(content, records, []string{"MORNING_ATTENDANCE"}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	for _, value := range []string{"20/17", "3", "85.00%"} {
-		if !strings.Contains(document, ">"+value+"<") {
-			t.Fatalf("morning Word missing frozen value %s", value)
-		}
+	row1 := wordRowForClass(t, document, "一班")
+	if row1[2] != "30/28" || row1[5] != "3" || row1[6] != "85.00%" {
+		t.Fatalf("morning row1=%v, want 应到/实到=30/28 缺勤总次数=3 出勤率=85.00%%", row1)
+	}
+	row2 := wordRowForClass(t, document, "二班")
+	if row2[2] != "28/28" || row2[5] != "0" || row2[6] != "100.00%" {
+		t.Fatalf("morning row2=%v, want 应到/实到=28/28 缺勤总次数=0 出勤率=100.00%%", row2)
 	}
 }
 
-func TestWordUnattendedGroupsByClassWithoutInventingAttendanceRate(t *testing.T) {
+func TestWordUnattendedGroupsByClass(t *testing.T) {
 	records := []reporting.Record{
 		{TypeCode: "UNATTENDED_CLASSROOM", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001", CurrentCourseName: "课程甲"},
 		{TypeCode: "UNATTENDED_CLASSROOM", Grade: "2026级", ClassName: "一班", StudentName: "学生乙", StudentNumber: "002", CurrentCourseName: "课程乙"},
@@ -380,8 +443,66 @@ func TestWordUnattendedGroupsByClassWithoutInventingAttendanceRate(t *testing.T)
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	if !strings.Contains(document, "学生甲、学生乙") || strings.Count(document, "<w:tr>") != 2 || strings.Contains(document, "到课率") {
-		t.Fatal("unattended Word must use class rows without attendance metrics")
+	if !strings.Contains(document, "应到/实到") || !strings.Contains(document, "到课率") || !strings.Contains(document, "学生甲、学生乙") || strings.Count(document, "<w:tr>") != 2 {
+		t.Fatal("unattended Word must retain class rows with attendance columns and leave counts blank without indicators")
+	}
+	row := wordRowForClass(t, document, "一班")
+	if len(row) != 8 || row[2] != "" || row[3] != "学生甲、学生乙" || row[4] != "课程甲、课程乙" || row[6] != "2" || row[7] != "" {
+		t.Fatalf("unattended row without indicators=%v", row)
+	}
+}
+
+func TestWordUnattendedUsesExpectedCountAndAttendanceRate(t *testing.T) {
+	content := reporting.ReportVersionContent{Indicators: &reporting.ReportIndicators{Classes: []reporting.ReportClassIndicators{
+		{
+			Grade: "2026级", ClassName: "一班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 30,
+				UnattendedClassroom: &reporting.ReportUnattendedMetric{
+					RawRecordCount: 3, ViolationCount: 3, ViolationPersonTimeCount: 3, ViolatingStudentCount: 2,
+				},
+			},
+		},
+		{
+			Grade: "2026级", ClassName: "二班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 25,
+				UnattendedClassroom: &reporting.ReportUnattendedMetric{
+					RawRecordCount: 0, ViolationCount: 0, ViolationPersonTimeCount: 0, ViolatingStudentCount: 0,
+				},
+			},
+		},
+		{
+			Grade: "2026级", ClassName: "三班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 0,
+				UnattendedClassroom: &reporting.ReportUnattendedMetric{
+					RawRecordCount: 0, ViolationCount: 0, ViolationPersonTimeCount: 0, ViolatingStudentCount: 0,
+				},
+			},
+		},
+	}}}
+	records := []reporting.Record{
+		{TypeCode: "UNATTENDED_CLASSROOM", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001", CurrentCourseName: "课程甲"},
+		{TypeCode: "UNATTENDED_CLASSROOM", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001", CurrentCourseName: "课程甲"},
+		{TypeCode: "UNATTENDED_CLASSROOM", Grade: "2026级", ClassName: "一班", StudentName: "学生乙", StudentNumber: "002", CurrentCourseName: "课程乙"},
+	}
+	data, err := RenderWord(content, records, []string{"UNATTENDED_CLASSROOM"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := wordDocumentForTest(t, data)
+	row1 := wordRowForClass(t, document, "一班")
+	if row1[2] != "30/28" || row1[3] != "学生甲（2）、学生乙" || row1[4] != "课程甲、课程乙" || row1[6] != "3" || row1[7] != "93.33%" {
+		t.Fatalf("unattended row1=%v, want 30/28, 学生甲（2）、学生乙, 课程甲、课程乙, 3, 93.33%%", row1)
+	}
+	row2 := wordRowForClass(t, document, "二班")
+	if row2[2] != "25/25" || row2[3] != "无" || row2[4] != "无" || row2[6] != "0" || row2[7] != "100.00%" {
+		t.Fatalf("unattended row2=%v, want 25/25, 无, 无, 0, 100.00%%", row2)
+	}
+	row3 := wordRowForClass(t, document, "三班")
+	if row3[2] != "0/0" || row3[7] != "不可计算" {
+		t.Fatalf("unattended row3=%v, want 0/0, 不可计算", row3)
 	}
 }
 
@@ -395,8 +516,56 @@ func TestWordEveningSelfStudyGroupsStudentsByClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	if !strings.Contains(document, "学生甲、学生乙") || strings.Count(document, "<w:tr>") != 2 || strings.Contains(document, "到课率") {
-		t.Fatal("evening self-study Word must use class rows without invented attendance rates")
+	if !strings.Contains(document, "应到/实到") || !strings.Contains(document, "出勤率") || !strings.Contains(document, "学生甲、学生乙") || strings.Count(document, "<w:tr>") != 2 {
+		t.Fatal("evening self-study Word must retain class rows with attendance columns and leave counts blank without indicators")
+	}
+}
+
+func TestWordEveningSelfStudyUsesExpectedCountAndAttendanceRate(t *testing.T) {
+	content := reporting.ReportVersionContent{Indicators: &reporting.ReportIndicators{Classes: []reporting.ReportClassIndicators{
+		{
+			Grade: "2026级", ClassName: "一班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 30,
+				EveningSelfStudy:     &reporting.ReportCountMetric{RawRecordCount: 3, Count: 3},
+			},
+		},
+		{
+			Grade: "2026级", ClassName: "二班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 25,
+				EveningSelfStudy:     &reporting.ReportCountMetric{RawRecordCount: 0, Count: 0},
+			},
+		},
+		{
+			Grade: "2026级", ClassName: "三班",
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 0,
+				EveningSelfStudy:     &reporting.ReportCountMetric{RawRecordCount: 0, Count: 0},
+			},
+		},
+	}}}
+	records := []reporting.Record{
+		{TypeCode: "EVENING_SELF_STUDY", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001"},
+		{TypeCode: "EVENING_SELF_STUDY", Grade: "2026级", ClassName: "一班", StudentName: "学生甲", StudentNumber: "001"},
+		{TypeCode: "EVENING_SELF_STUDY", Grade: "2026级", ClassName: "一班", StudentName: "学生乙", StudentNumber: "002"},
+	}
+	data, err := RenderWord(content, records, []string{"EVENING_SELF_STUDY"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := wordDocumentForTest(t, data)
+	row1 := wordRowForClass(t, document, "一班")
+	if row1[2] != "30/28" || row1[3] != "学生甲（2）、学生乙" || row1[5] != "3" || row1[6] != "93.33%" {
+		t.Fatalf("evening row1=%v, want 30/28, 学生甲（2）、学生乙, 3, 93.33%%", row1)
+	}
+	row2 := wordRowForClass(t, document, "二班")
+	if row2[2] != "25/25" || row2[3] != "无" || row2[5] != "0" || row2[6] != "100.00%" {
+		t.Fatalf("evening row2=%v, want 25/25, 无, 0, 100.00%%", row2)
+	}
+	row3 := wordRowForClass(t, document, "三班")
+	if row3[2] != "0/0" || row3[6] != "不可计算" {
+		t.Fatalf("evening row3=%v, want 0/0, 不可计算", row3)
 	}
 }
 
@@ -497,8 +666,14 @@ func TestWordDormitorySeparatesExcellentRoomsFromUnqualifiedDetails(t *testing.T
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	if !strings.Contains(document, "优秀寝室") || !strings.Contains(document, "不合格寝室") || strings.Count(document, "<w:tbl>") != 2 {
-		t.Fatal("dormitory Word must show separate excellent and unqualified tables")
+	if !strings.Contains(document, "优 秀 寝 室") || !strings.Contains(document, "不 合 格 寝 室") || strings.Count(document, "<w:tbl>") != 2 {
+		t.Fatal("dormitory Word must show separate excellent and unqualified tables with banner headers")
+	}
+	if !strings.Contains(document, `<w:gridSpan w:val="8"/>`) || !strings.Contains(document, `<w:gridSpan w:val="6"/>`) {
+		t.Fatal("dormitory banner header rows must span their full table column count")
+	}
+	if !strings.Contains(document, "</w:tbl>"+wordPageBreakXML+"<w:tbl>") {
+		t.Fatal("excellent and unqualified dormitory subtables must be separated by a page break")
 	}
 	if strings.Index(document, "优秀寝室甲") > strings.Index(document, "不合格寝室乙") {
 		t.Fatal("excellent dormitories must appear before unqualified dormitories")
@@ -542,8 +717,8 @@ func TestWordExcellentDormitoryPairsTwoRoomsPerRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := wordDocumentForTest(t, data)
-	if strings.Count(document, "<w:tr>") != 3 || strings.Count(document, ">寝室号<") != 2 {
-		t.Fatal("excellent dormitory Word must use paired eight-column rows and retain odd final room")
+	if strings.Count(document, "<w:tr>") != 4 || strings.Count(document, ">寝室号<") != 2 || !strings.Contains(document, "优 秀 寝 室") {
+		t.Fatal("excellent dormitory Word must include a banner row plus paired eight-column rows and retain odd final room")
 	}
 	for _, dormitory := range []string{"优秀寝室甲", "优秀寝室乙", "优秀寝室丙"} {
 		if !strings.Contains(document, dormitory) {
@@ -883,8 +1058,8 @@ func TestWordAttachmentColumnsUseAvailableFrozenFields(t *testing.T) {
 		"PUBLIC_DORMITORY_HYGIENE": {"日期", "责任寝室", "情况", "责任班级", "备注"},
 		"LATE_RETURN":              {"年级", "日期", "班级", "寝室号", "晚归人员", "班主任", "备注"},
 		"MORNING_ATTENDANCE":       {"年级", "班级", "应到/实到", "缺到人员", "班主任", "缺勤总次数", "出勤率"},
-		"UNATTENDED_CLASSROOM":     {"年级", "班级", "违纪学生", "课程", "班主任", "违规次数"},
-		"EVENING_SELF_STUDY":       {"年级", "班级", "缺勤学生", "班主任", "缺勤次数"},
+		"UNATTENDED_CLASSROOM":     {"年级", "班级", "应到/实到", "违纪学生", "课程", "班主任", "违规次数", "到课率"},
+		"EVENING_SELF_STUDY":       {"年级", "班级", "应到/实到", "缺勤学生", "班主任", "缺勤次数", "出勤率"},
 	}
 	for code, want := range cases {
 		_, got := outputTypeLayout(code)

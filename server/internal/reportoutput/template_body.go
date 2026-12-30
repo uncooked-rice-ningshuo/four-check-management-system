@@ -29,6 +29,53 @@ func templateSection(orientation string, doc IntroductionDocument) string {
 	return `<w:sectPr><w:headerReference w:type="default" r:id="rId4"/><w:footerReference w:type="default" r:id="` + footer + `"/><w:type w:val="nextPage"/>` + size + fmt.Sprintf(`<w:pgMar w:top="%d" w:bottom="%d" w:left="%d" w:right="%d"%s/>`, margin.Top, margin.Bottom, margin.Left, margin.Right, offsets) + wordPageNumberFormat(doc) + `</w:sectPr>`
 }
 
+func isBlankTemplateParagraph(node IntroductionParagraph) bool {
+	if node.Type != "paragraph" || node.Attrs.Seal != nil {
+		return false
+	}
+	for _, run := range node.Content {
+		if run.Type == "templateField" || strings.TrimSpace(run.Text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// reportTableAutoPageBreaks ensures every subsequent reportTable starts on a
+// fresh page even when a saved template omitted an explicit pageBreak between
+// attachments. Any heading paragraphs immediately preceding the next table stay
+// attached to that table on the new page.
+func reportTableAutoPageBreaks(nodes []IntroductionParagraph) map[int]bool {
+	breaks := make(map[int]bool)
+	lastTable := -1
+	for idx, node := range nodes {
+		if node.Type != "reportTable" {
+			continue
+		}
+		if lastTable >= 0 {
+			hasBreak := false
+			for i := lastTable + 1; i < idx; i++ {
+				if nodes[i].Type == "pageBreak" || nodes[i].Type == "sectionBreak" || (nodes[i].Attrs.PageBefore != nil && *nodes[i].Attrs.PageBefore) {
+					hasBreak = true
+					break
+				}
+			}
+			if !hasBreak {
+				target := idx
+				for i := lastTable + 1; i < idx; i++ {
+					if !isBlankTemplateParagraph(nodes[i]) {
+						target = i
+						break
+					}
+				}
+				breaks[target] = true
+			}
+		}
+		lastTable = idx
+	}
+	return breaks
+}
+
 func renderTemplateBody(out *strings.Builder, doc IntroductionDocument, content reporting.ReportVersionContent, records []reporting.Record, types []reportType) error {
 	selected := map[string]reportType{}
 	for _, item := range types {
@@ -38,13 +85,17 @@ func renderTemplateBody(out *strings.Builder, doc IntroductionDocument, content 
 	orientation := doc.Orientation
 	now := time.Now().In(time.FixedZone("UTC+8", 8*60*60))
 	fields := map[string]string{"report.semesterName": content.Period.SemesterName, "report.weekNo": fmt.Sprint(content.Period.WeekNo), "report.weekNoChinese": chineseNumber(content.Period.WeekNo), "common.generatedDate": fmt.Sprintf("%d年%d月%d日", now.Year(), now.Month(), now.Day())}
-	for _, node := range doc.Content {
+	autoPageBreaks := reportTableAutoPageBreaks(doc.Content)
+	for idx, node := range doc.Content {
+		if autoPageBreaks[idx] {
+			out.WriteString(wordPageBreakXML)
+		}
 		switch node.Type {
 		case "sectionBreak":
 			out.WriteString("<w:p><w:pPr>" + templateSection(orientation, doc) + "</w:pPr></w:p>")
 			orientation = node.Attrs.Orientation
 		case "pageBreak":
-			out.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
+			out.WriteString(wordPageBreakXML)
 		case "reportTable":
 			item, ok := selected[node.Attrs.Key]
 			if !ok {

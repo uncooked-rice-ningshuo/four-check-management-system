@@ -104,3 +104,62 @@ it("shows an error instead of an empty list on failure", async () => {
   expect(await screen.findByText("账号列表读取失败，")).toBeVisible();
   expect(screen.queryByText("暂无数据")).not.toBeInTheDocument();
 });
+
+it("links grade, major, and class filters and includes grade in class labels", async () => {
+  vi.mocked(studentAccountOptions).mockResolvedValue({
+    grades: [
+      { id: "g2023", name: "2023级" },
+      { id: "g2024", name: "2024级" },
+    ],
+    majors: [
+      { id: "m-is", name: "信息安全", gradeIds: ["g2023", "g2024"] },
+      { id: "m-se", name: "软件工程", gradeIds: ["g2024"] },
+    ],
+    classes: [
+      {
+        id: "c1-23",
+        name: "信息安全一班",
+        grade: "2023级",
+        gradeId: "g2023",
+        majorId: "m-is",
+      },
+      {
+        id: "c1-24",
+        name: "信息安全一班",
+        grade: "2024级",
+        gradeId: "g2024",
+        majorId: "m-is",
+      },
+      {
+        id: "c2-24",
+        name: "软件工程一班",
+        grade: "2024级",
+        gradeId: "g2024",
+        majorId: "m-se",
+      },
+    ],
+  });
+  show();
+  await screen.findByRole("button", { name: "重置密码" });
+
+  // Open class dropdown before choosing grade/major: classes show grade suffix
+  const classSelect = screen.getByLabelText("班级");
+  fireEvent.mouseDown(classSelect);
+  expect(await screen.findByText("信息安全一班（2023级）")).toBeInTheDocument();
+  expect(screen.getByText("信息安全一班（2024级）")).toBeInTheDocument();
+  expect(screen.getByText("软件工程一班（2024级）")).toBeInTheDocument();
+
+  // Pick 2023级: only 2023级 major and class remain available
+  fireEvent.mouseDown(screen.getByLabelText("年级"));
+  fireEvent.click(await screen.findByTitle("2023级"));
+
+  fireEvent.mouseDown(screen.getByLabelText("专业"));
+  expect(await screen.findByTitle("信息安全")).toBeInTheDocument();
+  expect(screen.queryByTitle("软件工程")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTitle("信息安全"));
+
+  fireEvent.mouseDown(classSelect);
+  expect(await screen.findByTitle("信息安全一班（2023级）")).toBeInTheDocument();
+  expect(screen.queryByTitle("信息安全一班（2024级）")).not.toBeInTheDocument();
+  expect(screen.queryByTitle("软件工程一班（2024级）")).not.toBeInTheDocument();
+});

@@ -345,7 +345,11 @@ export function WeeklyReportWorkflowPanel({
 
   const finalized = report !== null && report.status === 'FINALIZED'
   const correctionValidation = correctionRecord ? correctionChangesFor(correctionRecord, correctionValues) : { changes: [], invalidFields: [] }
-  const outputControls = () => currentVersion && <ReportOutputPanel key={currentVersion.id} version={currentVersion} semesterId={period.semesterId} weekId={period.weekId} canOutput={permissionCoversReportTypes(permissions, 'REPORT_FILE_OUTPUT', period, currentVersion.content.rows)} />
+  const currentVersionFinalized = Boolean(currentVersion && (
+    (finalized && report.versionNo === currentVersion.versionNo)
+    || reviews.some(item => item.versionNo === currentVersion.versionNo && item.action === 'FINALIZED')
+  ))
+  const outputControls = () => currentVersion && <ReportOutputPanel key={currentVersion.id} version={currentVersion} semesterId={period.semesterId} weekId={period.weekId} finalized={currentVersionFinalized} canOutput={permissionCoversReportTypes(permissions, 'REPORT_FILE_OUTPUT', period, currentVersion.content.rows)} />
 
   return <section className="weekly-report-workflow-panel" aria-label={stage === 'source' ? '来源核对操作' : undefined} aria-labelledby={stage === 'source' ? undefined : 'weekly-report-workflow-title'}>
     {stage !== 'source' && <div className="weekly-report-workflow-heading">

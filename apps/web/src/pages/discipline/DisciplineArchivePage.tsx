@@ -81,7 +81,9 @@ export function DisciplineArchivePage() {
             onChange: (page, pageSize) => setFilter({ ...filter, page: pageSize === filter.pageSize ? page : 1, pageSize }) }}
           toolBarRender={() => [canIssue && <Button key="issue" onClick={()=>{setIssueAll(true);setIssueOpen(true)}}>批量生成发文字号</Button>, canGenerate && <Button key="batch" onClick={()=>setBatchOpen(true)}>批量生成 Word</Button>, canExport && <Button key="export" loading={download.isPending} onClick={() => download.mutate()}>导出归档清单</Button>]}
           columns={[
-            { title: '学号', dataIndex: 'student', render: (_, row) => row.studentNumber },
+            { title: '姓名或学号', dataIndex: 'student', hideInTable: true },
+            { title: '姓名', dataIndex: 'studentName', search: false, render: (_, row) => row.studentName || '—' },
+            { title: '学号', dataIndex: 'studentNumber', search: false },
             { title: '学期', dataIndex: 'semester', search: false },
             { title: '累计项', search:false, render: (_,row) => row.groupName ?? row.group },
             { title: '发文字号', search: false, render: (_,row) => row.issueNumber || (row.status === 'APPROVED' ? '待编号' : '—') },
@@ -99,6 +101,7 @@ export function DisciplineArchivePage() {
     <ExpandableDrawer open={!!selected} title="处分归档详情" onClose={() => select(undefined)} loading={detail.isLoading}>
       {detail.isError ? <Alert type="error" title="读取详情失败" action={<Button onClick={() => void detail.refetch()}>重试</Button>} />
         : item ? <><Descriptions column={1} items={[
+          {key:'studentName',label:'姓名',children:item.studentName || '—'},
           {key:'student',label:'学号',children:item.studentNumber},{key:'tier',label:'处分档位',children:item.tier},
           {key:'amount',label:'累计值',children:item.actualAmount != null && item.actualAmount !== item.amount
             ? `${item.amount}（按本档位上限显示，学期实际累计 ${item.actualAmount}）` : item.amount},

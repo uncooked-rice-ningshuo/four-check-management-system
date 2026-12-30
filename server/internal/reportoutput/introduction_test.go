@@ -335,6 +335,89 @@ func TestTemplateSectionsAndEmbeddedTable(t *testing.T) {
 	}
 }
 
+func TestTemplateAutoPaginatesBetweenSubtablesWithoutIntraTableBreaks(t *testing.T) {
+	raw := json.RawMessage(`{"schemaVersion":2,"orientation":"portrait","content":[
+		{"type":"paragraph","attrs":{"style":"title","textAlign":"center"},"content":[{"type":"text","text":"通报首页"}]},
+		{"type":"sectionBreak","attrs":{"orientation":"landscape"}},
+		{"type":"paragraph","attrs":{"style":"heading","textAlign":"center"},"content":[{"type":"text","text":"旷课检查情况"}]},
+		{"type":"reportTable","attrs":{"key":"ATTENDANCE_RATE"}},
+		{"type":"paragraph","attrs":{"style":"heading","textAlign":"center"},"content":[{"type":"text","text":"早锻炼早签检查情况"}]},
+		{"type":"reportTable","attrs":{"key":"MORNING_ATTENDANCE"}},
+		{"type":"paragraph","attrs":{"style":"heading","textAlign":"center"},"content":[{"type":"text","text":"宿舍卫生检查情况"}]},
+		{"type":"reportTable","attrs":{"key":"DORMITORY_HYGIENE"}},
+		{"type":"paragraph","attrs":{"style":"heading","textAlign":"center"},"content":[{"type":"text","text":"晚自习检查情况"}]},
+		{"type":"reportTable","attrs":{"key":"EVENING_SELF_STUDY"}},
+		{"type":"pageBreak"},
+		{"type":"paragraph","attrs":{"style":"heading","textAlign":"center"},"content":[{"type":"text","text":"晚归检查情况"}]},
+		{"type":"reportTable","attrs":{"key":"LATE_RETURN"}}
+	]}`)
+	classes := make([]reporting.ReportClassIndicators, 0, 35)
+	for i := 1; i <= 35; i++ {
+		perfect := 100.0
+		morningRate := 100.0
+		morningAbs := 0
+		if i == 1 {
+			morningRate = 98.0
+			morningAbs = 3
+		}
+		classes = append(classes, reporting.ReportClassIndicators{
+			ClassID: fmt.Sprintf("c-%02d", i), Grade: "2026级", ClassName: fmt.Sprintf("计%d班", i),
+			ReportIndicatorValues: reporting.ReportIndicatorValues{
+				ExpectedStudentCount: 30,
+				AttendanceRate:       &reporting.ReportAttendanceRateMetric{ExpectedStudentCount: 30, AttendedStudentCount: 30, Rate: &perfect},
+				MorningAttendance:    &reporting.ReportMorningAttendanceMetric{PlannedDayCount: 5, ExpectedPersonTimes: 150, AttendedPersonTimes: 150 - morningAbs, AbsencePersonTimes: morningAbs, Rate: &morningRate},
+				EveningSelfStudy:     &reporting.ReportCountMetric{RawRecordCount: morningAbs, Count: morningAbs},
+			},
+		})
+	}
+	snapshot := reporting.ReportVersionContent{
+		Period:     reporting.PeriodOption{SemesterName: "测试学期", WeekNo: 4},
+		Indicators: &reporting.ReportIndicators{Classes: classes},
+	}
+	records := []reporting.Record{
+		{TypeCode: "MORNING_ATTENDANCE", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "张三", StudentNumber: "2026001"},
+		{TypeCode: "MORNING_ATTENDANCE", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "张三", StudentNumber: "2026001"},
+		{TypeCode: "MORNING_ATTENDANCE", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "李四", StudentNumber: "2026002"},
+		{TypeCode: "EVENING_SELF_STUDY", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "张三", StudentNumber: "2026001"},
+		{TypeCode: "EVENING_SELF_STUDY", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "张三", StudentNumber: "2026001"},
+		{TypeCode: "EVENING_SELF_STUDY", ClassID: "c-01", Grade: "2026级", ClassName: "计1班", StudentName: "李四", StudentNumber: "2026002"},
+		{TypeCode: "DORMITORY_HYGIENE", Grade: "2026级", ClassName: "计1班", CurrentDormitoryName: "1-1-101", Details: reporting.RecordDetails{Result: "EXCELLENT"}},
+		{TypeCode: "DORMITORY_HYGIENE", Grade: "2026级", ClassName: "计2班", CurrentDormitoryName: "2-5-509", Details: reporting.RecordDetails{Date: "2026-12-15", Result: "UNQUALIFIED", Description: "无人"}},
+	}
+	data, err := RenderWordDocument(snapshot, records, []string{"ATTENDANCE_RATE", "MORNING_ATTENDANCE", "DORMITORY_HYGIENE", "EVENING_SELF_STUDY", "LATE_RETURN"}, raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateGeneratedFile("WORD", data); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("REPORT_OUTPUT_AUTOPAGE_SAMPLE_PATH"); path != "" {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	xml := wordDocumentForTest(t, data)
+	// 6 subtables total: ATTENDANCE_RATE (1), MORNING_ATTENDANCE (1), DORMITORY excellent (1), DORMITORY unqualified (1), EVENING_SELF_STUDY (1), LATE_RETURN (1).
+	if got := strings.Count(xml, "<w:tbl>"); got != 6 {
+		t.Fatalf("expected 6 continuous subtables, got %d", got)
+	}
+	// Exactly 5 page breaks between the 6 subtables (none inside any table, no double break before LATE_RETURN).
+	if got := strings.Count(xml, `w:type="page"`); got != 5 {
+		t.Fatalf("expected 5 page breaks between 6 subtables, got %d", got)
+	}
+	if strings.Contains(xml, "</w:tbl><w:tbl>") {
+		t.Fatal("adjacent tables without separator would be merged by Word")
+	}
+	if !strings.Contains(xml, "优 秀 寝 室") || !strings.Contains(xml, "不 合 格 寝 室") {
+		t.Fatal("dormitory subtable banner headers missing in v2 template mode")
+	}
+	// Heading must stay on the same new page as its table.
+	dormBreak := strings.Index(xml, wordPageBreakXML+`<w:p><w:pPr><w:pStyle w:val="CoverHeading"/>`)
+	if dormBreak < 0 || dormBreak > strings.Index(xml, "早锻炼早签检查情况") {
+		t.Fatal("page break did not precede the next subtable heading")
+	}
+}
+
 func TestDisciplineTemplateSources(t *testing.T) {
 	raw := json.RawMessage(`{"schemaVersion":2,"orientation":"landscape","content":[{"type":"paragraph","attrs":{"style":"body","textAlign":"left","lineSpacingMode":"fixed","lineSpacing":0},"content":[{"type":"templateField","attrs":{"key":"discipline.studentName"}}]}]}`)
 	for name, expected := range map[string]string{"示例甲": "示例甲", "王宁": "王　宁", "王  宁": "王　宁", "王　宁": "王　宁"} {

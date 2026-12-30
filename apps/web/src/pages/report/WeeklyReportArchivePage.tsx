@@ -97,6 +97,7 @@ function ArchiveWorkflowDetail({ workflow, onAccessDenied }: { workflow: ReportW
           <Button icon={<BarChartOutlined aria-hidden="true" />} onClick={() => setIndicatorsOpen(true)}>周指标</Button>
           <Button icon={<HistoryOutlined aria-hidden="true" />} onClick={() => choose(selectedVersion.versionNo, 'history')}>流程与修正记录{workflow.reviews.length + workflow.corrections.length > 0 ? ` (${workflow.reviews.length + workflow.corrections.length})` : ''}</Button>
           <ReportOutputPanel key={selectedVersion.id} version={selectedVersion} semesterId={period.semesterId} weekId={period.weekId}
+            finalized={Boolean((current?.status === 'FINALIZED' && current.versionNo === selectedVersion.versionNo) || workflow.reviews.some(item => item.versionNo === selectedVersion.versionNo && item.action === 'FINALIZED'))}
             canOutput={permissionCoversReportTypes(permissionQuery.data?.permissions ?? [], 'REPORT_FILE_OUTPUT', period, selectedVersion.content.rows)} /></div>
       </header>
       {selectedVersion.content.scopeLimited && <Alert type="warning" showIcon title="此版本只覆盖生成账号当时有权查看的范围" />}

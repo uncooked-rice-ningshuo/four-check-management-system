@@ -61,6 +61,7 @@ type File struct {
 	Combined             bool            `json:"combined"`
 	Status               string          `json:"status"`
 	FileID               string          `json:"-"`
+	FileName             string          `json:"fileName,omitempty"`
 	FailureCode          string          `json:"failureCode,omitempty"`
 	SettingsVersion      int             `json:"settingsVersion,omitempty"`
 	LayoutVersion        string          `json:"layoutVersion,omitempty"`
@@ -251,26 +252,59 @@ func (s *Service) PreviewWord(ctx context.Context, document json.RawMessage, cod
 	}
 	return data, nil
 }
-func (s *Service) version(ctx context.Context, actorID, semesterID, weekID string, versionNo int) (reporting.ReportVersion, error) {
+func (s *Service) versionWithWorkflow(ctx context.Context, actorID, semesterID, weekID string, versionNo int) (reporting.ReportWorkflow, reporting.ReportVersion, error) {
 	if _, err := uuid.Parse(semesterID); err != nil {
-		return reporting.ReportVersion{}, ErrInvalidSelection
+		return reporting.ReportWorkflow{}, reporting.ReportVersion{}, ErrInvalidSelection
 	}
 	if _, err := uuid.Parse(weekID); err != nil {
-		return reporting.ReportVersion{}, ErrInvalidSelection
+		return reporting.ReportWorkflow{}, reporting.ReportVersion{}, ErrInvalidSelection
 	}
 	if versionNo < 1 {
-		return reporting.ReportVersion{}, ErrInvalidSelection
+		return reporting.ReportWorkflow{}, reporting.ReportVersion{}, ErrInvalidSelection
 	}
 	workflow, err := s.reports.Workflow(ctx, actorID, semesterID, weekID)
 	if err != nil {
-		return reporting.ReportVersion{}, err
+		return reporting.ReportWorkflow{}, reporting.ReportVersion{}, err
 	}
 	for _, version := range workflow.Versions {
 		if version.VersionNo == versionNo {
-			return version, nil
+			return workflow, version, nil
 		}
 	}
-	return reporting.ReportVersion{}, ErrNotFound
+	return reporting.ReportWorkflow{}, reporting.ReportVersion{}, ErrNotFound
+}
+func (s *Service) version(ctx context.Context, actorID, semesterID, weekID string, versionNo int) (reporting.ReportVersion, error) {
+	_, version, err := s.versionWithWorkflow(ctx, actorID, semesterID, weekID, versionNo)
+	return version, err
+}
+
+func isReportVersionFinalized(workflow reporting.ReportWorkflow, versionNo int) bool {
+	if workflow.Report != nil && workflow.Report.Status == reporting.ReportStatusFinalized && workflow.Report.VersionNo == versionNo {
+		return true
+	}
+	for _, review := range workflow.Reviews {
+		if review.VersionNo == versionNo && review.Action == reporting.ReportActionFinalized {
+			return true
+		}
+	}
+	return false
+}
+
+// ReportOutputFileName formats the weekly report export filename as
+// 第XX周日常管理通报（草稿/定稿）.docx/.xlsx.
+func ReportOutputFileName(weekNo int, finalized bool, format string) string {
+	ext := "xlsx"
+	if format == "WORD" {
+		ext = "docx"
+	}
+	stage := "草稿"
+	if finalized {
+		stage = "定稿"
+	}
+	if weekNo > 0 {
+		return fmt.Sprintf("第%s周日常管理通报（%s）.%s", chineseNumber(weekNo), stage, ext)
+	}
+	return fmt.Sprintf("日常管理通报（%s）.%s", stage, ext)
 }
 func (s *Service) Generate(ctx context.Context, actorID string, input GenerateInput, metadata audit.Metadata) (File, error) {
 	types, err := chosenTypes(input.TypeCodes)
@@ -280,7 +314,7 @@ func (s *Service) Generate(ctx context.Context, actorID string, input GenerateIn
 	if input.Format != "WORD" && input.Format != "EXCEL" || (!input.Combined && len(types) != 1) || input.SettingsVersion < 1 {
 		return File{}, ErrInvalidSelection
 	}
-	version, err := s.version(ctx, actorID, input.SemesterID, input.WeekID, input.VersionNo)
+	workflow, version, err := s.versionWithWorkflow(ctx, actorID, input.SemesterID, input.WeekID, input.VersionNo)
 	if err != nil {
 		return File{}, err
 	}
@@ -384,12 +418,11 @@ func (s *Service) Generate(ctx context.Context, actorID string, input GenerateIn
 		return fail(err)
 	}
 	mime := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	ext := "xlsx"
 	if input.Format == "WORD" {
 		mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-		ext = "docx"
 	}
-	stored, err := s.files.Store(ctx, storage.StoreInput{OriginalName: fmt.Sprintf("report-v%d.%s", input.VersionNo, ext), DeclaredContentType: mime, Size: int64(len(data)), RetentionType: storage.RetentionReportDraft, CreatedBy: actorID, Body: bytes.NewReader(data)}, metadata)
+	fileName := ReportOutputFileName(version.Content.Period.WeekNo, isReportVersionFinalized(workflow, version.VersionNo), input.Format)
+	stored, err := s.files.Store(ctx, storage.StoreInput{OriginalName: fileName, DeclaredContentType: mime, Size: int64(len(data)), RetentionType: storage.RetentionReportDraft, CreatedBy: actorID, Body: bytes.NewReader(data)}, metadata)
 	if err != nil {
 		return fail(err)
 	}
@@ -397,6 +430,7 @@ func (s *Service) Generate(ctx context.Context, actorID string, input GenerateIn
 		return fail(err)
 	}
 	output.FileID = stored.ID
+	output.FileName = fileName
 	output.Status = "AVAILABLE"
 	return output, nil
 }
@@ -410,7 +444,7 @@ func (s *Service) GenerateDownload(ctx context.Context, actorID string, input Ge
 	if input.Format != "WORD" && input.Format != "EXCEL" || (!input.Combined && len(types) != 1) || input.SettingsVersion < 1 {
 		return File{}, nil, ErrInvalidSelection
 	}
-	version, err := s.version(ctx, actorID, input.SemesterID, input.WeekID, input.VersionNo)
+	workflow, version, err := s.versionWithWorkflow(ctx, actorID, input.SemesterID, input.WeekID, input.VersionNo)
 	if err != nil {
 		return File{}, nil, err
 	}
@@ -501,7 +535,8 @@ func (s *Service) GenerateDownload(ctx context.Context, actorID string, input Ge
 	if err := ValidateGeneratedFile(input.Format, data); err != nil {
 		return File{}, nil, err
 	}
-	output := File{ReportVersionID: version.ID, Format: input.Format, TypeCodes: append([]string(nil), input.TypeCodes...), Combined: input.Combined, Status: "AVAILABLE", SettingsVersion: settings.Version, LayoutVersion: "WORD_V2", IssueDate: issueDate}
+	fileName := ReportOutputFileName(version.Content.Period.WeekNo, isReportVersionFinalized(workflow, version.VersionNo), input.Format)
+	output := File{ReportVersionID: version.ID, Format: input.Format, TypeCodes: append([]string(nil), input.TypeCodes...), Combined: input.Combined, Status: "AVAILABLE", FileName: fileName, SettingsVersion: settings.Version, LayoutVersion: "WORD_V2", IssueDate: issueDate}
 	if err := s.repository.RecordTransientOutput(ctx, output, len(data), metadata); err != nil {
 		return File{}, nil, err
 	}
@@ -519,7 +554,7 @@ func (s *Service) Download(ctx context.Context, actorID, semesterID, weekID stri
 	if _, err := uuid.Parse(outputID); err != nil {
 		return File{}, nil, ErrInvalidSelection
 	}
-	version, err := s.version(ctx, actorID, semesterID, weekID, versionNo)
+	workflow, version, err := s.versionWithWorkflow(ctx, actorID, semesterID, weekID, versionNo)
 	if err != nil {
 		return File{}, nil, err
 	}
@@ -534,6 +569,7 @@ func (s *Service) Download(ctx context.Context, actorID, semesterID, weekID stri
 	if err != nil {
 		return File{}, nil, err
 	}
+	output.FileName = ReportOutputFileName(version.Content.Period.WeekNo, isReportVersionFinalized(workflow, version.VersionNo), output.Format)
 	return output, content, nil
 }
 

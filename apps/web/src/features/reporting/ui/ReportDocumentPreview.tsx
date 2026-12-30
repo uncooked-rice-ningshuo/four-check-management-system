@@ -58,8 +58,7 @@ export function ReportDocumentPreview({ document, types, compact = false, period
       <div className="report-document-page-header">{document.headerText || '　'}</div>
       <h2>{reportWordTitle(type.code, period.weekNo, type.title || type.name)}</h2>
       {(type.sections?.length ? type.sections : [{ title: '', columns: type.columns }]).map((section, sectionIndex) => <div key={section.title || sectionIndex}>
-        {section.title && <h3>{section.title}</h3>}
-        <table><thead><tr>{section.columns.map((column, columnIndex) => <th key={columnIndex}>{column}</th>)}</tr></thead><tbody><tr><td colSpan={section.columns.length || 1}>本周无已确认记录</td></tr></tbody></table>
+        <table><thead>{section.title && <tr><th colSpan={section.columns.length || 1} scope="colgroup">{section.title}</th></tr>}<tr>{section.columns.map((column, columnIndex) => <th key={columnIndex}>{column}</th>)}</tr></thead><tbody><tr><td colSpan={section.columns.length || 1}>本周无已确认记录</td></tr></tbody></table>
       </div>)}
       <PageFooter document={document} page={index + 2} totalPages={types.length + 1} period={period} />
     </article>)}
